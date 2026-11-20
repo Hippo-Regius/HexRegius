@@ -1,0 +1,8 @@
+node_modules
+dist
+src-tauri/target
+src-tauri/gen
+
+# Fichiers generes par export_for_ai.ps1 / pack_for_aistudio.ps1
+HexRegius_For_AI.txt
+HexRegius_Source.zip

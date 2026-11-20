@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HexRegius — By AAE PERFORMANCE</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-badge">HR</div>
+          <div class="brand-text">
+            <div class="brand-title-row">
+              <h1>HexRegius</h1>
+              <span class="credit-pill">By AAE PERFORMANCE</span>
+            </div>
+            <span class="version-tag">ECU Binary Suite &amp; Hex Editor</span>
+          </div>
+        </div>
+
+        <div class="file-controls">
+          <button type="button" id="btn-file1" class="file-btn" title="Select File 1 (Single-file analysis or Base reference)">
+            <span class="dot dot-f1"></span>
+            <span class="file-tag">F1</span>
+            <span id="lbl-file1" class="file-name">Select File 1...</span>
+          </button>
+
+          <div class="file2-slot">
+            <button type="button" id="btn-file2" class="file-btn" title="Optional: Select File 2 to compare against File 1">
+              <span class="dot dot-f2"></span>
+              <span class="file-tag">F2</span>
+              <span id="lbl-file2" class="file-name">Optional File 2...</span>
+            </button>
+            <button type="button" id="btn-clear-file2" class="clear-file-btn hidden" title="Unload File 2">
+              <i data-lucide="x"></i>
+            </button>
+          </div>
+
+          <button type="button" id="btn-analyze" class="primary-btn" disabled>
+            <i data-lucide="play"></i>
+            <span id="lbl-analyze-btn">Open / Analyze</span>
+          </button>
+        </div>
+
+        <div class="pane-switcher" title="Toggle side-by-side panels (drag borders between panels to resize)">
+          <button type="button" class="pane-toggle-btn active" data-pane="pane-sidebar" title="Toggle Explorer Sidebar">
+            <i data-lucide="panel-left"></i>
+            <span>Explorer</span>
+          </button>
+          <button type="button" class="pane-toggle-btn active" data-pane="pane-hex" title="Toggle Hex & ASCII Editor">
+            <i data-lucide="binary"></i>
+            <span>Hex</span>
+          </button>
+          <button type="button" class="pane-toggle-btn active" data-pane="pane-2d" title="Toggle 2D Waveform View">
+            <i data-lucide="activity"></i>
+            <span>2D</span>
+          </button>
+          <button type="button" class="pane-toggle-btn" data-pane="pane-3d" title="Toggle 3D Map Surface">
+            <i data-lucide="box"></i>
+            <span>3D</span>
+          </button>
+          <button type="button" id="btn-reset-layout" class="icon-only-btn" title="Equalize & Reset Panel Widths">
+            <i data-lucide="columns-3"></i>
+          </button>
+        </div>
+
+        <div class="right-controls">
+          <div class="kpi-inline" id="kpi-inline">
+            <span class="kpi-chip" title="Detected map candidates">Maps <strong id="kpi-maps" class="cyan">0</strong></span>
+            <span class="kpi-chip" title="Modified bytes">Diff <strong id="kpi-bytes" class="amber">0 B</strong></span>
+            <span class="kpi-chip" title="Similarity rate">Match <strong id="kpi-sim" class="emerald">100%</strong></span>
+          </div>
+
+          <button type="button" id="btn-export" class="secondary-btn" disabled title="Export comparison report">
+            <i data-lucide="download"></i>
+            <span>Export</span>
+          </button>
+        </div>
+      </header>
+
+      <main id="split-root" class="split-root">
+        <aside id="pane-sidebar" class="split-pane panel sidebar-panel">
+          <div class="pane-header">
+            <div class="side-tabs">
+              <button type="button" class="side-tab-btn active" data-side="side-blocks">
+                <span>Blocks</span>
+                <span class="badge" id="block-count">0</span>
+              </button>
+              <button type="button" class="side-tab-btn" data-side="side-maps">
+                <span>Maps</span>
+                <span class="badge" id="filtered-map-count">0</span>
+              </button>
+              <button type="button" class="side-tab-btn" data-side="side-bookmarks">
+                <span>Marks</span>
+                <span class="badge" id="bookmark-count">0</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="side-blocks" class="side-pane active">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Offset</th>
+                    <th>Size</th>
+                    <th>F1</th>
+                    <th>F2</th>
+                  </tr>
+                </thead>
+                <tbody id="blocks-tbody">
+                  <tr>
+                    <td colspan="4" class="empty-cell">
+                      Load <strong>File 1</strong> (and optionally <strong>File 2</strong>) to inspect data or compare blocks.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="side-maps" class="side-pane">
+            <div class="map-filter-box">
+              <input type="text" id="map-search" class="glass-input full-width" placeholder="Filter offset, 16x16..." />
+              <select id="map-size-filter" class="glass-select full-width">
+                <option value="all">All sizes</option>
+                <option value="64">≥ 64 bytes (Maps)</option>
+                <option value="256">≥ 256 bytes (Large Maps)</option>
+              </select>
+              <button type="button" id="btn-inspect-cursor-3d" class="hex-tool-btn full-width" disabled>
+                <i data-lucide="box"></i>
+                <span>Inspect Cursor in 3D</span>
+              </button>
+            </div>
+            <div class="map-cards" id="map-cards">
+              <div class="empty-state compact">
+                <span class="empty-sub">No maps detected yet. Load a dump to auto-scan map candidates.</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="side-bookmarks" class="side-pane">
+            <div class="map-filter-box">
+              <div class="bookmark-add-row">
+                <input type="text" id="bookmark-label-input" class="glass-input" placeholder="Bookmark label..." />
+                <button type="button" id="btn-add-bookmark" class="hex-tool-btn" disabled>
+                  <i data-lucide="plus"></i>
+                  <span>Add</span>
+                </button>
+              </div>
+            </div>
+            <div class="map-cards" id="bookmark-list">
+              <div class="empty-state compact">
+                <span class="empty-sub">Place the Hex cursor on an offset and click + Add.</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <section id="pane-hex" class="split-pane panel hex-panel">
+          <div class="pane-header">
+            <div class="pane-title">
+              <i data-lucide="binary" class="pane-icon cyan"></i>
+              <h2>Hex &amp; ASCII Editor</h2>
+              <span id="mode-badge" class="mode-badge">Idle</span>
+              <span id="hex-dirty-badge" class="dirty-badge hidden">Unsaved *</span>
+              <span id="hex-edited-badge" class="edited-badge hidden">0 edited</span>
+            </div>
+            <div class="pane-actions">
+              <span class="mono-muted" id="hex-offset-indicator">0x00000000</span>
+              <button type="button" class="pane-expand-btn" data-expand="pane-hex" title="Maximize / Restore Hex Pane">
+                <i data-lucide="maximize-2"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="hex-toolbar">
+            <div class="hex-btn-group">
+              <button type="button" id="btn-hex-undo" class="hex-tool-btn" disabled title="Undo (Ctrl+Z)">
+                <i data-lucide="undo-2"></i>
+              </button>
+              <button type="button" id="btn-hex-redo" class="hex-tool-btn" disabled title="Redo (Ctrl+Y)">
+                <i data-lucide="redo-2"></i>
+              </button>
+            </div>
+
+            <div class="hex-goto-group">
+              <select id="hex-goto-radix" class="glass-select compact-sel">
+                <option value="hex">Hex</option>
+                <option value="dec">Dec</option>
+              </select>
+              <input type="text" id="hex-goto-input" class="glass-input hex-goto-input" placeholder="Offset..." title="Ctrl+G" />
+              <button type="button" id="btn-hex-goto" class="hex-tool-btn" disabled>Go</button>
+            </div>
+
+            <button type="button" id="btn-hex-tools-toggle" class="hex-tool-btn" title="Find, Replace & Fill (Ctrl+F)">
+              <i data-lucide="search"></i>
+              <span>Find / Fill</span>
+            </button>
+            <button type="button" id="btn-hex-sync" class="hex-tool-btn" disabled title="Re-scan blocks & maps">
+              <i data-lucide="refresh-cw"></i>
+              <span>Sync</span>
+            </button>
+
+            <button type="button" id="btn-hex-save" class="hex-save-btn" disabled title="Save Edited Binary (Ctrl+S)">
+              <i data-lucide="save"></i>
+              <span>Save .bin</span>
+            </button>
+          </div>
+
+          <div id="hex-tools-drawer" class="hex-tools-drawer hidden">
+            <div class="drawer-row">
+              <select id="hex-find-mode" class="glass-select compact-sel">
+                <option value="hex">Hex</option>
+                <option value="ascii">ASCII</option>
+              </select>
+              <input type="text" id="hex-find-input" class="glass-input drawer-input" placeholder="Find (e.g. A1 00 FF)..." />
+              <button type="button" id="btn-hex-find-prev" class="hex-tool-btn" disabled><i data-lucide="chevron-left"></i></button>
+              <button type="button" id="btn-hex-find-next" class="hex-tool-btn" disabled><i data-lucide="chevron-right"></i></button>
+              <input type="text" id="hex-replace-input" class="glass-input drawer-input" placeholder="Replace..." />
+              <button type="button" id="btn-hex-replace" class="hex-tool-btn" disabled>Replace</button>
+              <button type="button" id="btn-hex-replace-all" class="hex-tool-btn" disabled>All</button>
+              <span id="hex-find-status" class="find-status"></span>
+            </div>
+
+            <div class="drawer-row fill-row">
+              <span class="drawer-lbl">Fill:</span>
+              <label for="hex-fill-from">From</label>
+              <input type="text" id="hex-fill-from" class="glass-input compact-hex" placeholder="0x0000" />
+              <label for="hex-fill-to">To</label>
+              <input type="text" id="hex-fill-to" class="glass-input compact-hex" placeholder="0x00FF" />
+              <label for="hex-fill-byte">Byte</label>
+              <input type="text" id="hex-fill-byte" class="glass-input compact-byte" maxlength="2" value="00" />
+              <button type="button" id="btn-hex-fill" class="hex-tool-btn amber-btn" disabled>Fill</button>
+            </div>
+          </div>
+
+          <div class="hex-col-header" id="hex-col-header" aria-hidden="true"></div>
+          <div class="hex-scroller" id="hex-scroller" tabindex="0">
+            <div class="hex-spacer" id="hex-spacer"></div>
+            <div class="hex-viewport" id="hex-viewport">
+              <div class="empty-state">
+                <span class="empty-title">No Binary Data Loaded</span>
+                <span class="empty-sub">Select File 1 to inspect &amp; edit, or add File 2 for comparison.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="data-inspector-grid" id="data-inspector-grid">
+            <div class="insp-cell"><span class="insp-lbl">8U</span><strong id="insp-u8">—</strong></div>
+            <div class="insp-cell"><span class="insp-lbl">8S</span><strong id="insp-i8">—</strong></div>
+            <div class="insp-cell"><span class="insp-lbl">16U LoHi</span><strong id="insp-u16le" class="cyan">—</strong></div>
+            <div class="insp-cell"><span class="insp-lbl">16U HiLo</span><strong id="insp-u16be">—</strong></div>
+            <div class="insp-cell"><span class="insp-lbl">32U LoHi</span><strong id="insp-u32le">—</strong></div>
+            <div class="insp-cell"><span class="insp-lbl">32U HiLo</span><strong id="insp-u32be">—</strong></div>
+            <div class="insp-cell"><span class="insp-lbl">Binary</span><strong id="insp-bin">—</strong></div>
+            <div class="insp-cell"><span class="insp-lbl">ASCII</span><strong id="insp-ascii" class="amber">—</strong></div>
+          </div>
+
+          <div class="hex-statusbar">
+            <span id="hex-cursor-pos">Cursor: —</span>
+            <span class="sep-2d">│</span>
+            <span id="hex-cursor-pane">Pane: HEX</span>
+            <span id="hex-selection-info" class="hex-sel-info"></span>
+          </div>
+        </section>
+
+        <section id="pane-2d" class="split-pane panel view2d-panel">
+          <div class="pane-header">
+            <div class="pane-title">
+              <i data-lucide="activity" class="pane-icon emerald"></i>
+              <h2>2D Waveform</h2>
+            </div>
+            <div class="pane-actions">
+              <button type="button" id="btn-sync-cursor-to-2d" class="hex-tool-btn" disabled title="Center 2D view on Hex cursor">
+                <i data-lucide="crosshair"></i>
+                <span>Follow Hex</span>
+              </button>
+              <button type="button" class="pane-expand-btn" data-expand="pane-2d" title="Maximize / Restore 2D Pane">
+                <i data-lucide="maximize-2"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar-2d">
+            <div class="seg-group" id="width-2d-group">
+              <button type="button" class="seg-btn" data-width="8-bit">8U</button>
+              <button type="button" class="seg-btn active" data-width="16-bit">16U</button>
+              <button type="button" class="seg-btn" data-width="32-bit">32U</button>
+            </div>
+
+            <div class="seg-group" id="endian-2d-group">
+              <button type="button" class="seg-btn active" data-endian="LoHi">LoHi</button>
+              <button type="button" class="seg-btn" data-endian="HiLo">HiLo</button>
+            </div>
+
+            <div class="seg-group" id="curve-2d-group">
+              <button type="button" class="seg-btn" data-curve="file1">F1</button>
+              <button type="button" class="seg-btn" data-curve="file2">F2</button>
+              <button type="button" class="seg-btn active" data-curve="both">Both</button>
+            </div>
+
+            <div class="control-group">
+              <button type="button" id="btn-2d-auto" class="toggle-btn active">AUTO</button>
+              <input type="number" id="y-min-2d" class="glass-input compact-num" value="0" />
+              <input type="number" id="y-max-2d" class="glass-input compact-num" value="65535" />
+            </div>
+
+            <div class="control-group zoom-group">
+              <button type="button" id="btn-2d-zoom-out" class="icon-mini-btn">−</button>
+              <select id="zoom-2d-select" class="glass-select compact-sel">
+                <option value="25">25%</option>
+                <option value="50">50%</option>
+                <option value="100" selected>100%</option>
+                <option value="200">200%</option>
+                <option value="400">400%</option>
+                <option value="800">800%</option>
+              </select>
+              <button type="button" id="btn-2d-zoom-in" class="icon-mini-btn">+</button>
+            </div>
+          </div>
+
+          <div class="minimap-wrap" title="Click or drag to jump across the binary file">
+            <canvas id="map2d-minimap-canvas"></canvas>
+            <div class="minimap-label">MINIMAP</div>
+          </div>
+
+          <div class="canvas-2d-wrap">
+            <canvas id="map2d-canvas"></canvas>
+            <div id="map2d-empty" class="empty-state overlay">
+              <span class="empty-title">2D Waveform Analyzer</span>
+              <span class="empty-sub">Load a binary file to plot 8/16/32-bit curves.</span>
+            </div>
+          </div>
+
+          <div class="footer-2d">
+            <div class="cursor-summary-2d">
+              <span id="info-2d-map" class="map-tag-2d">No Map</span>
+              <span id="info-2d-offset" class="mono-accent">0x000000</span>
+              <span class="sep-2d">│</span>
+              <span>F1: <strong id="info-2d-f1" class="cyan">—</strong></span>
+              <span class="sep-2d">|</span>
+              <span>F2: <strong id="info-2d-f2" class="coral">—</strong></span>
+              <span class="sep-2d">|</span>
+              <span>Δ: <strong id="info-2d-delta" class="emerald">—</strong></span>
+            </div>
+
+            <div class="nav-controls-2d">
+              <button type="button" id="btn-2d-prev-diff" class="nav-btn-2d diff-nav" title="Previous diff">◀ Diff</button>
+              <div class="nav-step-group">
+                <button type="button" id="btn-2d-big-back" class="nav-btn-2d">&lt;&lt;</button>
+                <button type="button" id="btn-2d-step-back" class="nav-btn-2d">&lt;</button>
+                <input type="text" id="nav2d-offset" class="offset-input-2d" value="0x000000" />
+                <button type="button" id="btn-2d-step-fwd" class="nav-btn-2d">&gt;</button>
+                <button type="button" id="btn-2d-big-fwd" class="nav-btn-2d">&gt;&gt;</button>
+              </div>
+              <button type="button" id="btn-2d-next-diff" class="nav-btn-2d diff-nav" title="Next diff">Diff ▶</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="pane-3d" class="split-pane panel view3d-panel hidden-pane">
+          <div class="pane-header">
+            <div class="pane-title">
+              <i data-lucide="box" class="pane-icon amber"></i>
+              <h2>3D Surface</h2>
+            </div>
+            <div class="pane-actions">
+              <button type="button" id="btn-sync-cursor-to-3d" class="hex-tool-btn" disabled title="Inspect 256B at Hex cursor">
+                <i data-lucide="scan"></i>
+                <span>Cursor 3D</span>
+              </button>
+              <button type="button" class="pane-expand-btn" data-expand="pane-3d" title="Maximize / Restore 3D Pane">
+                <i data-lucide="maximize-2"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar-3d">
+            <div class="control-group">
+              <label for="bit-mode">Fmt</label>
+              <select id="bit-mode" class="glass-select compact-sel">
+                <option value="16-bit LoHi">16U LoHi</option>
+                <option value="16-bit HiLo">16U HiLo</option>
+                <option value="8-bit">8U</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label for="z-mode">Z</label>
+              <select id="z-mode" class="glass-select compact-sel">
+                <option value="file2">F2 / Active</option>
+                <option value="file1">F1 Base</option>
+                <option value="both">F1 + F2 overlay</option>
+                <option value="diff_abs">Diff Δ</option>
+                <option value="diff_pct">Diff %</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label for="cols-input">Cols</label>
+              <input type="number" id="cols-input" class="glass-input compact-num" min="1" max="128" value="16" />
+            </div>
+            <div class="control-group">
+              <label for="z-scale">Height</label>
+              <input type="range" id="z-scale" min="20" max="300" value="100" />
+            </div>
+            <label class="control-group chk" title="Show mesh grid lines">
+              <input type="checkbox" id="opt-wire" checked /><span>Grid</span>
+            </label>
+            <label class="control-group chk" title="Mark points that differ from F1 (red) or were edited (amber)">
+              <input type="checkbox" id="opt-diffpts" checked /><span>Diffs</span>
+            </label>
+            <label class="control-group chk" title="Show the numeric value on every point (maps up to 256 points)">
+              <input type="checkbox" id="opt-values" /><span>Values</span>
+            </label>
+            <button type="button" id="btn-reset-3d" class="hex-tool-btn" title="Reset Camera">
+              <i data-lucide="rotate-ccw"></i>
+            </button>
+          </div>
+
+          <div class="canvas-wrap">
+            <canvas id="map3d-canvas"></canvas>
+            <div id="map3d-badge" class="map3d-badge hidden"></div>
+            <div id="map3d-legend" class="map3d-legend hidden">
+              <span id="legend-min">0</span>
+              <span class="legend-bar"></span>
+              <span id="legend-max">0</span>
+            </div>
+            <div id="map3d-empty" class="empty-state overlay">
+              <span class="empty-title">3D Map Surface</span>
+              <span class="empty-sub">Select a map from Explorer or click "Cursor 3D".</span>
+            </div>
+            <div id="map3d-tooltip" class="map3d-tooltip hidden"></div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="app-footer">
+        <div class="status-pill" id="status-pill" data-state="idle">
+          <span class="status-dot"></span>
+          <span id="status-text">Ready — Drag panel borders to resize, or toggle Explorer / Hex / 2D / 3D above</span>
+        </div>
+        <div class="footer-credit">
+          <span>HexRegius v2.0</span>
+          <span class="sep-2d">•</span>
+          <strong>By AAE PERFORMANCE</strong>
+        </div>
+      </footer>
+    </div>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
