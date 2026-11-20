@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
-import { open, save, ask } from '@tauri-apps/plugin-dialog';
+import { open, save, ask, message } from '@tauri-apps/plugin-dialog';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import Split from 'split.js';
@@ -113,16 +114,11 @@ function escapeHtml(str) {
 
 // ----------------------------------------------------------------------------
 // Synchronisation avec le buffer Rust.
-// L'interface (state.activeBytes) est la source de verite. Les modifications sont
-// aussi envoyees une par une au Rust ; si l'un de ces envois echoue, les deux
-// copies divergent. On renvoie donc le buffer complet avant toute operation qui
-// lit la copie Rust (sauvegarde, re-analyse, export).
+// L'interface (state.activeBytes) est la seule source de verite : edition,
+// annuler/retablir, remplacer et remplir se font uniquement ici. Le buffer
+// complet est envoye au Rust juste avant les operations qui le lisent
+// (sauvegarde, re-analyse, export).
 // ----------------------------------------------------------------------------
-function reportRustSyncError(err) {
-  console.error('Rust buffer sync error:', err);
-  setStatus(`Warning: backend sync failed (${err}) — buffer will be re-synced before saving`, 'error');
-}
-
 async function pushBufferToRust() {
   if (!state.activeBytes.length) return;
   await invoke('cmd_sync_target_buffer', state.activeBytes);
@@ -138,6 +134,29 @@ async function confirmDiscardEdits() {
   } catch {
     return true;
   }
+}
+
+// Fermeture de la fenetre : meme confirmation que lors d'un changement de fichier.
+getCurrentWindow()
+  .onCloseRequested(async (event) => {
+    if (!(await confirmDiscardEdits())) event.preventDefault();
+  })
+  .catch((err) => console.error('Close handler registration failed:', err));
+
+function isTextInput(el) {
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+}
+
+// Convertit un texte en octets Latin-1. Renvoie null si un caractere ne tient
+// pas sur un octet (ex. '€'), au lieu de chercher un octet tronque.
+function latin1Bytes(text) {
+  const out = [];
+  for (const ch of text) {
+    const code = ch.codePointAt(0);
+    if (code > 0xff) return null;
+    out.push(code);
+  }
+  return out;
 }
 
 function fmtBytes(n) {
@@ -338,7 +357,13 @@ window.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const key = e.key.toLowerCase();
 
-  if (key === 'f') {
+  if (key === 'z' || key === 'y') {
+    // Dans un champ texte, on laisse l'annulation native du champ.
+    if (isTextInput(e.target) || !state.activeBytes.length) return;
+    e.preventDefault();
+    if (key === 'y' || e.shiftKey) redoEdit();
+    else undoEdit();
+  } else if (key === 'f') {
     e.preventDefault();
     ensurePaneVisible('pane-hex');
     const drawer = document.getElementById('hex-tools-drawer');
@@ -416,11 +441,17 @@ document.getElementById('btn-file1')?.addEventListener('click', async () => {
       filters: [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 'rom', 'ecu', '*'] }],
     });
     if (typeof selected === 'string') {
-      if (!(await confirmDiscardEdits())) return;
+      if (state.analyzing || !(await confirmDiscardEdits())) return;
+      const prev = { path: state.file1Path, name: state.file1Name };
       state.file1Path = selected;
       state.file1Name = selected.split(/[\\/]/).pop();
       updateFileButtonsUI();
-      await runAnalysis();
+      if (!(await runAnalysis()) && prev.path && state.activeBytes.length) {
+        // Echec : l'ancien fichier est toujours celui qui est charge.
+        state.file1Path = prev.path;
+        state.file1Name = prev.name;
+        updateFileButtonsUI();
+      }
     }
   } catch (err) {
     console.error(err);
@@ -449,21 +480,45 @@ document.getElementById('btn-file2')?.addEventListener('click', async () => {
 });
 
 document.getElementById('btn-clear-file2')?.addEventListener('click', async () => {
+  if (state.analyzing) return;
   if (state.file1Path && !(await confirmDiscardEdits())) return;
+  const prev = { path: state.file2Path, name: state.file2Name };
   state.file2Path = null;
   state.file2Name = '';
   updateFileButtonsUI();
-  if (state.file1Path) await runAnalysis();
+  if (state.file1Path && !(await runAnalysis()) && state.activeBytes.length) {
+    state.file2Path = prev.path;
+    state.file2Name = prev.name;
+    updateFileButtonsUI();
+  }
 });
 
 document.getElementById('btn-analyze')?.addEventListener('click', async () => {
-  if (!(await confirmDiscardEdits())) return;
+  if (state.analyzing || !(await confirmDiscardEdits())) return;
   runAnalysis();
 });
 
+function setAnalyzing(busy) {
+  state.analyzing = busy;
+  ['btn-file1', 'btn-file2', 'btn-clear-file2', 'btn-analyze', 'btn-hex-sync'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = busy;
+  });
+  if (!busy) {
+    ['btn-file1', 'btn-file2', 'btn-clear-file2'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = false;
+    });
+    updateFileButtonsUI();
+    enableLoadedControls(state.activeBytes.length > 0);
+  }
+}
+
+/** Charge et analyse les fichiers selectionnes. Renvoie true si tout s'est bien passe. */
 async function runAnalysis() {
-  if (!state.file1Path) return;
+  if (!state.file1Path || state.analyzing) return false;
   setStatus('Analyzing binary file(s)...', 'busy');
+  setAnalyzing(true);
 
   try {
     const summary = await invoke('cmd_load_binaries', {
@@ -547,6 +602,7 @@ async function runAnalysis() {
     }
 
     enableLoadedControls(true);
+    const ecuCmp = renderEcuInfo(summary);
     renderBlocksTable();
     renderMapCards();
     initHexEditor();
@@ -564,9 +620,21 @@ async function runAnalysis() {
       render2DMinimap();
       render2DView();
     }
+
+    if (ecuCmp?.mismatch) {
+      // Ouvre l'onglet ECU (tableau F1 / F2) et previent par une fenetre.
+      ensurePaneVisible('pane-sidebar');
+      document.querySelector('.side-tab-btn[data-side="side-ecu"]')?.click();
+      setStatus(`⚠ ECU mismatch between ${state.file1Name} and ${state.file2Name} — see the ECU tab`, 'error');
+      showEcuMismatchDialog(ecuCmp);
+    }
+    return true;
   } catch (err) {
     console.error(err);
     setStatus(`Error: ${err}`, 'error');
+    return false;
+  } finally {
+    setAnalyzing(false);
   }
 }
 
@@ -585,6 +653,152 @@ function enableLoadedControls(enabled) {
   });
   updateEditBadges();
 }
+
+// ============================================================================
+// ECU IDENTIFICATION (type, references HW / SW) — calculee par le Rust (ecu_id.rs)
+// ============================================================================
+const ECU_KIND_CLASS = { type: 'emerald', hw: 'cyan', sw: 'amber', info: '' };
+
+function ecuSummaryCard(info, title, dotClass) {
+  const row = (lbl, val, cls) =>
+    `<dt>${lbl}</dt><dd class="${cls}">${val ? escapeHtml(val) : '<span class="ecu-chip-sep">not found</span>'}</dd>`;
+  return `<div class="ecu-file-title"><span class="dot ${dotClass}"></span>${escapeHtml(title)}</div>
+    <div class="map-card" style="cursor: default">
+      <dl class="ecu-summary">
+        ${row('ECU', info.ecu_type, 'emerald')}
+        ${row('HW', info.hw, 'cyan')}
+        ${row('SW', info.sw, 'amber')}
+      </dl>
+    </div>`;
+}
+
+function ecuFieldCards(info) {
+  return (info.fields || [])
+    .map(
+      (f) => `<div class="map-card ecu-field" data-ecu-off="${f.offset}" title="Go to ${fmtHex(f.offset)} in the hex editor">
+        <div class="map-card-top">
+          <span class="${ECU_KIND_CLASS[f.kind] || ''}">${escapeHtml(f.value)}</span>
+          <span class="cyan">${fmtHex(f.offset)}</span>
+        </div>
+        <div class="map-card-sub"><span>${escapeHtml(f.label)}</span></div>
+      </div>`
+    )
+    .join('');
+}
+
+const ECU_COMPARE_FIELDS = [
+  ['ecu_type', 'ECU'],
+  ['hw', 'HW'],
+  ['sw', 'SW'],
+];
+
+function normEcu(v) {
+  return String(v || '').trim().replace(/\s+/g, ' ').toUpperCase();
+}
+
+/**
+ * Compare l'identification des deux fichiers. Une ligne est "differente"
+ * seulement si la valeur est trouvee des deux cotes et ne correspond pas
+ * (une reference absente d'un cote n'est pas une preuve de difference).
+ */
+function compareEcu(f1, f2) {
+  if (!f1 || !f2) return { rows: [], mismatch: false };
+  const rows = ECU_COMPARE_FIELDS.map(([key, label]) => {
+    const v1 = f1[key] || null;
+    const v2 = f2[key] || null;
+    const differs = !!v1 && !!v2 && normEcu(v1) !== normEcu(v2);
+    return { label, v1, v2, differs };
+  });
+  return { rows, mismatch: rows.some((r) => r.differs) };
+}
+
+function ecuMismatchBanner(cmp) {
+  const cell = (v, cls) => (v ? `<td class="${cls}">${escapeHtml(v)}</td>` : '<td class="ecu-missing">not found</td>');
+  const rows = cmp.rows
+    .map(
+      (r) => `<tr class="${r.differs ? 'ecu-diff-row' : ''}">
+        <th>${r.differs ? '⚠ ' : ''}${r.label}</th>${cell(r.v1, 'cyan')}${cell(r.v2, 'coral')}
+      </tr>`
+    )
+    .join('');
+  return `<div class="ecu-warning">
+    <div class="ecu-warning-title">⚠ ECU mismatch between File 1 and File 2</div>
+    <div class="ecu-warning-sub">The two dumps do not come from the same ECU / software version. Check before copying maps or flashing.</div>
+    <table class="ecu-compare-table">
+      <thead><tr><th></th><th class="cyan">File 1</th><th class="coral">File 2</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>`;
+}
+
+function showEcuMismatchDialog(cmp) {
+  const lines = cmp.rows
+    .filter((r) => r.differs)
+    .map((r) => `${r.label}\n   File 1: ${r.v1}\n   File 2: ${r.v2}`)
+    .join('\n\n');
+  message(
+    `The two files do not have the same ECU identification:\n\n${lines}\n\nCheck that the files match before copying maps or flashing.`,
+    { title: 'ECU mismatch', kind: 'warning' }
+  ).catch((err) => console.error('ECU mismatch dialog failed:', err));
+}
+
+function renderEcuInfo(summary) {
+  const container = document.getElementById('ecu-info');
+  const chip = document.getElementById('kpi-ecu-chip');
+  const f1 = summary?.file1_ecu;
+  const f2 = summary?.file2_ecu;
+  if (!container) return;
+
+  if (!f1) {
+    container.innerHTML = `<div class="empty-state compact"><span class="empty-sub">Load a dump to read the ECU type and HW / SW references.</span></div>`;
+    chip?.classList.add('hidden');
+    return;
+  }
+
+  const cmp = compareEcu(f1, f2);
+  let html = cmp.mismatch ? ecuMismatchBanner(cmp) : '';
+  html += ecuSummaryCard(f1, state.isSingleMode ? state.file1Name : `File 1 — ${state.file1Name}`, 'dot-f1');
+  html += ecuFieldCards(f1);
+  if (f2) {
+    html += ecuSummaryCard(f2, `File 2 — ${state.file2Name}`, 'dot-f2');
+    html += ecuFieldCards(f2);
+  }
+  html += `<div class="ecu-note">Read from the ASCII strings of the dump (Bosch, VAG, PSA, Renault, Ford formats).
+    Click a reference to check it in the hex editor.</div>`;
+  container.innerHTML = html;
+
+  container.querySelectorAll('.ecu-field[data-ecu-off]').forEach((card) => {
+    card.addEventListener('click', () => {
+      ensurePaneVisible('pane-hex');
+      state.cursorPane = 'ascii';
+      setCursorOffset(Number(card.dataset.ecuOff), true);
+    });
+  });
+
+  // Resume dans la barre du haut : File 1 (reference), sinon File 2.
+  const main = f1.ecu_type || f1.hw || f1.sw ? f1 : f2 || f1;
+  const found = main.ecu_type || main.hw || main.sw;
+  chip?.classList.toggle('hidden', !found);
+  chip?.classList.toggle('ecu-chip-warn', cmp.mismatch);
+  if (found) {
+    document.getElementById('kpi-ecu-type').textContent = (cmp.mismatch ? '⚠ ' : '') + (main.ecu_type || 'ECU ?');
+    document.getElementById('kpi-ecu-hw').textContent = main.hw || '—';
+    document.getElementById('kpi-ecu-sw').textContent = main.sw || '—';
+    if (chip) {
+      chip.title = cmp.mismatch
+        ? `ECU MISMATCH\n${cmp.rows
+            .map((r) => `${r.differs ? '⚠ ' : ''}${r.label}: F1 ${r.v1 || '?'}  |  F2 ${r.v2 || '?'}`)
+            .join('\n')}\n(see the ECU tab)`
+        : `ECU: ${main.ecu_type || '?'}\nHW: ${main.hw || '?'}\nSW: ${main.sw || '?'}\n(see the ECU tab)`;
+    }
+  }
+  return cmp;
+}
+
+document.getElementById('kpi-ecu-chip')?.addEventListener('click', () => {
+  ensurePaneVisible('pane-sidebar');
+  document.querySelector('.side-tab-btn[data-side="side-ecu"]')?.click();
+});
 
 // ============================================================================
 // BLOCKS, MAPS & BOOKMARKS
@@ -1097,10 +1311,6 @@ function applyByteEdit(off, newVal, recordUndo = true) {
     state.editedOffsets.delete(off);
   }
   syncDiffOffset(off);
-
-  // Synchronise aussi AppState cote Rust de maniere asynchrone
-  invoke('cmd_edit_byte', { offset: off, value: newVal }).catch(reportRustSyncError);
-
   updateEditBadges();
 }
 
@@ -1125,17 +1335,7 @@ function updateEditBadges() {
 
 hexScroller?.addEventListener('keydown', (e) => {
   if (!state.activeBytes.length) return;
-
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
-    undoEdit();
-    return;
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-    e.preventDefault();
-    redoEdit();
-    return;
-  }
+  // Ctrl+Z / Ctrl+Y sont geres par le raccourci global (window).
 
   if (e.key === 'ArrowRight') {
     e.preventDefault();
@@ -1190,7 +1390,6 @@ function undoEdit() {
     syncDiffOffset(off);
   }
   state.redoStack.push(batch);
-  invoke('cmd_undo').catch(reportRustSyncError);
   updateEditBadges();
   setCursorOffset(batch[0].off, true);
   render2DView();
@@ -1206,7 +1405,6 @@ function redoEdit() {
     syncDiffOffset(off);
   }
   state.undoStack.push(batch);
-  invoke('cmd_redo').catch(reportRustSyncError);
   updateEditBadges();
   setCursorOffset(batch[batch.length - 1].off, true);
   render2DView();
@@ -1242,7 +1440,7 @@ function parseSearchPattern() {
   if (!raw.trim()) return null;
 
   if (mode === 'ascii') {
-    return Array.from(raw).map((c) => c.charCodeAt(0) & 0xff);
+    return latin1Bytes(raw);
   }
   const clean = raw.replace(/[^0-9a-fA-F]/g, '');
   if (clean.length < 2 || clean.length % 2 !== 0) return null;
@@ -1259,7 +1457,8 @@ function parseReplacePattern(findPat) {
   if (!raw.length) return null;
 
   if (mode === 'ascii') {
-    const arr = Array.from(raw).map((c) => c.charCodeAt(0) & 0xff);
+    const arr = latin1Bytes(raw);
+    if (!arr) return null;
     return findPat && arr.length !== findPat.length ? null : arr;
   }
   const clean = raw.replace(/[^0-9a-fA-F]/g, '');
@@ -1284,7 +1483,10 @@ function runFind() {
   state.findMatchIdx = -1;
 
   if (!pat || !state.activeBytes.length) {
-    if (status) status.textContent = '';
+    const raw = document.getElementById('hex-find-input')?.value || '';
+    const mode = document.getElementById('hex-find-mode')?.value || 'hex';
+    const nonLatin1 = mode === 'ascii' && raw.trim() && latin1Bytes(raw) === null;
+    if (status) status.textContent = nonLatin1 ? 'Characters must be single-byte (Latin-1)' : '';
     [prevBtn, nextBtn, repBtn, repAllBtn].forEach((b) => b && (b.disabled = true));
     return;
   }
@@ -1313,7 +1515,19 @@ function runFind() {
   }
 }
 
-document.getElementById('hex-find-input')?.addEventListener('input', runFind);
+// La recherche parcourt tout le fichier : on attend une courte pause dans la
+// frappe au lieu de relancer un scan complet a chaque caractere.
+let findDebounceTimer = null;
+document.getElementById('hex-find-input')?.addEventListener('input', () => {
+  clearTimeout(findDebounceTimer);
+  findDebounceTimer = setTimeout(runFind, 180);
+});
+document.getElementById('hex-find-input')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    clearTimeout(findDebounceTimer);
+    runFind();
+  }
+});
 document.getElementById('hex-find-mode')?.addEventListener('change', runFind);
 
 document.getElementById('btn-hex-find-next')?.addEventListener('click', () => {
@@ -1368,12 +1582,6 @@ document.getElementById('btn-hex-replace')?.addEventListener('click', () => {
       syncDiffOffset(off);
     }
   }
-  invoke('cmd_replace_bytes', {
-    findPattern: findPat,
-    replacePattern: repPat,
-    offset: startOff,
-    replaceAll: false,
-  }).catch(reportRustSyncError);
   if (batch.length) {
     state.undoStack.push(batch);
     state.redoStack = [];
@@ -1432,14 +1640,6 @@ document.getElementById('btn-hex-replace-all')?.addEventListener('click', () => 
     }
   }
 
-  if (replacedCount > 0) {
-    invoke('cmd_replace_bytes', {
-      findPattern: findPat,
-      replacePattern: repPat,
-      offset: 0,
-      replaceAll: true,
-    }).catch(reportRustSyncError);
-  }
   if (batch.length) {
     state.undoStack.push(batch);
     state.redoStack = [];
@@ -1485,7 +1685,6 @@ document.getElementById('btn-hex-fill')?.addEventListener('click', () => {
       syncDiffOffset(off);
     }
   }
-  invoke('cmd_fill_range', { startOffset: start, endOffset: end, fillByte: byteVal }).catch(reportRustSyncError);
   if (batch.length) {
     state.undoStack.push(batch);
     state.redoStack = [];
@@ -1540,6 +1739,7 @@ document.getElementById('btn-hex-sync')?.addEventListener('click', async () => {
       renderBlocksTable();
     }
     document.getElementById('kpi-maps').textContent = String(state.maps.length);
+    renderEcuInfo(summary);
     renderMapCards();
     renderHexViewport();
     render2DMinimap();
@@ -2643,7 +2843,7 @@ document.getElementById('btn-reset-3d')?.addEventListener('click', fitCamera3D);
 // EXPORT REPORT
 // ============================================================================
 document.getElementById('btn-export')?.addEventListener('click', async () => {
-  if (!state.file1Path || !state.file2Path) return;
+  if (state.isSingleMode || !state.activeBytes.length) return;
   const outPath = await save({
     defaultPath: 'HexRegius_Comparison_Report.txt',
     filters: [{ name: 'Text Report', extensions: ['txt'] }],
@@ -2651,12 +2851,9 @@ document.getElementById('btn-export')?.addEventListener('click', async () => {
   if (!outPath) return;
 
   try {
-    if (!state.isSingleMode) await pushBufferToRust();
-    await invoke('export_comparison_report', {
-      file1Path: state.file1Path,
-      file2Path: state.file2Path,
-      outputPath: outPath,
-    });
+    // Le rapport compare File 1 au buffer de l'editeur (modifications comprises).
+    await pushBufferToRust();
+    await invoke('export_comparison_report', { outputPath: outPath });
     setStatus(`Report exported to ${outPath.split(/[\\/]/).pop()}`, 'ready');
   } catch (err) {
     setStatus(`Export failed: ${err}`, 'error');

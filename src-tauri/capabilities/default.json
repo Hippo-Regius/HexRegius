@@ -6,6 +6,6 @@
   "permissions": [
     "core:default",
     "dialog:default",
-    "fs:default"
+    "core:window:allow-destroy"
   ]
 }

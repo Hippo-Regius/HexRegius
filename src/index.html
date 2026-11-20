@@ -68,6 +68,11 @@
 
         <div class="right-controls">
           <div class="kpi-inline" id="kpi-inline">
+            <span class="kpi-chip ecu-chip hidden" id="kpi-ecu-chip" title="ECU identification (see the ECU tab)">
+              <strong id="kpi-ecu-type" class="emerald">—</strong>
+              <span class="ecu-chip-sep">HW</span> <strong id="kpi-ecu-hw" class="cyan">—</strong>
+              <span class="ecu-chip-sep">SW</span> <strong id="kpi-ecu-sw" class="amber">—</strong>
+            </span>
             <span class="kpi-chip" title="Detected map candidates">Maps <strong id="kpi-maps" class="cyan">0</strong></span>
             <span class="kpi-chip" title="Modified bytes">Diff <strong id="kpi-bytes" class="amber">0 B</strong></span>
             <span class="kpi-chip" title="Similarity rate">Match <strong id="kpi-sim" class="emerald">100%</strong></span>
@@ -95,6 +100,9 @@
               <button type="button" class="side-tab-btn" data-side="side-bookmarks">
                 <span>Marks</span>
                 <span class="badge" id="bookmark-count">0</span>
+              </button>
+              <button type="button" class="side-tab-btn" data-side="side-ecu">
+                <span>ECU</span>
               </button>
             </div>
           </div>
@@ -154,6 +162,14 @@
             <div class="map-cards" id="bookmark-list">
               <div class="empty-state compact">
                 <span class="empty-sub">Place the Hex cursor on an offset and click + Add.</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="side-ecu" class="side-pane">
+            <div class="map-cards" id="ecu-info">
+              <div class="empty-state compact">
+                <span class="empty-sub">Load a dump to read the ECU type and HW / SW references.</span>
               </div>
             </div>
           </div>

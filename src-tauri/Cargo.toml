@@ -1,8 +1,8 @@
 [package]
 name = "hexregius"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "Binary comparator and hex editor for ECU dumps"
+authors = ["Hippo-Regius"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -22,7 +22,7 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
+regex = "1.13.2"
 
 
 # Optimise le moteur d'analyse meme en `tauri dev` (sinon le scan des

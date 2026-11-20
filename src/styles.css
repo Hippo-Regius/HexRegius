@@ -1540,3 +1540,152 @@ td {
   width: 144px;
   flex-shrink: 0;
 }
+/* ---------------------------------------------------------------------------
+   ECU identification (onglet ECU + resume dans la barre du haut)
+   --------------------------------------------------------------------------- */
+.ecu-chip {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ecu-chip-sep {
+  margin-left: 6px;
+  opacity: 0.7;
+}
+
+.ecu-file-title {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin: 4px 2px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ecu-file-title .dot {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+
+.ecu-summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.ecu-summary dt {
+  color: var(--text-muted);
+}
+
+.ecu-summary dd {
+  margin: 0;
+  font-weight: 700;
+  word-break: break-all;
+}
+
+.ecu-field .map-card-top span:first-child {
+  word-break: break-all;
+}
+
+.ecu-note {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  padding: 2px 4px 6px;
+  line-height: 1.4;
+}
+
+#kpi-ecu-chip {
+  cursor: pointer;
+}
+
+/* Avertissement : identification ECU differente entre File 1 et File 2 */
+.ecu-chip-warn {
+  border-color: var(--coral);
+  background: rgba(244, 63, 94, 0.14);
+}
+
+.ecu-chip-warn #kpi-ecu-type {
+  color: var(--coral);
+}
+
+.ecu-warning {
+  border: 1px solid var(--coral);
+  background: rgba(244, 63, 94, 0.1);
+  border-radius: 8px;
+  padding: 9px 10px;
+}
+
+.ecu-warning-title {
+  color: var(--coral);
+  font-weight: 700;
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+
+.ecu-warning-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  margin-bottom: 7px;
+}
+
+.ecu-compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.ecu-compare-table th,
+.ecu-compare-table td {
+  padding: 4px 5px;
+  text-align: left;
+  border-top: 1px solid var(--border);
+  word-break: break-all;
+  vertical-align: top;
+}
+
+.ecu-compare-table thead th {
+  border-top: none;
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.ecu-compare-table tbody th {
+  width: 52px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.ecu-compare-table .coral {
+  color: var(--coral);
+}
+
+.ecu-compare-table tr.ecu-diff-row {
+  background: rgba(244, 63, 94, 0.16);
+}
+
+.ecu-compare-table tr.ecu-diff-row th {
+  color: var(--coral);
+}
+
+.ecu-compare-table td,
+.ecu-compare-table tr.ecu-diff-row td {
+  font-weight: 700;
+}
+
+.ecu-missing {
+  color: var(--text-muted);
+  font-style: italic;
+  font-weight: 400 !important;
+}

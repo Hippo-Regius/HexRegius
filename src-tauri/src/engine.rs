@@ -1,7 +1,8 @@
+use crate::ecu_id::{EcuInfo, identify_ecu};
 use serde::Serialize;
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const MINIMAP_BINS: usize = 1024;
@@ -28,83 +29,38 @@ pub struct CompareSummary {
     pub blocks: Vec<DiffBlock>,
     pub map_candidates: Vec<DiffBlock>,
     pub minimap_bins: Vec<u8>,
-}
-
-#[derive(Serialize)]
-pub struct HexRow {
-    pub offset: usize,
-    pub file1_bytes: Vec<Option<u8>>,
-    pub file2_bytes: Vec<Option<u8>>,
-    pub diffs: Vec<bool>,
-    pub user_edited: Vec<bool>,
-}
-
-#[derive(Serialize)]
-pub struct DecodedMap3D {
-    pub rows: usize,
-    pub cols: usize,
-    pub file1_grid: Vec<Vec<f64>>,
-    pub file2_grid: Vec<Vec<f64>>,
-    pub diff_abs_grid: Vec<Vec<f64>>,
-    pub diff_pct_grid: Vec<Vec<f64>>,
-    pub min_val: f64,
-    pub max_val: f64,
-}
-
-#[derive(Serialize)]
-pub struct Window2DData {
-    pub start_offset: usize,
-    pub byte_length: usize,
-    pub step_bytes: usize,
-    pub file_max_size: usize,
-    pub file1_values: Vec<Option<f64>>,
-    pub file2_values: Vec<Option<f64>>,
-    pub diffs: Vec<bool>,
-}
-
-#[derive(Clone)]
-pub struct ByteChange {
-    pub offset: usize,
-    pub old_val: u8,
-    pub new_val: u8,
+    /// Identification ECU du Fichier 1 (ou du fichier unique).
+    pub file1_ecu: EcuInfo,
+    /// Identification ECU du Fichier 2 (buffer de l'editeur), en mode comparaison.
+    pub file2_ecu: Option<EcuInfo>,
 }
 
 #[derive(Serialize, Clone)]
 pub struct EditorStatus {
     pub single_file_mode: bool,
     pub dirty: bool,
-    pub can_undo: bool,
-    pub can_redo: bool,
     pub edited_bytes: usize,
     pub file1_size: usize,
     pub file2_size: usize,
 }
 
-#[derive(Serialize)]
-pub struct UndoRedoResult {
-    pub status: EditorStatus,
-    pub focus_offset: Option<usize>,
-}
-
-#[derive(Serialize)]
-pub struct BatchEditResult {
-    pub count: usize,
-    pub target_offset: Option<usize>,
-    pub status: EditorStatus,
-}
-
+/// Copie Rust des fichiers charges.
+///
+/// L'interface (main.js) est la seule source de verite pour les modifications :
+/// elle applique les editions et gere annuler/retablir. Le buffer edite n'est
+/// envoye ici (`sync_target`) qu'avant une sauvegarde, une re-analyse ou un export.
 #[derive(Default)]
 pub struct EditorBuffer {
     pub loaded: bool,
     pub single_file_mode: bool,
     pub file1_path: String,
     pub file2_path: String,
+    /// Dernier chemin ou le buffer edite a ete enregistre (vide si jamais enregistre).
+    pub saved_path: String,
     pub file1_bytes: Vec<u8>,
     pub base_target_bytes: Vec<u8>,
     pub saved_target_bytes: Vec<u8>,
     pub target_bytes: Vec<u8>,
-    pub undo_stack: Vec<Vec<ByteChange>>,
-    pub redo_stack: Vec<Vec<ByteChange>>,
 }
 
 pub struct AppState(pub Mutex<EditorBuffer>);
@@ -115,17 +71,43 @@ impl Default for AppState {
     }
 }
 
-impl EditorBuffer {
-    pub fn matches_paths(&self, file1_path: &str, file2_path: Option<&str>) -> bool {
-        if !self.loaded || self.file1_path != file1_path {
-            return false;
-        }
-        match file2_path {
-            Some(p2) if !p2.is_empty() => !self.single_file_mode && self.file2_path == p2,
-            _ => self.single_file_mode,
-        }
+/// Fichiers lus sur le disque, prets a etre installes dans l'`EditorBuffer`.
+/// La lecture et l'analyse se font hors du verrou pour ne pas bloquer les autres commandes.
+pub struct LoadedFiles {
+    file1_path: String,
+    file2_path: Option<String>,
+    file1_bytes: Vec<u8>,
+    file2_bytes: Option<Vec<u8>>,
+}
+
+impl LoadedFiles {
+    pub fn read(file1_path: &str, file2_path: Option<&str>) -> Result<Self, String> {
+        let f1 = fs::read(file1_path)
+            .map_err(|e| format!("Cannot read File 1 ({}): {}", file1_path, e))?;
+        let (p2, f2) = match file2_path {
+            Some(p2) if !p2.trim().is_empty() => {
+                let f2 = fs::read(p2).map_err(|e| format!("Cannot read File 2 ({}): {}", p2, e))?;
+                (Some(p2.to_string()), Some(f2))
+            }
+            _ => (None, None),
+        };
+        Ok(Self {
+            file1_path: file1_path.to_string(),
+            file2_path: p2,
+            file1_bytes: f1,
+            file2_bytes: f2,
+        })
     }
 
+    pub fn analyze(&self) -> CompareSummary {
+        match &self.file2_bytes {
+            Some(f2) => analyze_buffers(&self.file1_bytes, f2, false),
+            None => analyze_buffers(&self.file1_bytes, &self.file1_bytes, true),
+        }
+    }
+}
+
+impl EditorBuffer {
     pub fn status(&self) -> EditorStatus {
         let edited_bytes = self
             .target_bytes
@@ -133,7 +115,10 @@ impl EditorBuffer {
             .zip(self.base_target_bytes.iter())
             .filter(|(a, b)| a != b)
             .count()
-            + self.target_bytes.len().abs_diff(self.base_target_bytes.len());
+            + self
+                .target_bytes
+                .len()
+                .abs_diff(self.base_target_bytes.len());
 
         let (f1_size, f2_size) = if self.single_file_mode {
             (self.target_bytes.len(), 0)
@@ -144,338 +129,48 @@ impl EditorBuffer {
         EditorStatus {
             single_file_mode: self.single_file_mode,
             dirty: self.loaded && self.target_bytes != self.saved_target_bytes,
-            can_undo: !self.undo_stack.is_empty(),
-            can_redo: !self.redo_stack.is_empty(),
             edited_bytes,
             file1_size: f1_size,
             file2_size: f2_size,
         }
     }
 
-    pub fn load_files(
-        &mut self,
-        file1_path: &str,
-        file2_path: Option<&str>,
-    ) -> Result<CompareSummary, String> {
-        let f1 = fs::read(file1_path).map_err(|e| format!("Error reading File 1: {}", e))?;
-
-        match file2_path {
-            Some(p2) if !p2.trim().is_empty() => {
-                let f2 = fs::read(p2).map_err(|e| format!("Error reading File 2: {}", e))?;
-                self.loaded = true;
+    /// Installe des fichiers deja lus (voir `LoadedFiles`).
+    pub fn install(&mut self, files: LoadedFiles) {
+        self.loaded = true;
+        self.file1_path = files.file1_path;
+        self.saved_path.clear();
+        match (files.file2_path, files.file2_bytes) {
+            (Some(p2), Some(f2)) => {
                 self.single_file_mode = false;
-                self.file1_path = file1_path.to_string();
-                self.file2_path = p2.to_string();
-                self.file1_bytes = f1;
+                self.file2_path = p2;
+                self.file1_bytes = files.file1_bytes;
                 self.base_target_bytes = f2.clone();
                 self.saved_target_bytes = f2.clone();
                 self.target_bytes = f2;
-                self.undo_stack.clear();
-                self.redo_stack.clear();
-
-                Ok(analyze_buffers(&self.file1_bytes, &self.target_bytes, false))
             }
             _ => {
-                self.loaded = true;
                 self.single_file_mode = true;
-                self.file1_path = file1_path.to_string();
                 self.file2_path.clear();
-                self.file1_bytes = f1.clone();
+                let f1 = files.file1_bytes;
                 self.base_target_bytes = f1.clone();
                 self.saved_target_bytes = f1.clone();
-                self.target_bytes = f1;
-                self.undo_stack.clear();
-                self.redo_stack.clear();
-
-                Ok(analyze_buffers(&self.file1_bytes, &self.target_bytes, true))
+                self.target_bytes = f1.clone();
+                self.file1_bytes = f1;
             }
         }
     }
 
-    pub fn reanalyze(&self) -> Result<CompareSummary, String> {
+    /// Donnees necessaires a une analyse, copiees pour pouvoir relacher le verrou.
+    pub fn analysis_input(&self) -> Result<(Vec<u8>, Vec<u8>, bool), String> {
         if !self.loaded {
             return Err("No binary file loaded".into());
         }
-        Ok(analyze_buffers(
-            &self.file1_bytes,
-            &self.target_bytes,
+        Ok((
+            self.file1_bytes.clone(),
+            self.target_bytes.clone(),
             self.single_file_mode,
         ))
-    }
-
-    pub fn edit_byte(&mut self, offset: usize, new_val: u8) -> Result<EditorStatus, String> {
-        if !self.loaded {
-            return Err("No binary loaded".into());
-        }
-        if offset >= self.target_bytes.len() {
-            return Err("Offset out of bounds".into());
-        }
-        let old_val = self.target_bytes[offset];
-        if old_val != new_val {
-            self.target_bytes[offset] = new_val;
-            self.undo_stack.push(vec![ByteChange {
-                offset,
-                old_val,
-                new_val,
-            }]);
-            self.redo_stack.clear();
-        }
-        Ok(self.status())
-    }
-
-    pub fn undo(&mut self) -> Result<UndoRedoResult, String> {
-        if !self.loaded {
-            return Err("No binary loaded".into());
-        }
-        if let Some(batch) = self.undo_stack.pop() {
-            let focus_offset = batch.first().map(|c| c.offset);
-            for change in batch.iter().rev() {
-                if change.offset < self.target_bytes.len() {
-                    self.target_bytes[change.offset] = change.old_val;
-                }
-            }
-            self.redo_stack.push(batch);
-            Ok(UndoRedoResult {
-                status: self.status(),
-                focus_offset,
-            })
-        } else {
-            Ok(UndoRedoResult {
-                status: self.status(),
-                focus_offset: None,
-            })
-        }
-    }
-
-    pub fn redo(&mut self) -> Result<UndoRedoResult, String> {
-        if !self.loaded {
-            return Err("No binary loaded".into());
-        }
-        if let Some(batch) = self.redo_stack.pop() {
-            let focus_offset = batch.last().map(|c| c.offset);
-            for change in &batch {
-                if change.offset < self.target_bytes.len() {
-                    self.target_bytes[change.offset] = change.new_val;
-                }
-            }
-            self.undo_stack.push(batch);
-            Ok(UndoRedoResult {
-                status: self.status(),
-                focus_offset,
-            })
-        } else {
-            Ok(UndoRedoResult {
-                status: self.status(),
-                focus_offset: None,
-            })
-        }
-    }
-
-    pub fn find_bytes(
-        &self,
-        pattern: &[u8],
-        start_offset: usize,
-        backward: bool,
-    ) -> Result<Option<usize>, String> {
-        if !self.loaded {
-            return Err("No binary loaded".into());
-        }
-        if pattern.is_empty() || pattern.len() > self.target_bytes.len() {
-            return Ok(None);
-        }
-
-        let len = self.target_bytes.len();
-        let pat_len = pattern.len();
-
-        if !backward {
-            let start = start_offset.min(len);
-            if start + pat_len <= len {
-                if let Some(rel) = self.target_bytes[start..]
-                    .windows(pat_len)
-                    .position(|w| w == pattern)
-                {
-                    return Ok(Some(start + rel));
-                }
-            }
-            let wrap_end = (start + pat_len.saturating_sub(1)).min(len);
-            if wrap_end >= pat_len {
-                if let Some(pos) = self.target_bytes[..wrap_end]
-                    .windows(pat_len)
-                    .position(|w| w == pattern)
-                {
-                    return Ok(Some(pos));
-                }
-            }
-            Ok(None)
-        } else {
-            let end = start_offset.saturating_add(pat_len).min(len);
-            if end >= pat_len {
-                if let Some(pos) = self.target_bytes[..end]
-                    .windows(pat_len)
-                    .rposition(|w| w == pattern)
-                {
-                    return Ok(Some(pos));
-                }
-            }
-            if let Some(pos) = self
-                .target_bytes
-                .windows(pat_len)
-                .rposition(|w| w == pattern)
-            {
-                return Ok(Some(pos));
-            }
-            Ok(None)
-        }
-    }
-
-    pub fn replace_bytes(
-        &mut self,
-        find_pattern: &[u8],
-        replace_pattern: &[u8],
-        offset: usize,
-        replace_all: bool,
-    ) -> Result<BatchEditResult, String> {
-        if !self.loaded {
-            return Err("No binary loaded".into());
-        }
-        if find_pattern.is_empty() {
-            return Err("Find pattern cannot be empty".into());
-        }
-        if find_pattern.len() != replace_pattern.len() {
-            return Err("Replace pattern must have the same byte length as Find pattern".into());
-        }
-
-        let pat_len = find_pattern.len();
-        let len = self.target_bytes.len();
-
-        if replace_all {
-            let mut changes = Vec::new();
-            let mut count = 0usize;
-            let mut first_offset = None;
-            let mut i = 0usize;
-
-            while i + pat_len <= len {
-                if &self.target_bytes[i..i + pat_len] == find_pattern {
-                    for j in 0..pat_len {
-                        let old_val = self.target_bytes[i + j];
-                        let new_val = replace_pattern[j];
-                        if old_val != new_val {
-                            self.target_bytes[i + j] = new_val;
-                            changes.push(ByteChange {
-                                offset: i + j,
-                                old_val,
-                                new_val,
-                            });
-                        }
-                    }
-                    if first_offset.is_none() {
-                        first_offset = Some(i);
-                    }
-                    count += 1;
-                    i += pat_len;
-                } else {
-                    i += 1;
-                }
-            }
-
-            if !changes.is_empty() {
-                self.undo_stack.push(changes);
-                self.redo_stack.clear();
-            }
-
-            return Ok(BatchEditResult {
-                count,
-                target_offset: first_offset,
-                status: self.status(),
-            });
-        }
-
-        let match_pos =
-            if offset + pat_len <= len && &self.target_bytes[offset..offset + pat_len] == find_pattern {
-                Some(offset)
-            } else {
-                self.find_bytes(find_pattern, offset, false)?
-            };
-
-        if let Some(pos) = match_pos {
-            let mut changes = Vec::new();
-            for j in 0..pat_len {
-                let old_val = self.target_bytes[pos + j];
-                let new_val = replace_pattern[j];
-                if old_val != new_val {
-                    self.target_bytes[pos + j] = new_val;
-                    changes.push(ByteChange {
-                        offset: pos + j,
-                        old_val,
-                        new_val,
-                    });
-                }
-            }
-            if !changes.is_empty() {
-                self.undo_stack.push(changes);
-                self.redo_stack.clear();
-            }
-            let next_pos = self
-                .find_bytes(find_pattern, pos + pat_len, false)?
-                .or(Some(pos));
-            Ok(BatchEditResult {
-                count: 1,
-                target_offset: next_pos,
-                status: self.status(),
-            })
-        } else {
-            Ok(BatchEditResult {
-                count: 0,
-                target_offset: None,
-                status: self.status(),
-            })
-        }
-    }
-
-    pub fn fill_range(
-        &mut self,
-        start_offset: usize,
-        end_offset: usize,
-        fill_byte: u8,
-    ) -> Result<BatchEditResult, String> {
-        if !self.loaded || self.target_bytes.is_empty() {
-            return Err("No binary loaded".into());
-        }
-        if start_offset > end_offset {
-            return Err("Start offset must be less than or equal to End offset".into());
-        }
-        let max_idx = self.target_bytes.len() - 1;
-        if start_offset > max_idx {
-            // Auparavant le debut etait ramene sur le dernier octet : le remplissage
-            // modifiait alors un octet que l'interface n'affichait pas comme modifie.
-            return Err("Start offset is beyond the end of the file".into());
-        }
-        let start = start_offset;
-        let end = end_offset.min(max_idx);
-
-        let mut changes = Vec::new();
-        for idx in start..=end {
-            let old_val = self.target_bytes[idx];
-            if old_val != fill_byte {
-                self.target_bytes[idx] = fill_byte;
-                changes.push(ByteChange {
-                    offset: idx,
-                    old_val,
-                    new_val: fill_byte,
-                });
-            }
-        }
-
-        if !changes.is_empty() {
-            self.undo_stack.push(changes);
-            self.redo_stack.clear();
-        }
-
-        Ok(BatchEditResult {
-            count: end - start + 1,
-            target_offset: Some(start),
-            status: self.status(),
-        })
     }
 
     /// Remplace le buffer edite par celui de l'interface (source de verite).
@@ -491,12 +186,7 @@ impl EditorBuffer {
                 self.target_bytes.len()
             ));
         }
-        if data != self.target_bytes {
-            self.target_bytes = data;
-            // Les piles annuler/retablir cote Rust ne correspondent plus au contenu.
-            self.undo_stack.clear();
-            self.redo_stack.clear();
-        }
+        self.target_bytes = data;
         Ok(self.status())
     }
 
@@ -504,15 +194,56 @@ impl EditorBuffer {
         if !self.loaded {
             return Err("No binary loaded".into());
         }
-        if !self.single_file_mode && !self.file1_path.is_empty() && same_file(save_path, &self.file1_path)
+        if !self.single_file_mode
+            && !self.file1_path.is_empty()
+            && same_file(save_path, &self.file1_path)
         {
             return Err("Cannot overwrite File 1 while comparing. Choose a different file.".into());
         }
-        fs::write(save_path, &self.target_bytes)
-            .map_err(|e| format!("Failed to save binary: {}", e))?;
+        write_file_safely(Path::new(save_path), &self.target_bytes)?;
         self.saved_target_bytes = self.target_bytes.clone();
+        self.saved_path = save_path.to_string();
         Ok(self.status())
     }
+}
+
+/// Ecrit `data` dans `path` sans jamais laisser un fichier a moitie ecrit :
+/// - si `path` existe et qu'aucun `<path>.bak` n'existe encore, l'original est
+///   d'abord copie en `.bak` (la toute premiere version est ainsi conservee) ;
+/// - les donnees sont ecrites dans un fichier temporaire voisin, forcees sur le
+///   disque, puis le temporaire remplace la cible d'un seul coup (rename).
+pub fn write_file_safely(path: &Path, data: &[u8]) -> Result<(), String> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("Invalid file path: {}", path.display()))?
+        .to_string_lossy()
+        .to_string();
+    let sibling =
+        |suffix: &str| -> PathBuf { path.with_file_name(format!("{}{}", file_name, suffix)) };
+
+    if path.is_file() {
+        let bak = sibling(".bak");
+        if !bak.exists() {
+            fs::copy(path, &bak)
+                .map_err(|e| format!("Cannot create backup {}: {}", bak.display(), e))?;
+        }
+    }
+
+    let tmp = sibling(".hexregius-tmp");
+    let write_tmp = || -> std::io::Result<()> {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()
+    };
+    if let Err(e) = write_tmp() {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed to save {}: {}", path.display(), e));
+    }
+    // Sous Windows comme ailleurs, rename remplace la cible existante.
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Failed to save {}: {}", path.display(), e)
+    })
 }
 
 /// Compare deux chemins en resolvant la casse / les `..` / les liens (Windows :
@@ -542,7 +273,7 @@ fn format_hex_preview(bytes: &[u8], max_len: usize) -> String {
 }
 
 fn guess_grid_dimensions(byte_len: usize) -> (usize, usize, bool) {
-    let items = if byte_len >= 12 && byte_len % 2 == 0 {
+    let items = if byte_len >= 12 && byte_len.is_multiple_of(2) {
         byte_len / 2
     } else {
         byte_len
@@ -552,22 +283,31 @@ fn guess_grid_dimensions(byte_len: usize) -> (usize, usize, bool) {
         return (items.max(1), 1, false);
     }
 
+    // Meme minimum que la detection en mode fichier unique (score_smooth_surface) :
+    // en dessous, un bloc de differences (ex. 16 octets -> "carto 4x2") n'est
+    // presque jamais une cartographie.
+    let big_enough = items >= MIN_MAP_ITEMS;
+
     let common_widths = [16, 12, 20, 24, 10, 8, 21, 14, 18, 32, 6, 4];
     for &w in &common_widths {
         if items % w == 0 && (items / w) >= 2 {
-            return (w, items / w, true);
+            return (w, items / w, big_enough);
         }
     }
 
     let sqrt = (items as f64).sqrt() as usize;
     for w in (3..=sqrt).rev() {
         if items % w == 0 {
-            return (items / w, w, items >= 12);
+            return (items / w, w, big_enough);
         }
     }
 
-    (items.min(16), (items + 15) / 16, items >= 16)
+    // Pas de grille rectangulaire exacte : on propose un decoupage pour
+    // l'affichage, mais ce n'est pas une carto candidate.
+    (items.min(16), items.div_ceil(16), false)
 }
+
+const MIN_MAP_ITEMS: usize = 24;
 
 pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareSummary {
     if single_file_mode {
@@ -581,6 +321,8 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
             blocks: Vec::new(),
             map_candidates,
             minimap_bins,
+            file1_ecu: identify_ecu(f2),
+            file2_ecu: None,
         };
     }
 
@@ -709,6 +451,8 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
         blocks,
         map_candidates,
         minimap_bins,
+        file1_ecu: identify_ecu(f1),
+        file2_ecu: Some(identify_ecu(f2)),
     }
 }
 
@@ -721,7 +465,7 @@ fn read_u16_at(buf: &[u8], off: usize, big_endian: bool) -> u16 {
 }
 
 fn is_monotonic_u16_axis(buf: &[u8], off: usize, count: usize, big_endian: bool) -> bool {
-    if count < 4 || count > 32 || off + count * 2 > buf.len() {
+    if !(4..=32).contains(&count) || off + count * 2 > buf.len() {
         return false;
     }
     let first = read_u16_at(buf, off, big_endian);
@@ -779,7 +523,11 @@ struct RegionStats {
 
 impl Default for RegionStats {
     fn default() -> Self {
-        Self { min_v: u16::MAX, max_v: 0, zero_or_ff: 0 }
+        Self {
+            min_v: u16::MAX,
+            max_v: 0,
+            zero_or_ff: 0,
+        }
     }
 }
 
@@ -802,7 +550,11 @@ fn score_with_stats(
     min_smoothness: f64,
 ) -> Option<f64> {
     let total_elems = cols * rows;
-    let RegionStats { min_v, max_v, zero_or_ff } = stats;
+    let RegionStats {
+        min_v,
+        max_v,
+        zero_or_ff,
+    } = stats;
     let span = (max_v - min_v) as f64;
     if span < 12.0 || zero_or_ff * 3 > total_elems {
         return None;
@@ -852,14 +604,23 @@ fn detect_single_file_maps(buf: &[u8]) -> (Vec<DiffBlock>, Vec<u8>) {
 
     // Decodage unique des mots 16 bits (les offsets explores sont toujours pairs).
     let le_vals: Vec<u16> = buf
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect();
     let be_vals: Vec<u16> = le_vals.iter().map(|v| v.swap_bytes()).collect();
     let vals_for = |be: bool| if be { &be_vals } else { &le_vals };
 
     let allowed_dims = [6usize, 8, 10, 12, 14, 16, 20, 24];
-    let common_shapes = [(16usize, 16usize), (16, 12), (12, 16), (12, 12), (10, 10), (8, 8)];
+    let common_shapes = [
+        (16usize, 16usize),
+        (16, 12),
+        (12, 16),
+        (12, 12),
+        (10, 10),
+        (8, 8),
+    ];
     let mut offset = 0usize;
 
     while offset + 48 <= buf.len() && maps.len() < 600 {
@@ -886,22 +647,21 @@ fn detect_single_file_maps(buf: &[u8]) -> (Vec<DiffBlock>, Vec<u8>) {
                 let data_off = ax_y_off + r_cand * 2;
                 if is_monotonic_u16_axis(buf, ax_x_off, c_cand, be)
                     && is_monotonic_u16_axis(buf, ax_y_off, r_cand, be)
-                {
-                    if let Some(score) = score_smooth_surface(
+                    && let Some(score) = score_smooth_surface(
                         vals_for(be),
                         data_off / 2,
                         c_cand,
                         r_cand,
                         MIN_SMOOTH_WITH_HEADER,
-                    ) {
-                        matched = Some((data_off, c_cand, r_cand, score));
-                        break;
-                    }
+                    )
+                {
+                    matched = Some((data_off, c_cand, r_cand, score));
+                    break;
                 }
             }
         }
 
-        if matched.is_none() && offset % 4 == 0 {
+        if matched.is_none() && offset.is_multiple_of(4) {
             // Les formes testees commencent toutes au meme offset : leurs zones sont des
             // prefixes de 64/100/144/192/256 valeurs. On calcule min/max une seule fois.
             let start = offset / 2;
@@ -935,12 +695,12 @@ fn detect_single_file_maps(buf: &[u8]) -> (Vec<DiffBlock>, Vec<u8>) {
                     let stats = if be { &stats_be } else { &stats_le }[stats_idx(n)];
                     let Some(stats) = stats else { continue };
                     let region = &vals_for(be)[start..start + n];
-                    if let Some(score) = score_with_stats(region, cols, rows, stats, MIN_SMOOTH_BLIND)
+                    if let Some(score) =
+                        score_with_stats(region, cols, rows, stats, MIN_SMOOTH_BLIND)
+                        && score >= 82.0
                     {
-                        if score >= 82.0 {
-                            matched = Some((offset, cols, rows, score));
-                            break 'shape_loop;
-                        }
+                        matched = Some((offset, cols, rows, score));
+                        break 'shape_loop;
                     }
                 }
             }
@@ -961,11 +721,13 @@ fn detect_single_file_maps(buf: &[u8]) -> (Vec<DiffBlock>, Vec<u8>) {
                 max_diff_pct: score,
             });
 
-            let start_bin = ((data_off as u128 * MINIMAP_BINS as u128) / buf.len() as u128) as usize;
-            let end_bin =
-                (((data_off + byte_len) as u128 * MINIMAP_BINS as u128) / buf.len() as u128) as usize;
-            for b in start_bin..=end_bin.min(MINIMAP_BINS - 1) {
-                minimap_bins[b] = 190;
+            let start_bin =
+                ((data_off as u128 * MINIMAP_BINS as u128) / buf.len() as u128) as usize;
+            let end_bin = (((data_off + byte_len) as u128 * MINIMAP_BINS as u128)
+                / buf.len() as u128) as usize;
+            let last_bin = end_bin.min(MINIMAP_BINS - 1);
+            if start_bin <= last_bin {
+                minimap_bins[start_bin..=last_bin].fill(190);
             }
 
             offset = data_off + byte_len;
@@ -975,311 +737,6 @@ fn detect_single_file_maps(buf: &[u8]) -> (Vec<DiffBlock>, Vec<u8>) {
     }
 
     (maps, minimap_bins)
-}
-
-pub fn get_hex_window_from_slices(
-    f1: &[u8],
-    f2: &[u8],
-    base_target: &[u8],
-    single_file_mode: bool,
-    start_row: usize,
-    row_count: usize,
-) -> Vec<HexRow> {
-    let max_len = if single_file_mode {
-        f2.len()
-    } else {
-        f1.len().max(f2.len())
-    };
-    let mut rows = Vec::with_capacity(row_count);
-
-    for r in 0..row_count {
-        let base = (start_row + r) * 16;
-        if base >= max_len {
-            break;
-        }
-        let mut file1_bytes = Vec::with_capacity(16);
-        let mut file2_bytes = Vec::with_capacity(16);
-        let mut diffs = Vec::with_capacity(16);
-        let mut user_edited = Vec::with_capacity(16);
-
-        for c in 0..16 {
-            let idx = base + c;
-            let b1 = if single_file_mode {
-                None
-            } else {
-                f1.get(idx).copied()
-            };
-            let b2 = f2.get(idx).copied();
-            let bt = base_target.get(idx).copied();
-
-            file1_bytes.push(b1);
-            file2_bytes.push(b2);
-            diffs.push(!single_file_mode && b1 != b2);
-            user_edited.push(b2.is_some() && b2 != bt);
-        }
-
-        rows.push(HexRow {
-            offset: base,
-            file1_bytes,
-            file2_bytes,
-            diffs,
-            user_edited,
-        });
-    }
-    rows
-}
-
-fn read_file_window(path: &str, offset: usize, len: usize) -> Result<(usize, Vec<u8>), String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("Failed to open file: {}", e))?;
-    let file_len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
-    if offset >= file_len || len == 0 {
-        return Ok((file_len, Vec::new()));
-    }
-    let to_read = len.min(file_len - offset);
-    file.seek(SeekFrom::Start(offset as u64))
-        .map_err(|e| e.to_string())?;
-    let mut buf = Vec::with_capacity(to_read);
-    file.take(to_read as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| e.to_string())?;
-    Ok((file_len, buf))
-}
-
-fn decode_sample(buf: &[u8], rel: usize, step: usize, is_le: bool) -> Option<f64> {
-    match step {
-        4 => {
-            if rel + 3 < buf.len() {
-                let bytes = [buf[rel], buf[rel + 1], buf[rel + 2], buf[rel + 3]];
-                let val = if is_le {
-                    u32::from_le_bytes(bytes)
-                } else {
-                    u32::from_be_bytes(bytes)
-                };
-                Some(val as f64)
-            } else {
-                None
-            }
-        }
-        2 => {
-            if rel + 1 < buf.len() {
-                let bytes = [buf[rel], buf[rel + 1]];
-                let val = if is_le {
-                    u16::from_le_bytes(bytes)
-                } else {
-                    u16::from_be_bytes(bytes)
-                };
-                Some(val as f64)
-            } else {
-                None
-            }
-        }
-        _ => buf.get(rel).map(|&b| b as f64),
-    }
-}
-
-pub fn get_2d_window_from_slices(
-    f1: &[u8],
-    f2: &[u8],
-    single_file_mode: bool,
-    start_offset: usize,
-    byte_count: usize,
-    bit_mode: &str,
-    endian: &str,
-) -> Window2DData {
-    let step_bytes = match bit_mode {
-        "32-bit" | "32U" => 4usize,
-        "16-bit" | "16U" => 2usize,
-        _ => 1usize,
-    };
-    let is_le = endian != "HiLo";
-    let read_len = byte_count.max(step_bytes);
-
-    let active_f1 = if single_file_mode { f2 } else { f1 };
-    let file_max_size = active_f1.len().max(f2.len());
-    let f1_end = (start_offset + read_len).min(active_f1.len());
-    let f2_end = (start_offset + read_len).min(f2.len());
-    let f1_buf = if start_offset < f1_end {
-        &active_f1[start_offset..f1_end]
-    } else {
-        &[]
-    };
-    let f2_buf = if start_offset < f2_end {
-        &f2[start_offset..f2_end]
-    } else {
-        &[]
-    };
-
-    let max_buf_len = f1_buf.len().max(f2_buf.len());
-    let sample_count = (max_buf_len / step_bytes).max(if max_buf_len > 0 { 1 } else { 0 });
-
-    let mut file1_values = Vec::with_capacity(sample_count);
-    let mut file2_values = Vec::with_capacity(sample_count);
-    let mut diffs = Vec::with_capacity(sample_count);
-
-    for s in 0..sample_count {
-        let rel = s * step_bytes;
-        let v1 = decode_sample(f1_buf, rel, step_bytes, is_le);
-        let v2 = decode_sample(f2_buf, rel, step_bytes, is_le);
-        let is_diff =
-            !single_file_mode && (0..step_bytes).any(|j| f1_buf.get(rel + j) != f2_buf.get(rel + j));
-
-        file1_values.push(v1);
-        file2_values.push(v2);
-        diffs.push(is_diff);
-    }
-
-    Window2DData {
-        start_offset,
-        byte_length: sample_count * step_bytes,
-        step_bytes,
-        file_max_size,
-        file1_values,
-        file2_values,
-        diffs,
-    }
-}
-
-pub fn get_2d_window_from_disk(
-    file1_path: &str,
-    file2_path: Option<&str>,
-    start_offset: usize,
-    byte_count: usize,
-    bit_mode: &str,
-    endian: &str,
-) -> Result<Window2DData, String> {
-    let step_bytes = match bit_mode {
-        "32-bit" | "32U" => 4usize,
-        "16-bit" | "16U" => 2usize,
-        _ => 1usize,
-    };
-    let is_le = endian != "HiLo";
-    let read_len = byte_count.max(step_bytes);
-
-    let (f1_len, f1_buf) = read_file_window(file1_path, start_offset, read_len)?;
-    let (f2_len, f2_buf, single_file_mode) = match file2_path {
-        Some(p2) if !p2.trim().is_empty() => {
-            let (l, b) = read_file_window(p2, start_offset, read_len)?;
-            (l, b, false)
-        }
-        _ => (f1_len, f1_buf.clone(), true),
-    };
-
-    let file_max_size = f1_len.max(f2_len);
-    let max_buf_len = f1_buf.len().max(f2_buf.len());
-    let sample_count = (max_buf_len / step_bytes).max(if max_buf_len > 0 { 1 } else { 0 });
-
-    let mut file1_values = Vec::with_capacity(sample_count);
-    let mut file2_values = Vec::with_capacity(sample_count);
-    let mut diffs = Vec::with_capacity(sample_count);
-
-    for s in 0..sample_count {
-        let rel = s * step_bytes;
-        let v1 = decode_sample(&f1_buf, rel, step_bytes, is_le);
-        let v2 = decode_sample(&f2_buf, rel, step_bytes, is_le);
-        let is_diff =
-            !single_file_mode && (0..step_bytes).any(|j| f1_buf.get(rel + j) != f2_buf.get(rel + j));
-
-        file1_values.push(v1);
-        file2_values.push(v2);
-        diffs.push(is_diff);
-    }
-
-    Ok(Window2DData {
-        start_offset,
-        byte_length: sample_count * step_bytes,
-        step_bytes,
-        file_max_size,
-        file1_values,
-        file2_values,
-        diffs,
-    })
-}
-
-pub fn decode_map_3d_from_slices(
-    f1: &[u8],
-    f2: &[u8],
-    single_file_mode: bool,
-    offset: usize,
-    length: usize,
-    bit_mode: &str,
-    forced_cols: usize,
-) -> Result<DecodedMap3D, String> {
-    let active_f1 = if single_file_mode { f2 } else { f1 };
-    let end = (offset + length).min(active_f1.len()).min(f2.len());
-    if end <= offset {
-        return Err("Invalid byte range".into());
-    }
-
-    let s1 = &active_f1[offset..end];
-    let s2 = &f2[offset..end];
-
-    let decode_values = |buf: &[u8]| -> Vec<f64> {
-        match bit_mode {
-            "16-bit LoHi" => buf
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]) as f64)
-                .collect(),
-            "16-bit HiLo" => buf
-                .chunks_exact(2)
-                .map(|c| u16::from_be_bytes([c[0], c[1]]) as f64)
-                .collect(),
-            _ => buf.iter().map(|&b| b as f64).collect(),
-        }
-    };
-
-    let vals1 = decode_values(s1);
-    let vals2 = decode_values(s2);
-    let count = vals1.len().min(vals2.len());
-    if count == 0 {
-        return Err("Not enough data for this mode".into());
-    }
-
-    let cols = forced_cols.max(1).min(count);
-    let rows = (count + cols - 1) / cols;
-
-    let mut file1_grid = vec![vec![0.0; cols]; rows];
-    let mut file2_grid = vec![vec![0.0; cols]; rows];
-    let mut diff_abs_grid = vec![vec![0.0; cols]; rows];
-    let mut diff_pct_grid = vec![vec![0.0; cols]; rows];
-
-    let mut min_val = f64::INFINITY;
-    let mut max_val = f64::NEG_INFINITY;
-
-    for idx in 0..count {
-        let r = idx / cols;
-        let c = idx % cols;
-        let v1 = vals1[idx];
-        let v2 = vals2[idx];
-        let da = v2 - v1;
-        let dp = if v1.abs() > 1e-6 {
-            (da / v1) * 100.0
-        } else {
-            0.0
-        };
-
-        file1_grid[r][c] = v1;
-        file2_grid[r][c] = v2;
-        diff_abs_grid[r][c] = da;
-        diff_pct_grid[r][c] = (dp * 10.0).round() / 10.0;
-
-        if v2 < min_val {
-            min_val = v2;
-        }
-        if v2 > max_val {
-            max_val = v2;
-        }
-    }
-
-    Ok(DecodedMap3D {
-        rows,
-        cols,
-        file1_grid,
-        file2_grid,
-        diff_abs_grid,
-        diff_pct_grid,
-        min_val,
-        max_val,
-    })
 }
 
 #[cfg(test)]
@@ -1330,12 +787,14 @@ mod tests {
             for c in 0..cols {
                 let cur = read_u16_at(buf, data_off + (r * cols + c) * 2, big_endian) as f64;
                 if c + 1 < cols {
-                    let right = read_u16_at(buf, data_off + (r * cols + c + 1) * 2, big_endian) as f64;
+                    let right =
+                        read_u16_at(buf, data_off + (r * cols + c + 1) * 2, big_endian) as f64;
                     step_sum += (right - cur).abs();
                     edges += 1;
                 }
                 if r + 1 < rows {
-                    let down = read_u16_at(buf, data_off + ((r + 1) * cols + c) * 2, big_endian) as f64;
+                    let down =
+                        read_u16_at(buf, data_off + ((r + 1) * cols + c) * 2, big_endian) as f64;
                     step_sum += (down - cur).abs();
                     edges += 1;
                 }
@@ -1389,25 +848,23 @@ mod tests {
                     let data_off = ax_y_off + r_cand * 2;
                     if is_monotonic_u16_axis(buf, ax_x_off, c_cand, be)
                         && is_monotonic_u16_axis(buf, ax_y_off, r_cand, be)
+                        && let Some(score) = legacy_score(buf, data_off, c_cand, r_cand, be)
                     {
-                        if let Some(score) = legacy_score(buf, data_off, c_cand, r_cand, be)
-                        {
-                            matched = Some((data_off, c_cand, r_cand, score));
-                            break;
-                        }
+                        matched = Some((data_off, c_cand, r_cand, score));
+                        break;
                     }
                 }
             }
 
-            if matched.is_none() && offset % 4 == 0 {
+            if matched.is_none() && offset.is_multiple_of(4) {
                 let common_shapes = [(16, 16), (16, 12), (12, 16), (12, 12), (10, 10), (8, 8)];
                 'shape_loop: for &(cols, rows) in &common_shapes {
                     for &be in &[false, true] {
-                        if let Some(score) = legacy_score(buf, offset, cols, rows, be) {
-                            if score >= 82.0 {
-                                matched = Some((offset, cols, rows, score));
-                                break 'shape_loop;
-                            }
+                        if let Some(score) = legacy_score(buf, offset, cols, rows, be)
+                            && score >= 82.0
+                        {
+                            matched = Some((offset, cols, rows, score));
+                            break 'shape_loop;
                         }
                     }
                 }
@@ -1428,11 +885,13 @@ mod tests {
                     max_diff_pct: score,
                 });
 
-                let start_bin = ((data_off as u128 * MINIMAP_BINS as u128) / buf.len() as u128) as usize;
-                let end_bin =
-                    (((data_off + byte_len) as u128 * MINIMAP_BINS as u128) / buf.len() as u128) as usize;
-                for b in start_bin..=end_bin.min(MINIMAP_BINS - 1) {
-                    minimap_bins[b] = 190;
+                let start_bin =
+                    ((data_off as u128 * MINIMAP_BINS as u128) / buf.len() as u128) as usize;
+                let end_bin = (((data_off + byte_len) as u128 * MINIMAP_BINS as u128)
+                    / buf.len() as u128) as usize;
+                let last_bin = end_bin.min(MINIMAP_BINS - 1);
+                if start_bin <= last_bin {
+                    minimap_bins[start_bin..=last_bin].fill(190);
                 }
 
                 offset = data_off + byte_len;
@@ -1443,8 +902,6 @@ mod tests {
 
         (maps, minimap_bins)
     }
-
-
 
     fn rng_buf(len: usize, seed: u32) -> Vec<u8> {
         let mut x = seed;
@@ -1513,8 +970,15 @@ mod tests {
             }
             let new = detect_single_file_maps(&buf);
             let old = legacy_detect(&buf);
-            assert!(new.0.len() >= 4, "should find the embedded maps, got {}", new.0.len());
-            assert!(same(&new, &old), "seed {seed}: optimized scan differs from legacy");
+            assert!(
+                new.0.len() >= 4,
+                "should find the embedded maps, got {}",
+                new.0.len()
+            );
+            assert!(
+                same(&new, &old),
+                "seed {seed}: optimized scan differs from legacy"
+            );
         }
     }
 
@@ -1539,21 +1003,92 @@ mod tests {
     }
 
     #[test]
-    fn fill_range_out_of_bounds_is_rejected() {
-        let mut b = loaded(&[0; 8], &[0; 8]);
-        assert!(b.fill_range(20, 30, 0xAA).is_err());
-        assert_eq!(b.target_bytes, vec![0; 8], "nothing must be written");
-        let r = b.fill_range(6, 30, 0xAA).unwrap();
-        assert_eq!(r.count, 2);
-        assert_eq!(&b.target_bytes[6..], &[0xAA, 0xAA]);
+    fn sync_target_replaces_buffer() {
+        let mut b = loaded(&[0; 4], &[1, 2, 3, 4]);
+        let st = b.sync_target(vec![5, 6, 7, 8]).unwrap();
+        assert_eq!(b.target_bytes, vec![5, 6, 7, 8]);
+        assert!(st.dirty);
+        assert_eq!(st.edited_bytes, 4);
+        assert!(
+            b.sync_target(vec![1, 2]).is_err(),
+            "size change must be refused"
+        );
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("hexregius-test-{}-{}", tag, std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
     }
 
     #[test]
-    fn sync_target_replaces_buffer() {
-        let mut b = loaded(&[0; 4], &[1, 2, 3, 4]);
-        b.edit_byte(0, 9).unwrap();
-        b.sync_target(vec![5, 6, 7, 8]).unwrap();
-        assert_eq!(b.target_bytes, vec![5, 6, 7, 8]);
-        assert!(b.sync_target(vec![1, 2]).is_err(), "size change must be refused");
+    fn safe_write_keeps_first_original_as_backup() {
+        let d = temp_dir("bak");
+        let p = d.join("ecu.bin");
+        fs::write(&p, [1, 1, 1]).unwrap();
+
+        write_file_safely(&p, &[2, 2, 2]).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), vec![2, 2, 2]);
+        assert_eq!(fs::read(d.join("ecu.bin.bak")).unwrap(), vec![1, 1, 1]);
+
+        // Une 2e sauvegarde ne doit pas ecraser la sauvegarde d'origine.
+        write_file_safely(&p, &[3, 3, 3]).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), vec![3, 3, 3]);
+        assert_eq!(fs::read(d.join("ecu.bin.bak")).unwrap(), vec![1, 1, 1]);
+        assert!(
+            !d.join("ecu.bin.hexregius-tmp").exists(),
+            "temp file must be gone"
+        );
+
+        // Nouveau fichier : pas de .bak.
+        let n = d.join("new.bin");
+        write_file_safely(&n, &[9]).unwrap();
+        assert!(!d.join("new.bin.bak").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn save_refuses_file1_and_tracks_saved_path() {
+        let d = temp_dir("save");
+        let f1 = d.join("ori.bin");
+        fs::write(&f1, [0, 0]).unwrap();
+        let mut b = loaded(&[0, 0], &[0, 1]);
+        b.file1_path = f1.to_string_lossy().to_string();
+        assert!(b.save_edited_file(&b.file1_path.to_uppercase()).is_err());
+
+        let out = d.join("mod.bin");
+        let st = b.save_edited_file(&out.to_string_lossy()).unwrap();
+        assert!(!st.dirty);
+        assert_eq!(b.saved_path, out.to_string_lossy());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn small_diff_blocks_are_not_map_candidates() {
+        // 16 octets differents : auparavant marque "carto 4x2".
+        let f1 = vec![0u8; 64];
+        let mut f2 = f1.clone();
+        for b in &mut f2[10..26] {
+            *b = 7;
+        }
+        let s = analyze_buffers(&f1, &f2, false);
+        assert_eq!(s.blocks.len(), 1);
+        assert!(s.map_candidates.is_empty());
+
+        // 16x12 valeurs 16 bits : vraie carto.
+        let mut f3 = vec![0u8; 1024];
+        for b in &mut f3[100..100 + 384] {
+            *b = 3;
+        }
+        let s = analyze_buffers(&vec![0u8; 1024], &f3, false);
+        assert_eq!(s.map_candidates.len(), 1);
+        assert_eq!(
+            (
+                s.map_candidates[0].suggested_cols,
+                s.map_candidates[0].suggested_rows
+            ),
+            (16, 12)
+        );
     }
 }
