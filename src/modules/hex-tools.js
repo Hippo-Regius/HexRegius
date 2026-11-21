@@ -1,0 +1,252 @@
+// Outils de l'editeur hex : aller a, rechercher / remplacer, remplir.
+
+import { state } from './state.js';
+import { fmtHex, latin1Bytes, setStatus } from './utils.js';
+import { hexScroller, renderHexViewport, setCursorOffset } from './hex-view.js';
+import { updateEditBadges, writeByte, writeBytesBatch } from './edits.js';
+import { render2DView } from './view2d.js';
+
+function jumpToInputOffset() {
+  const raw = (document.getElementById('hex-goto-input')?.value || '').trim();
+  if (!raw || !state.activeBytes.length) return;
+  const radix = document.getElementById('hex-goto-radix')?.value || 'hex';
+  const cleaned = raw.replace(/^0x/i, '');
+  const val = radix === 'hex' ? parseInt(cleaned, 16) : parseInt(raw, 10);
+  if (!Number.isNaN(val)) {
+    setCursorOffset(val, true);
+    hexScroller?.focus();
+  }
+}
+
+document.getElementById('btn-hex-goto')?.addEventListener('click', jumpToInputOffset);
+document.getElementById('hex-goto-input')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') jumpToInputOffset();
+});
+
+document.getElementById('btn-hex-tools-toggle')?.addEventListener('click', () => {
+  document.getElementById('hex-tools-drawer')?.classList.toggle('hidden');
+});
+
+function parseSearchPattern() {
+  const mode = document.getElementById('hex-find-mode')?.value || 'hex';
+  const raw = document.getElementById('hex-find-input')?.value || '';
+  if (!raw.trim()) return null;
+
+  if (mode === 'ascii') {
+    return latin1Bytes(raw);
+  }
+  const clean = raw.replace(/[^0-9a-fA-F]/g, '');
+  if (clean.length < 2 || clean.length % 2 !== 0) return null;
+  const out = [];
+  for (let i = 0; i < clean.length; i += 2) {
+    out.push(parseInt(clean.slice(i, i + 2), 16));
+  }
+  return out;
+}
+
+function parseReplacePattern(findPat) {
+  const mode = document.getElementById('hex-find-mode')?.value || 'hex';
+  const raw = document.getElementById('hex-replace-input')?.value || '';
+  if (!raw.length) return null;
+
+  if (mode === 'ascii') {
+    const arr = latin1Bytes(raw);
+    if (!arr) return null;
+    return findPat && arr.length !== findPat.length ? null : arr;
+  }
+  const clean = raw.replace(/[^0-9a-fA-F]/g, '');
+  if (clean.length === 0 || clean.length % 2 !== 0) return null;
+  const out = [];
+  for (let i = 0; i < clean.length; i += 2) {
+    out.push(parseInt(clean.slice(i, i + 2), 16));
+  }
+  if (findPat && out.length !== findPat.length) return null;
+  return out;
+}
+
+function runFind() {
+  const pat = parseSearchPattern();
+  const status = document.getElementById('hex-find-status');
+  const prevBtn = document.getElementById('btn-hex-find-prev');
+  const nextBtn = document.getElementById('btn-hex-find-next');
+  const repBtn = document.getElementById('btn-hex-replace');
+  const repAllBtn = document.getElementById('btn-hex-replace-all');
+
+  state.findMatches = [];
+  state.findMatchIdx = -1;
+
+  if (!pat || !state.activeBytes.length) {
+    const raw = document.getElementById('hex-find-input')?.value || '';
+    const mode = document.getElementById('hex-find-mode')?.value || 'hex';
+    const nonLatin1 = mode === 'ascii' && raw.trim() && latin1Bytes(raw) === null;
+    if (status) status.textContent = nonLatin1 ? 'Characters must be single-byte (Latin-1)' : '';
+    [prevBtn, nextBtn, repBtn, repAllBtn].forEach((b) => b && (b.disabled = true));
+    return;
+  }
+
+  const buf = state.activeBytes;
+  const max = buf.length - pat.length;
+  for (let i = 0; i <= max; i++) {
+    let ok = true;
+    for (let j = 0; j < pat.length; j++) {
+      if (buf[i + j] !== pat[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) state.findMatches.push(i);
+  }
+
+  const has = state.findMatches.length > 0;
+  [prevBtn, nextBtn, repBtn, repAllBtn].forEach((b) => b && (b.disabled = !has));
+  if (has) {
+    state.findMatchIdx = 0;
+    setCursorOffset(state.findMatches[0], true);
+    if (status) status.textContent = `1 / ${state.findMatches.length}`;
+  } else if (status) {
+    status.textContent = '0 matches';
+  }
+}
+
+// La recherche parcourt tout le fichier : on attend une courte pause dans la
+// frappe au lieu de relancer un scan complet a chaque caractere.
+let findDebounceTimer = null;
+document.getElementById('hex-find-input')?.addEventListener('input', () => {
+  clearTimeout(findDebounceTimer);
+  findDebounceTimer = setTimeout(runFind, 180);
+});
+document.getElementById('hex-find-input')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    clearTimeout(findDebounceTimer);
+    runFind();
+  }
+});
+document.getElementById('hex-find-mode')?.addEventListener('change', runFind);
+
+document.getElementById('btn-hex-find-next')?.addEventListener('click', () => {
+  if (!state.findMatches.length) return;
+  state.findMatchIdx = (state.findMatchIdx + 1) % state.findMatches.length;
+  setCursorOffset(state.findMatches[state.findMatchIdx], true);
+  document.getElementById('hex-find-status').textContent = `${state.findMatchIdx + 1} / ${state.findMatches.length}`;
+});
+
+document.getElementById('btn-hex-find-prev')?.addEventListener('click', () => {
+  if (!state.findMatches.length) return;
+  state.findMatchIdx = (state.findMatchIdx - 1 + state.findMatches.length) % state.findMatches.length;
+  setCursorOffset(state.findMatches[state.findMatchIdx], true);
+  document.getElementById('hex-find-status').textContent = `${state.findMatchIdx + 1} / ${state.findMatches.length}`;
+});
+
+document.getElementById('btn-hex-replace')?.addEventListener('click', () => {
+  if (!state.activeBytes.length || !state.findMatches.length) return;
+  const findPat = parseSearchPattern();
+  const repPat = parseReplacePattern(findPat);
+  const status = document.getElementById('hex-find-status');
+  if (!findPat || !repPat) {
+    if (status) status.textContent = 'Same byte length required';
+    return;
+  }
+
+  const idx = state.findMatchIdx >= 0 ? state.findMatchIdx : 0;
+  const startOff = state.findMatches[idx];
+
+  // Les resultats peuvent etre perimes (octet modifie, annuler/retablir depuis la
+  // recherche) : on verifie que le motif est toujours present avant de remplacer.
+  const stillMatches =
+    startOff + findPat.length <= state.activeBytes.length &&
+    findPat.every((b, j) => state.activeBytes[startOff + j] === b);
+  if (!stillMatches) {
+    runFind();
+    if (status) status.textContent = state.findMatches.length ? 'Results refreshed — click Replace again' : '0 matches';
+    return;
+  }
+
+  writeBytesBatch(startOff, repPat);
+
+  runFind();
+  if (state.findMatches.length > 0) {
+    const nextIdx = idx % state.findMatches.length;
+    state.findMatchIdx = nextIdx;
+    setCursorOffset(state.findMatches[nextIdx], true);
+    if (status) status.textContent = `${nextIdx + 1} / ${state.findMatches.length}`;
+  }
+  render2DView();
+});
+
+document.getElementById('btn-hex-replace-all')?.addEventListener('click', () => {
+  if (!state.activeBytes.length || !state.findMatches.length) return;
+  const findPat = parseSearchPattern();
+  const repPat = parseReplacePattern(findPat);
+  const status = document.getElementById('hex-find-status');
+  if (!findPat || !repPat) {
+    if (status) status.textContent = 'Same byte length required';
+    return;
+  }
+
+  const batch = [];
+  let replacedCount = 0;
+  const patLen = findPat.length;
+  let i = 0;
+  while (i <= state.activeBytes.length - patLen) {
+    let match = true;
+    for (let j = 0; j < patLen; j++) {
+      if (state.activeBytes[i + j] !== findPat[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) {
+      for (let j = 0; j < patLen; j++) {
+        const off = i + j;
+        const oldVal = state.activeBytes[off];
+        const newVal = repPat[j];
+        if (writeByte(off, newVal)) batch.push({ off, oldVal, newVal });
+      }
+      replacedCount++;
+      i += patLen;
+    } else {
+      i++;
+    }
+  }
+
+  if (batch.length) {
+    state.undoStack.push(batch);
+    state.redoStack = [];
+    updateEditBadges();
+  }
+  runFind();
+  render2DView();
+  if (status) status.textContent = `${replacedCount} replaced`;
+  setStatus(`Replaced ${replacedCount} occurrence(s)`, 'ready');
+});
+
+document.getElementById('btn-hex-fill')?.addEventListener('click', () => {
+  if (!state.activeBytes.length) return;
+  const fromVal = parseInt((document.getElementById('hex-fill-from')?.value || '').replace(/^0x/i, ''), 16);
+  const toVal = parseInt((document.getElementById('hex-fill-to')?.value || '').replace(/^0x/i, ''), 16);
+  const byteVal = parseInt((document.getElementById('hex-fill-byte')?.value || '00').trim(), 16);
+
+  if (Number.isNaN(fromVal) || Number.isNaN(toVal) || Number.isNaN(byteVal)) {
+    setStatus('Fill: invalid offset or byte value (hex expected)', 'error');
+    return;
+  }
+  // Une valeur > 0xFF etait tronquee dans l'affichage mais refusee par le Rust :
+  // l'ecran et le fichier enregistre ne correspondaient plus.
+  if (byteVal < 0 || byteVal > 0xff) {
+    setStatus('Fill: byte value must be between 00 and FF', 'error');
+    return;
+  }
+  const start = Math.max(0, Math.min(fromVal, toVal));
+  const end = Math.min(state.activeBytes.length - 1, Math.max(fromVal, toVal));
+  if (start > end) {
+    setStatus(`Fill: range is beyond the end of the file (${fmtHex(state.activeBytes.length)})`, 'error');
+    return;
+  }
+
+  const batch = writeBytesBatch(start, new Uint8Array(end - start + 1).fill(byteVal));
+  if (batch.length) {
+    renderHexViewport();
+    render2DView();
+    setStatus(`Filled ${batch.length} bytes with 0x${byteVal.toString(16).toUpperCase().padStart(2, '0')}`, 'ready');
+  }
+});
