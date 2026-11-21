@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>HexRegius — By AAE PERFORMANCE</title>
+    <link rel="icon" type="image/png" href="./assets/logo-mark.png" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body class="no-file">
@@ -13,9 +14,9 @@
            ================================================================ -->
       <header class="topbar">
         <div class="brand">
-          <div class="brand-badge"><i data-lucide="hexagon"></i><span>HR</span></div>
+          <img src="./assets/logo-mark.png" class="brand-mark" alt="" />
           <div class="brand-text">
-            <h1>HexRegius</h1>
+            <h1><img src="./assets/logo-wordmark.png" class="brand-wordmark" alt="HexRegius" /></h1>
             <span class="brand-sub">By AAE PERFORMANCE</span>
           </div>
         </div>
@@ -49,9 +50,9 @@
         <div class="topbar-right">
           <span class="ecu-chip hidden" id="kpi-ecu-chip" title="ECU identification (see the ECU panel)">
             <i data-lucide="cpu"></i>
-            <strong id="kpi-ecu-type">—</strong>
-            <span class="ecu-chip-sep">HW</span> <strong id="kpi-ecu-hw" class="cyan">—</strong>
-            <span class="ecu-chip-sep">SW</span> <strong id="kpi-ecu-sw" class="amber">—</strong>
+            <span class="ecu-seg ecu-seg-type"><strong id="kpi-ecu-type">—</strong></span>
+            <span class="ecu-seg ecu-seg-hw"><em>HW</em><strong id="kpi-ecu-hw" class="cyan">—</strong></span>
+            <span class="ecu-seg ecu-seg-sw"><em>SW</em><strong id="kpi-ecu-sw" class="amber">—</strong></span>
           </span>
 
           <button type="button" id="btn-hex-save" class="btn btn-save" disabled title="Save edited binary (Ctrl+S)">
@@ -70,8 +71,7 @@
            ================================================================ -->
       <section class="welcome" id="welcome">
         <div class="welcome-inner">
-          <div class="welcome-logo"><i data-lucide="hexagon"></i></div>
-          <h2 class="welcome-title">HexRegius</h2>
+          <h2 class="welcome-title"><img src="./assets/logo-full.png" class="welcome-logo" alt="HexRegius" /></h2>
           <p class="welcome-sub">ECU binary suite — hex editor, map finder, 2D / 3D viewer, ECU identification.</p>
 
           <div class="welcome-actions">
@@ -99,7 +99,7 @@
       <!-- ================================================================
            ESPACE DE TRAVAIL
            ================================================================ -->
-      <!-- Zone principale : espace de travail + 2D en bas (dispositions "2D en bas" / "Complet") -->
+      <!-- Barre laterale (rail + volet) sur toute la hauteur, a gauche de la zone de travail -->
       <div class="main-area" id="main-area">
       <div class="workspace" id="workspace">
         <!-- Rail d'icones : chaque bouton ouvre / ferme son volet -->
@@ -245,9 +245,13 @@
             </div>
           </div>
         </aside>
+        <!-- Bord deplacable du volet lateral (largeur memorisee) -->
+        <div class="drawer-resizer" id="drawer-resizer" title="Drag to resize the panel"></div>
 
+        <!-- Zone de travail : vues en haut, 2D en bas (dispositions "2D en bas" / "Complet") -->
+        <div class="stage-column" id="stage-column">
         <!-- Zone principale : onglets Hex / 2D / 3D + mode cote a cote -->
-        <main class="stage">
+        <main class="stage" id="stage">
           <div class="view-tabs">
             <div class="view-tab-group" role="tablist">
               <button type="button" class="view-tab" data-view="pane-hex"><i data-lucide="binary"></i><span>Hex</span></button>
@@ -450,10 +454,11 @@
             </section>
           </div>
         </main>
-      </div>
 
-      <!-- La vue 2D est deplacee ici quand elle s'affiche en bas, sur toute la largeur -->
-      <div class="dock-bottom hidden" id="dock-bottom"></div>
+        <!-- La vue 2D est deplacee ici quand elle s'affiche en bas, sur toute la largeur de la zone de travail -->
+        <div class="dock-bottom hidden" id="dock-bottom"></div>
+        </div>
+      </div>
       </div>
 
       <!-- ================================================================

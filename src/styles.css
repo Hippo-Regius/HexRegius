@@ -290,31 +290,21 @@ select.field option {
   gap: 10px;
   flex-shrink: 0;
 }
-.brand-badge {
-  width: 36px;
-  height: 36px;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  background: var(--grad);
-  clip-path: polygon(25% 5%, 75% 5%, 100% 50%, 75% 95%, 25% 95%, 0% 50%);
-}
-.brand-badge svg {
-  display: none;
-}
-.brand-badge span {
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
+/* Logo HexRegius (src/assets) : version claire pour l'interface sombre */
+.brand-mark {
+  height: 38px;
+  width: auto;
+  display: block;
+  flex-shrink: 0;
 }
 .brand-text h1 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 800;
-  background: var(--grad);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  line-height: 0;
+}
+.brand-wordmark {
+  height: 15px;
+  width: auto;
+  margin-bottom: 4px;
 }
 .brand-sub {
   font-size: 10px;
@@ -370,8 +360,10 @@ select.field option {
   align-items: center;
   gap: 8px;
   height: 32px;
-  max-width: 240px;
-  min-width: 0;
+  /* F1 et F2 ont toujours la meme largeur, quelle que soit la longueur du nom
+     (nom coupe avec "…", nom complet au survol). */
+  width: clamp(150px, 16vw, 250px);
+  flex-shrink: 0;
   padding: 0 12px 0 4px;
   border-radius: 99px;
   border: 1px dashed var(--border-strong);
@@ -457,13 +449,15 @@ select.field option {
   flex-shrink: 0;
 }
 
+/* Resume ECU en segments : type | HW | SW. Seul le type se raccourcit ("…") ;
+   les references HW / SW restent entieres. Le contenu ne deborde jamais du cadre. */
 .ecu-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   height: 30px;
-  max-width: 380px;
-  padding: 0 12px;
+  min-width: 0;
+  max-width: 420px;
+  padding: 0 4px 0 11px;
   border-radius: 99px;
   border: 1px solid rgba(52, 211, 153, 0.35);
   background: rgba(52, 211, 153, 0.08);
@@ -471,8 +465,30 @@ select.field option {
   font-size: 11px;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
+}
+.ecu-seg {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 0 9px;
+  flex-shrink: 0;
+  border-left: 1px solid rgba(148, 163, 255, 0.18);
+}
+.ecu-seg em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+.ecu-seg-type {
+  flex-shrink: 1;
+  min-width: 40px;
+  border-left: none;
+  padding-left: 6px;
+}
+.ecu-seg-type strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ecu-chip svg {
   width: 14px;
@@ -533,25 +549,14 @@ body.no-file .topbar-right {
     transform: translateY(12px);
   }
 }
-.welcome-logo {
-  width: 72px;
-  height: 72px;
-  margin: 0 auto 14px;
-  background: var(--grad);
-  clip-path: polygon(25% 5%, 75% 5%, 100% 50%, 75% 95%, 25% 95%, 0% 50%);
-  filter: drop-shadow(0 10px 30px rgba(99, 102, 241, 0.5));
-}
-.welcome-logo svg {
-  display: none;
-}
 .welcome-title {
   margin: 0;
-  font-size: 32px;
-  font-weight: 800;
-  background: var(--grad);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  line-height: 0;
+}
+.welcome-logo {
+  width: 260px;
+  height: auto;
+  filter: drop-shadow(0 14px 36px rgba(99, 102, 241, 0.4));
 }
 .welcome-sub {
   margin: 6px 0 28px;
@@ -750,8 +755,17 @@ body.no-file .topbar-right {
   display: flex;
   min-height: 0;
 }
-.main-area.is-docked > .workspace,
-.main-area.is-docked > .dock-bottom {
+/* Colonne de travail (a droite de la barre laterale) : vues en haut, 2D en bas.
+   La barre laterale garde toute la hauteur, comme dans les IDE. */
+.stage-column {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.stage-column.is-docked > .stage,
+.stage-column.is-docked > .dock-bottom {
   flex: 0 0 auto; /* hauteurs donnees par Split.js (flex-basis) */
 }
 .dock-bottom {
@@ -848,13 +862,21 @@ body.no-file .topbar-right {
   transition: width 0.18s ease;
 }
 .drawer.open {
-  width: 330px;
+  width: var(--drawer-w, 330px);
   border-right-color: var(--border);
+}
+/* Pendant le redimensionnement : pas d'animation, curseur fixe partout. */
+.workspace.resizing .drawer {
+  transition: none;
+}
+.workspace.resizing,
+.workspace.resizing * {
+  cursor: col-resize !important;
 }
 .side-pane {
   display: none;
   flex-direction: column;
-  width: 330px;
+  width: var(--drawer-w, 330px);
   height: 100%;
   overflow: hidden;
 }
@@ -1229,8 +1251,34 @@ body.no-file .topbar-right {
 /* ============================================================================
    SCENE : onglets de vues + vues
    ============================================================================ */
+/* Bord deplacable du volet lateral */
+.drawer-resizer {
+  width: 6px;
+  margin-left: -3px;
+  margin-right: -3px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 5;
+  cursor: col-resize;
+}
+.drawer-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+.drawer-resizer:hover::after,
+.workspace.resizing .drawer-resizer::after {
+  background: var(--grad);
+}
+
 .stage {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -1997,6 +2045,21 @@ body.no-file .data-inspector {
     display: none;
   }
   .rail-label {
+    display: none;
+  }
+  /* Barre du haut : Save / Report en icone seule (infobulle au survol),
+     resume ECU plus court, pour laisser la place aux deux fichiers. */
+  .topbar-right .btn span {
+    display: none;
+  }
+  .topbar-right .btn {
+    width: 30px;
+    padding: 0;
+  }
+  .ecu-chip {
+    max-width: 300px;
+  }
+  .ecu-seg-hw {
     display: none;
   }
 }

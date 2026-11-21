@@ -29,7 +29,11 @@ const layout = {
   sizesSide: [55, 45], // largeurs Hex | 2D-3D (side)
   sizesFull: [55, 45], // largeurs Hex | 3D (full)
   sizesDock: [66, 34], // hauteurs haut | 2D en bas (bottom / full)
+  drawerWidth: 330, // largeur du volet lateral (bord deplacable)
 };
+
+const DRAWER_MIN = 260;
+const DRAWER_MAX = 560;
 
 try {
   const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}');
@@ -129,7 +133,7 @@ export function rebuildFluidSplit() {
     if (!docked && pane2d.parentElement !== views) views.insertBefore(pane2d, pane3d);
   }
   dock?.classList.toggle('hidden', !docked);
-  document.getElementById('main-area')?.classList.toggle('is-docked', docked);
+  document.getElementById('stage-column')?.classList.toggle('is-docked', docked);
 
   // Bordure entre les deux vues du haut (side / full).
   const top = shown.filter((id) => !(docked && id === 'pane-2d'));
@@ -138,9 +142,10 @@ export function rebuildFluidSplit() {
     const key = layout.mode === 'full' ? 'sizesFull' : 'sizesSide';
     hSplit = makeSplit(top.map((id) => `#${id}`), layout[key], 'horizontal', 280, (sz) => (layout[key] = sz));
   }
-  // Bordure entre le haut et la 2D en bas (bottom / full).
+  // Bordure entre le haut et la 2D en bas (bottom / full). La 2D occupe toute la
+  // largeur de la zone de travail ; la barre laterale garde toute la hauteur.
   if (docked) {
-    vSplit = makeSplit(['#workspace', '#dock-bottom'], layout.sizesDock, 'vertical', [220, 230], (sz) => (layout.sizesDock = sz));
+    vSplit = makeSplit(['#stage', '#dock-bottom'], layout.sizesDock, 'vertical', [220, 230], (sz) => (layout.sizesDock = sz));
   }
 
   // Onglets et selecteur de disposition
@@ -154,8 +159,10 @@ export function rebuildFluidSplit() {
   });
   document.querySelectorAll('.layout-btn').forEach((b) => b.classList.toggle('active', b.dataset.layout === layout.mode));
 
-  // Volet lateral
+  // Volet lateral (largeur memorisee, bord deplacable visible quand il est ouvert)
+  applyDrawerWidth();
   document.getElementById('pane-sidebar')?.classList.toggle('open', layout.drawerOpen);
+  document.getElementById('drawer-resizer')?.classList.toggle('hidden', !layout.drawerOpen);
   document.querySelectorAll('.side-pane').forEach((p) => p.classList.toggle('active', p.id === layout.side));
   document.querySelectorAll('.side-tab-btn').forEach((b) => {
     b.classList.toggle('active', layout.drawerOpen && b.dataset.side === layout.side);
@@ -240,6 +247,46 @@ document.querySelectorAll('.view-tab').forEach((tab) => {
 
 document.querySelectorAll('.layout-btn').forEach((btn) => {
   btn.addEventListener('click', () => setLayoutMode(btn.dataset.layout));
+});
+
+// --- Largeur du volet lateral (bord deplacable, comme dans VS Code) -------------
+function applyDrawerWidth() {
+  layout.drawerWidth = Math.max(DRAWER_MIN, Math.min(DRAWER_MAX, Number(layout.drawerWidth) || 330));
+  document.getElementById('workspace')?.style.setProperty('--drawer-w', `${layout.drawerWidth}px`);
+}
+
+const resizer = document.getElementById('drawer-resizer');
+resizer?.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const drawer = document.getElementById('pane-sidebar');
+  const workspace = document.getElementById('workspace');
+  const startX = e.clientX;
+  const startW = drawer?.getBoundingClientRect().width || layout.drawerWidth;
+  workspace?.classList.add('resizing');
+
+  const onMove = (ev) => {
+    layout.drawerWidth = startW + (ev.clientX - startX);
+    applyDrawerWidth();
+    notifyCanvasResize();
+  };
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    workspace?.classList.remove('resizing');
+    saveLayout();
+    notifyCanvasResize();
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+});
+
+// Double-clic sur le bord : largeur par defaut.
+resizer?.addEventListener('dblclick', () => {
+  layout.drawerWidth = 330;
+  applyDrawerWidth();
+  saveLayout();
+  notifyCanvasResize();
 });
 
 // Le volet qui s'ouvre / se ferme ou la fenetre qui change de taille : on redessine.

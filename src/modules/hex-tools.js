@@ -3,20 +3,63 @@
 import { state } from './state.js';
 import { toggleSidePanel } from './layout.js';
 import { fmtHex, latin1Bytes, setStatus } from './utils.js';
-import { hexScroller, renderHexViewport, setCursorOffset } from './hex-view.js';
+import { hexScroller, refreshOffsetRadix, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { updateEditBadges, writeByte, writeBytesBatch } from './edits.js';
 import { render2DView } from './view2d.js';
 
 function jumpToInputOffset() {
   const raw = (document.getElementById('hex-goto-input')?.value || '').trim();
   if (!raw || !state.activeBytes.length) return;
-  const radix = document.getElementById('hex-goto-radix')?.value || 'hex';
-  const cleaned = raw.replace(/^0x/i, '');
-  const val = radix === 'hex' ? parseInt(cleaned, 16) : parseInt(raw, 10);
+  const val = parseOffset(raw, state.offsetRadix);
   if (!Number.isNaN(val)) {
     setCursorOffset(val, true);
     hexScroller?.focus();
   }
+}
+
+/** Lit un offset tape dans la base choisie ; le prefixe 0x force toujours l'hexadecimal. */
+function parseOffset(raw, radix) {
+  const t = String(raw).trim();
+  if (/^0x/i.test(t)) return parseInt(t.slice(2), 16);
+  return radix === 'dec' ? parseInt(t, 10) : parseInt(t, 16);
+}
+
+// Selecteur Hex / Dec : base d'affichage des offsets (colonne d'adresses,
+// indicateur, champ "Go to offset"). Le choix est memorise.
+const RADIX_KEY = 'hexregius.offsetRadix';
+const radixSelect = document.getElementById('hex-goto-radix');
+const gotoInput = document.getElementById('hex-goto-input');
+
+function applyOffsetRadix(radix, convertInput) {
+  const prev = state.offsetRadix;
+  state.offsetRadix = radix === 'dec' ? 'dec' : 'hex';
+  if (radixSelect) radixSelect.value = state.offsetRadix;
+  if (gotoInput) {
+    gotoInput.placeholder = state.offsetRadix === 'dec' ? 'Go to offset (dec)...' : 'Go to offset (hex)...';
+    // Une valeur deja tapee est convertie dans la nouvelle base.
+    const typed = gotoInput.value.trim();
+    if (convertInput && typed && prev !== state.offsetRadix) {
+      const v = parseOffset(typed, prev);
+      if (!Number.isNaN(v)) gotoInput.value = state.offsetRadix === 'dec' ? String(v) : v.toString(16).toUpperCase();
+    }
+  }
+  try {
+    localStorage.setItem(RADIX_KEY, state.offsetRadix);
+  } catch {
+    /* stockage indisponible */
+  }
+  refreshOffsetRadix();
+}
+
+radixSelect?.addEventListener('change', () => {
+  applyOffsetRadix(radixSelect.value, true);
+  setStatus(state.offsetRadix === 'dec' ? 'Offsets shown in decimal' : 'Offsets shown in hexadecimal', 'ready');
+});
+
+try {
+  applyOffsetRadix(localStorage.getItem(RADIX_KEY) || 'hex', false);
+} catch {
+  applyOffsetRadix('hex', false);
 }
 
 document.getElementById('btn-hex-goto')?.addEventListener('click', jumpToInputOffset);

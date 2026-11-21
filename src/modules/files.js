@@ -54,10 +54,13 @@ function updateFileButtonsUI() {
   if (state.file1Path) {
     b1?.classList.add('loaded');
     if (l1) l1.textContent = state.file1Name;
+    // Nom complet au survol (l'etiquette a une largeur fixe, le nom peut etre coupe).
+    if (b1) b1.title = `File 1 — ${state.file1Path}\nClick to open another file`;
     if (analyzeBtn) analyzeBtn.disabled = false;
   } else {
     b1?.classList.remove('loaded');
     if (l1) l1.textContent = 'Select File 1...';
+    if (b1) b1.title = 'File 1 — open a dump (single-file analysis or reference ORI)';
     if (analyzeBtn) analyzeBtn.disabled = true;
   }
 
@@ -67,11 +70,13 @@ function updateFileButtonsUI() {
   if (state.file2Path) {
     b2?.classList.add('loaded');
     if (l2) l2.textContent = state.file2Name;
+    if (b2) b2.title = `File 2 — ${state.file2Path}\nClick to choose another file`;
     clear2?.classList.remove('hidden');
     if (analyzeLbl) analyzeLbl.textContent = 'Compare Files';
   } else {
     b2?.classList.remove('loaded');
     if (l2) l2.textContent = 'Optional File 2...';
+    if (b2) b2.title = 'File 2 — optional, to compare against File 1';
     clear2?.classList.add('hidden');
     if (analyzeLbl) analyzeLbl.textContent = state.file1Path ? 'Open File 1' : 'Open / Analyze';
   }

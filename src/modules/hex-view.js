@@ -6,18 +6,37 @@ import { applyByteEdit, isEditedAt } from './edits.js';
 import { armClipboardFallback } from './clipboard.js';
 import { render2DView } from './view2d.js';
 
+// --- Base d'affichage des offsets (selecteur Hex / Dec de la barre d'outils) ---
+/** Adresse de ligne dans la colonne de gauche. */
+function fmtAddr(off) {
+  return state.offsetRadix === 'dec' ? String(off).padStart(8, '0') : (off >>> 0).toString(16).toUpperCase().padStart(8, '0');
+}
+function addrLabel() {
+  return state.offsetRadix === 'dec' ? 'Offset (dec)' : 'Offset';
+}
+function fmtIndicator(off) {
+  return state.offsetRadix === 'dec' ? String(off) : fmtHex(off, 8);
+}
+
+/** Reaffiche les offsets apres un changement de base (sans toucher au curseur ni a la selection). */
+export function refreshOffsetRadix() {
+  const hexInd = document.getElementById('hex-offset-indicator');
+  if (hexInd) hexInd.textContent = fmtIndicator(state.cursorOffset);
+  if (state.activeBytes.length) initHexEditor();
+}
+
 export function initHexEditor() {
   const header = document.getElementById('hex-col-header');
   if (header) {
     if (state.isSingleMode) {
       header.className = 'hex-col-header single-mode';
       header.innerHTML =
-        '<div class="hex-hdr-inner"><span class="hex-addr">Offset</span><span class="hex-hdr-single-hex">HEX</span><span class="hex-pane-divider">│</span><span class="hex-hdr-single-ascii">ASCII</span></div>';
+        '<div class="hex-hdr-inner"><span class="hex-addr">' + addrLabel() + '</span><span class="hex-hdr-single-hex">HEX</span><span class="hex-pane-divider">│</span><span class="hex-hdr-single-ascii">ASCII</span></div>';
     } else {
       header.className = 'hex-col-header side-by-side-mode';
       header.innerHTML =
         '<div class="hex-hdr-inner side-by-side">' +
-        '<span class="hex-addr">Offset</span>' +
+        '<span class="hex-addr">' + addrLabel() + '</span>' +
         '<span class="hex-hdr-pane hdr-f1">FILE 1 (ORI)</span>' +
         '<span class="hex-pane-divider">│</span>' +
         '<span class="hex-hdr-pane hdr-f2">FILE 2 (MOD)</span>' +
@@ -171,7 +190,7 @@ export function renderHexViewport() {
       }
 
       html += `<div class="hex-row ${isCursorRow ? 'cursor-row' : ''}">
-        <span class="hex-addr">${(rowOff >>> 0).toString(16).toUpperCase().padStart(8, '0')}</span>
+        <span class="hex-addr">${fmtAddr(rowOff)}</span>
         <span class="hex-group">${g1}</span>
         <span class="hex-sep"> </span>
         <span class="hex-group">${g2}</span>
@@ -255,7 +274,7 @@ export function renderHexViewport() {
       }
 
       html += `<div class="hex-row side-by-side ${isCursorRow ? 'cursor-row' : ''}">
-        <span class="hex-addr">${(rowOff >>> 0).toString(16).toUpperCase().padStart(8, '0')}</span>
+        <span class="hex-addr">${fmtAddr(rowOff)}</span>
         <span class="hex-group">${f1g1}</span>
         <span class="hex-sep"> </span>
         <span class="hex-group">${f1g2}</span>
@@ -356,7 +375,7 @@ export function setCursorOffset(offset, scrollIntoView = false, extendSelection 
   const hexInd = document.getElementById('hex-offset-indicator');
   const posInd = document.getElementById('hex-cursor-pos');
   const paneInd = document.getElementById('hex-cursor-pane');
-  if (hexInd) hexInd.textContent = fmtHex(clamped, 8);
+  if (hexInd) hexInd.textContent = fmtIndicator(clamped);
   if (posInd) posInd.textContent = `Cursor: ${fmtHex(clamped, 8)} (${clamped})`;
   if (paneInd) paneInd.textContent = `Pane: ${state.cursorPane.toUpperCase()}`;
 

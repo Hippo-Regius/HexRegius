@@ -57,6 +57,7 @@ export const state = {
 
   // Auparavant creees au fil de l'eau dans le code : declarees ici pour que
   // tout l'etat de l'interface soit visible au meme endroit.
+  offsetRadix: 'hex', // base d'affichage des offsets dans l'editeur hex : 'hex' ou 'dec'
   analyzing: false, // analyse en cours (boutons de chargement desactives)
   copySource: 'f2', // fichier copie par Ctrl+C en mode comparaison ('f1' ou 'f2')
   bookmarkKeys: null, // cles de stockage des signets du fichier charge
