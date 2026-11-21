@@ -123,7 +123,11 @@ async fn export_comparison_report(
     };
 
     let mut out = String::new();
-    out.push_str("HexRegius - Comparison report\n");
+    out.push_str(concat!(
+        "HexRegius v",
+        env!("CARGO_PKG_VERSION"),
+        " - Comparison report\n"
+    ));
     out.push_str("=============================\n\n");
     out.push_str(&format!(
         "File 1: {} ({} bytes)\n",
@@ -196,6 +200,16 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
         .plugin(tauri_plugin_dialog::init())
+        // Titre de la fenetre avec le numero de version (celui de package.json,
+        // repris par tauri.conf.json) : "HexRegius v0.2.0".
+        .setup(|app| {
+            use tauri::Manager;
+            if let Some(win) = app.get_webview_window("main") {
+                let title = format!("HexRegius v{}", app.package_info().version);
+                let _ = win.set_title(&title);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             cmd_get_loaded_buffer,
             cmd_load_binaries,

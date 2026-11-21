@@ -628,6 +628,13 @@ body.no-file .topbar-right {
   height: 14px;
 }
 
+.welcome-version {
+  margin: 24px 0 0;
+  color: var(--text-faint);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
 .welcome-recent {
   text-align: left;
 }

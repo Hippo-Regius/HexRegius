@@ -5,6 +5,12 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { escapeHtml, setStatus } from './utils.js';
 import { openFiles } from './files.js';
 
+/* global __APP_VERSION__ */
+// Numero de version (injecte par Vite depuis package.json)
+const versionEl = document.getElementById('app-version');
+if (versionEl) versionEl.textContent = `HexRegius v${__APP_VERSION__}`;
+document.querySelector('.brand')?.setAttribute('title', `HexRegius v${__APP_VERSION__}`);
+
 const RECENT_KEY = 'hexregius.recent';
 const RECENT_MAX = 8;
 const DUMP_FILTERS = [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 'rom', 'ecu', '*'] }];
