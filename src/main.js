@@ -25,8 +25,12 @@ const state = {
   baseBytes: new Uint8Array(0),
   activeBytes: new Uint8Array(0),
   originalActiveBytes: new Uint8Array(0),
-  editedOffsets: new Set(),
-  diffOffsets: new Set(),
+  // Nombre d'octets differents de originalActiveBytes (maintenu par writeByte).
+  // Les octets modifies / differents ne sont plus stockes dans des Set : on
+  // compare directement les buffers (aucune memoire en plus, meme si tout differe).
+  editedCount: 0,
+  // Debut de la selection hex (null = pas de selection). Fin = cursorOffset.
+  selAnchor: null,
   undoStack: [],
   redoStack: [],
 
@@ -125,9 +129,9 @@ async function pushBufferToRust() {
 }
 
 async function confirmDiscardEdits() {
-  if (state.editedOffsets.size === 0) return true;
+  if (state.editedCount === 0) return true;
   try {
-    return await ask(`${state.editedOffsets.size} edited byte(s) are not saved and will be lost. Continue?`, {
+    return await ask(`${state.editedCount} edited byte(s) are not saved and will be lost. Continue?`, {
       title: 'Unsaved changes',
       kind: 'warning',
     });
@@ -531,8 +535,8 @@ async function runAnalysis() {
 
     state.undoStack = [];
     state.redoStack = [];
-    state.editedOffsets.clear();
-    state.diffOffsets.clear();
+    state.editedCount = 0;
+    state.selAnchor = null;
     state.selectedBlockIdx = -1;
     state.selectedMapIdx = -1;
     state.findMatches = [];
@@ -582,14 +586,6 @@ async function runAnalysis() {
       state.blocks = (summary.blocks || []).map(normalizeBlock);
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
 
-      // Les blocs Rust fusionnent les differences separees de 1-2 octets identiques :
-      // on ne garde que les octets reellement differents (comme apres une re-synchro).
-      for (const blk of state.blocks) {
-        for (let i = 0; i < blk.length; i++) {
-          syncDiffOffset(blk.offset + i);
-        }
-      }
-
       document.getElementById('kpi-maps').textContent = String(state.maps.length);
       document.getElementById('kpi-bytes').textContent = fmtBytes(summary.total_diff_bytes ?? summary.diff_bytes ?? 0);
       document.getElementById('kpi-sim').textContent = `${(summary.similarity_pct ?? 100).toFixed(2)}%`;
@@ -602,6 +598,7 @@ async function runAnalysis() {
     }
 
     enableLoadedControls(true);
+    loadBookmarksForFile(state.file1Path, f1Bytes);
     const ecuCmp = renderEcuInfo(summary);
     renderBlocksTable();
     renderMapCards();
@@ -922,6 +919,81 @@ function selectMap(idx, open3d = true) {
   render3DMap();
 }
 
+// --- Signets enregistres par fichier (stockage local de l'app) ---------------
+// Chaque liste est enregistree sous deux cles : le chemin du Fichier 1 (garde
+// les signets apres enregistrement des modifications au meme endroit) et une
+// empreinte du contenu charge (garde les signets si le fichier est deplace /
+// renomme). Au chargement, on prend la premiere cle trouvee.
+const BOOKMARK_PREFIX = 'hexregius.bookmarks.';
+const BOOKMARK_MAX_FILES = 300;
+
+function fnv1a32(bytes) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) {
+    h ^= bytes[i];
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function bookmarkKeysFor(path, bytes) {
+  return [`${BOOKMARK_PREFIX}path:${String(path || '').toLowerCase()}`, `${BOOKMARK_PREFIX}hash:${bytes.length}:${fnv1a32(bytes)}`];
+}
+
+function loadBookmarksForFile(path, bytes) {
+  state.bookmarkKeys = bookmarkKeysFor(path, bytes);
+  state.bookmarks = [];
+  try {
+    for (const key of state.bookmarkKeys) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const list = JSON.parse(raw)?.bookmarks;
+      if (Array.isArray(list)) {
+        state.bookmarks = list
+          .filter((b) => Number.isInteger(b?.offset) && b.offset >= 0 && b.offset < bytes.length)
+          .map((b) => ({ offset: b.offset, label: String(b.label ?? '').slice(0, 200) }));
+        break;
+      }
+    }
+  } catch (err) {
+    console.warn('Bookmarks could not be loaded:', err);
+  }
+  renderBookmarks();
+}
+
+function saveBookmarks() {
+  if (!state.bookmarkKeys) return;
+  try {
+    const value = JSON.stringify({ updated: Date.now(), bookmarks: state.bookmarks });
+    for (const key of state.bookmarkKeys) {
+      if (state.bookmarks.length) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+    }
+    pruneOldBookmarks();
+  } catch (err) {
+    setStatus(`Bookmarks could not be saved: ${err}`, 'error');
+  }
+}
+
+/** Garde au plus BOOKMARK_MAX_FILES listes (les plus anciennes sont oubliees). */
+function pruneOldBookmarks() {
+  const entries = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(BOOKMARK_PREFIX)) continue;
+    let updated = 0;
+    try {
+      updated = JSON.parse(localStorage.getItem(key))?.updated || 0;
+    } catch {
+      /* entree illisible : supprimee en premier */
+    }
+    entries.push({ key, updated });
+  }
+  if (entries.length <= BOOKMARK_MAX_FILES * 2) return;
+  entries.sort((a, b) => a.updated - b.updated);
+  entries.slice(0, entries.length - BOOKMARK_MAX_FILES * 2).forEach((e) => localStorage.removeItem(e.key));
+}
+
 function renderBookmarks() {
   const list = document.getElementById('bookmark-list');
   document.getElementById('bookmark-count').textContent = String(state.bookmarks.length);
@@ -952,6 +1024,7 @@ function renderBookmarks() {
   list.querySelectorAll('.bm-del-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.bookmarks.splice(Number(btn.dataset.del), 1);
+      saveBookmarks();
       renderBookmarks();
     });
   });
@@ -962,8 +1035,14 @@ document.getElementById('btn-add-bookmark')?.addEventListener('click', () => {
   const inp = document.getElementById('bookmark-label-input');
   const label = (inp.value || '').trim() || `Offset ${fmtHex(state.cursorOffset)}`;
   state.bookmarks.push({ offset: state.cursorOffset, label });
+  state.bookmarks.sort((a, b) => a.offset - b.offset);
   inp.value = '';
+  saveBookmarks();
   renderBookmarks();
+});
+
+document.getElementById('bookmark-label-input')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('btn-add-bookmark')?.click();
 });
 
 // ============================================================================
@@ -1086,6 +1165,9 @@ function renderHexViewport() {
 
   viewport.style.transform = `translateY(${startRow * HEX_ROW_HEIGHT}px)`;
 
+  const sel = selRange();
+  const inSel = (off) => sel !== null && off >= sel[0] && off <= sel[1];
+
   let html = '';
   for (let r = startRow; r < endRow; r++) {
     const rowOff = r * BYTES_PER_ROW;
@@ -1109,10 +1191,11 @@ function renderHexViewport() {
         const b = state.activeBytes[off];
         const hexStr = b.toString(16).toUpperCase().padStart(2, '0');
         const isCursor = off === state.cursorOffset;
-        const isEdited = state.editedOffsets.has(off);
+        const isEdited = isEditedAt(off);
 
         let cls = 'hb';
         if (isEdited) cls += ' edited';
+        if (inSel(off)) cls += ' sel';
         if (isCursor && state.cursorPane === 'hex') {
           cls += ' cursor';
           if (state.nibbleBuffer) cls += ' editing';
@@ -1124,6 +1207,7 @@ function renderHexViewport() {
 
         let aCls = 'ascii-cell';
         if (isEdited) aCls += ' edited';
+        if (inSel(off)) aCls += ' sel';
         if (isCursor && state.cursorPane === 'ascii') aCls += ' cursor';
         ascii += `<span class="${aCls}" data-off="${off}">${formatAsciiChar(b)}</span>`;
       }
@@ -1153,7 +1237,7 @@ function renderHexViewport() {
         const b2 = has2 ? state.activeBytes[off] : null;
 
         const isCursor = off === state.cursorOffset;
-        const isEdited = state.editedOffsets.has(off);
+        const isEdited = isEditedAt(off);
         const isDiff = (has1 && has2 && b1 !== b2) || (has1 !== has2);
 
         // --- File 1 (Gauche - Bleu) ---
@@ -1166,17 +1250,19 @@ function renderHexViewport() {
           const hex1 = b1.toString(16).toUpperCase().padStart(2, '0');
           let cls1 = 'hb f1-byte';
           if (isDiff) cls1 += ' diff-f1';
+          if (inSel(off) && state.copySource === 'f1') cls1 += ' sel';
           if (isCursor) cls1 += ' cursor-mirror';
-          const span1 = `<span class="${cls1}" data-off="${off}" title="File 1: ${hex1}">${hex1}</span>`;
+          const span1 = `<span class="${cls1}" data-off="${off}" data-src="f1" title="File 1: ${hex1}">${hex1}</span>`;
           if (c < 8) f1g1 += span1;
           else f1g2 += span1;
 
           let aCls1 = 'ascii-cell';
           if (isDiff) aCls1 += ' diff-f1';
+          if (inSel(off) && state.copySource === 'f1') aCls1 += ' sel';
           if (isCursor) {
             aCls1 += state.cursorPane === 'ascii' ? ' cursor' : ' cursor-mirror';
           }
-          ascii1 += `<span class="${aCls1}" data-off="${off}">${formatAsciiChar(b1)}</span>`;
+          ascii1 += `<span class="${aCls1}" data-off="${off}" data-src="f1">${formatAsciiChar(b1)}</span>`;
         }
 
         // --- File 2 (Droite - Rouge) ---
@@ -1190,6 +1276,7 @@ function renderHexViewport() {
           let cls2 = 'hb f2-byte';
           if (isEdited) cls2 += ' edited';
           else if (isDiff) cls2 += ' diff-f2';
+          if (inSel(off) && state.copySource !== 'f1') cls2 += ' sel';
           if (isCursor && state.cursorPane === 'hex') {
             cls2 += ' cursor';
             if (state.nibbleBuffer) cls2 += ' editing';
@@ -1201,6 +1288,7 @@ function renderHexViewport() {
           let aCls2 = 'ascii-cell';
           if (isEdited) aCls2 += ' edited';
           else if (isDiff) aCls2 += ' diff-f2';
+          if (inSel(off) && state.copySource !== 'f1') aCls2 += ' sel';
           if (isCursor) {
             aCls2 += state.cursorPane === 'ascii' ? ' cursor' : ' cursor-mirror';
           }
@@ -1228,25 +1316,84 @@ function renderHexViewport() {
   viewport.innerHTML = html;
 }
 
+// --- Selection a la souris : clic = curseur, Maj+clic ou glisser = selection ---
+let hexDragAnchor = null;
+
+function hexCellFromEvent(e) {
+  const cell = e.target.closest('.hb[data-off], .ascii-cell[data-off]');
+  if (!cell) return null;
+  return {
+    off: Number(cell.dataset.off),
+    pane: cell.classList.contains('hb') ? 'hex' : 'ascii',
+    src: cell.dataset.src === 'f1' ? 'f1' : 'f2',
+  };
+}
+
 document.getElementById('hex-viewport')?.addEventListener('mousedown', (e) => {
-  const hb = e.target.closest('.hb[data-off]');
-  const ac = e.target.closest('.ascii-cell[data-off]');
-  if (hb) {
-    state.cursorPane = 'hex';
-    setCursorOffset(Number(hb.dataset.off), false);
-    hexScroller?.focus();
-  } else if (ac) {
-    state.cursorPane = 'ascii';
-    setCursorOffset(Number(ac.dataset.off), false);
-    hexScroller?.focus();
+  const cell = hexCellFromEvent(e);
+  if (!cell || e.button !== 0) return;
+  e.preventDefault();
+  state.cursorPane = cell.pane;
+  if (e.shiftKey) {
+    setCursorOffset(cell.off, false, true);
+  } else {
+    state.copySource = cell.src;
+    setCursorOffset(cell.off, false);
+    hexDragAnchor = state.cursorOffset;
   }
+  hexScroller?.focus();
 });
 
-function setCursorOffset(offset, scrollIntoView = false) {
+document.getElementById('hex-viewport')?.addEventListener('mousemove', (e) => {
+  if (hexDragAnchor === null || !(e.buttons & 1)) return;
+  const cell = hexCellFromEvent(e);
+  if (!cell || cell.off === state.cursorOffset) return;
+  state.selAnchor = hexDragAnchor;
+  setCursorOffset(cell.off, false, true);
+});
+
+window.addEventListener('mouseup', () => {
+  hexDragAnchor = null;
+});
+
+/** Plage selectionnee [debut, fin] (inclusive), ou null. */
+function selRange() {
+  if (state.selAnchor === null || state.selAnchor === state.cursorOffset) return null;
+  return [Math.min(state.selAnchor, state.cursorOffset), Math.max(state.selAnchor, state.cursorOffset)];
+}
+
+function updateSelectionInfo() {
+  const info = document.getElementById('hex-selection-info');
+  const sel = selRange();
+  if (info) {
+    info.textContent = sel
+      ? `│ Sel: ${fmtHex(sel[0], 8)} – ${fmtHex(sel[1], 8)} (${sel[1] - sel[0] + 1} bytes)`
+      : '';
+  }
+  // Pre-remplit l'outil "Fill" avec la plage selectionnee.
+  if (sel) {
+    const from = document.getElementById('hex-fill-from');
+    const to = document.getElementById('hex-fill-to');
+    if (from) from.value = fmtHex(sel[0], 6);
+    if (to) to.value = fmtHex(sel[1], 6);
+  }
+}
+
+/**
+ * Deplace le curseur. Avec `extendSelection`, la selection s'etend depuis
+ * l'ancienne position (Maj+fleches, Maj+clic, glisser) ; sinon elle est annulee.
+ */
+function setCursorOffset(offset, scrollIntoView = false, extendSelection = false) {
   if (!state.activeBytes.length) return;
   const clamped = Math.max(0, Math.min(state.activeBytes.length - 1, offset));
+  if (extendSelection) {
+    if (state.selAnchor === null) state.selAnchor = state.cursorOffset;
+  } else {
+    state.selAnchor = null;
+  }
   state.cursorOffset = clamped;
   state.nibbleBuffer = '';
+  updateSelectionInfo();
 
   const hexInd = document.getElementById('hex-offset-indicator');
   const posInd = document.getElementById('hex-cursor-pos');
@@ -1288,35 +1435,63 @@ function updateDataInspector(off) {
   document.getElementById('insp-ascii').textContent = u8 >= 32 && u8 <= 126 ? `'${String.fromCharCode(u8)}'` : '.';
 }
 
-function syncDiffOffset(off) {
-  if (state.isSingleMode) return;
-  const isDiff = off >= state.baseBytes.length || state.activeBytes[off] !== state.baseBytes[off];
-  if (isDiff) state.diffOffsets.add(off);
-  else state.diffOffsets.delete(off);
+/** Octet modifie par rapport a la version chargee / enregistree ? */
+function isEditedAt(off) {
+  return off < state.activeBytes.length && state.activeBytes[off] !== state.originalActiveBytes[off];
+}
+
+/** Octet different entre File 1 et File 2 (mode comparaison) ? */
+function isDiffAt(off) {
+  const len1 = state.baseBytes.length;
+  const len2 = state.activeBytes.length;
+  if (state.isSingleMode || off < 0 || off >= Math.max(len1, len2)) return false;
+  return off >= len1 || off >= len2 || state.activeBytes[off] !== state.baseBytes[off];
+}
+
+/**
+ * Point d'entree unique pour modifier un octet (edition, annuler, retablir,
+ * remplacer, remplir, coller). Tient state.editedCount a jour.
+ * Renvoie true si l'octet a change.
+ */
+function writeByte(off, val) {
+  const old = state.activeBytes[off];
+  if (old === val) return false;
+  const orig = state.originalActiveBytes[off];
+  state.editedCount += (val !== orig ? 1 : 0) - (old !== orig ? 1 : 0);
+  state.activeBytes[off] = val;
+  return true;
+}
+
+/** Ecrit une suite d'octets en un seul pas d'annulation. Renvoie le lot. */
+function writeBytesBatch(startOff, values) {
+  const batch = [];
+  for (let j = 0; j < values.length; j++) {
+    const off = startOff + j;
+    if (off >= state.activeBytes.length) break;
+    const oldVal = state.activeBytes[off];
+    if (writeByte(off, values[j])) batch.push({ off, oldVal, newVal: values[j] });
+  }
+  if (batch.length) {
+    state.undoStack.push(batch);
+    state.redoStack = [];
+    updateEditBadges();
+  }
+  return batch;
 }
 
 function applyByteEdit(off, newVal, recordUndo = true) {
   const oldVal = state.activeBytes[off];
-  if (oldVal === newVal) return;
-
+  if (!writeByte(off, newVal)) return;
   if (recordUndo) {
     state.undoStack.push([{ off, oldVal, newVal }]);
     state.redoStack = [];
   }
-
-  state.activeBytes[off] = newVal;
-  if (newVal !== state.originalActiveBytes[off]) {
-    state.editedOffsets.add(off);
-  } else {
-    state.editedOffsets.delete(off);
-  }
-  syncDiffOffset(off);
   updateEditBadges();
 }
 
 function updateEditBadges() {
   schedule3DRefresh();
-  const count = state.editedOffsets.size;
+  const count = state.editedCount;
   const dirty = document.getElementById('hex-dirty-badge');
   const edited = document.getElementById('hex-edited-badge');
   const saveBtn = document.getElementById('btn-hex-save');
@@ -1336,25 +1511,51 @@ function updateEditBadges() {
 hexScroller?.addEventListener('keydown', (e) => {
   if (!state.activeBytes.length) return;
   // Ctrl+Z / Ctrl+Y sont geres par le raccourci global (window).
+  const ctrl = e.ctrlKey || e.metaKey;
 
-  if (e.key === 'ArrowRight') {
+  if (ctrl && !e.altKey) {
+    const key = e.key.toLowerCase();
+    if (key === 'a') {
+      e.preventDefault();
+      state.selAnchor = 0;
+      setCursorOffset(state.activeBytes.length - 1, false, true);
+    } else if (key === 'c' || key === 'v') {
+      // Pas de preventDefault : le navigateur declenche alors l'evenement
+      // copy / paste (gere plus bas, sans permission). Secours si rien n'arrive.
+      armClipboardFallback(key === 'c' ? 'copy' : 'paste');
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      setCursorOffset(e.key === 'Home' ? 0 : state.activeBytes.length - 1, true, e.shiftKey);
+    }
+    return;
+  }
+
+  // Deplacements : avec Maj, la selection s'etend.
+  const rowStart = state.cursorOffset - (state.cursorOffset % BYTES_PER_ROW);
+  const moves = {
+    ArrowRight: state.cursorOffset + 1,
+    ArrowLeft: state.cursorOffset - 1,
+    ArrowDown: state.cursorOffset + BYTES_PER_ROW,
+    ArrowUp: state.cursorOffset - BYTES_PER_ROW,
+    PageDown: state.cursorOffset + BYTES_PER_ROW * 16,
+    PageUp: state.cursorOffset - BYTES_PER_ROW * 16,
+    Home: rowStart,
+    End: rowStart + BYTES_PER_ROW - 1,
+  };
+
+  if (e.key in moves) {
     e.preventDefault();
-    setCursorOffset(state.cursorOffset + 1, true);
-  } else if (e.key === 'ArrowLeft') {
+    setCursorOffset(moves[e.key], true, e.shiftKey);
+  } else if (e.key === 'Escape') {
+    if (state.selAnchor !== null || state.nibbleBuffer) {
+      e.preventDefault();
+      setCursorOffset(state.cursorOffset, false);
+    }
+  } else if (e.key === 'Tab' && !e.shiftKey) {
+    // Tab : bascule entre la colonne HEX et la colonne ASCII.
     e.preventDefault();
-    setCursorOffset(state.cursorOffset - 1, true);
-  } else if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    setCursorOffset(state.cursorOffset + BYTES_PER_ROW, true);
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault();
-    setCursorOffset(state.cursorOffset - BYTES_PER_ROW, true);
-  } else if (e.key === 'PageDown') {
-    e.preventDefault();
-    setCursorOffset(state.cursorOffset + BYTES_PER_ROW * 16, true);
-  } else if (e.key === 'PageUp') {
-    e.preventDefault();
-    setCursorOffset(state.cursorOffset - BYTES_PER_ROW * 16, true);
+    state.cursorPane = state.cursorPane === 'hex' ? 'ascii' : 'hex';
+    setCursorOffset(state.cursorOffset, false);
   } else if (state.cursorPane === 'hex' && /^[0-9a-fA-F]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     state.nibbleBuffer += e.key.toUpperCase();
@@ -1379,15 +1580,124 @@ hexScroller?.addEventListener('keydown', (e) => {
   }
 });
 
+// ============================================================================
+// COPIER / COLLER (Ctrl+C / Ctrl+V dans l'editeur hex)
+// - colonne HEX   : copie "AA BB CC", colle des octets hex ("AABB", "AA BB", "0xAA,0xBB")
+// - colonne ASCII : copie le texte (non imprimables -> '.'), colle du texte Latin-1
+// Le collage ecrase les octets a partir du debut de la selection (ou du curseur) :
+// la taille du fichier ne change jamais. Un seul pas d'annulation.
+// ============================================================================
+const MAX_COPY_BYTES = 4 * 1024 * 1024;
+
+function bytesForCopy() {
+  const sel = selRange() || [state.cursorOffset, state.cursorOffset];
+  const src = !state.isSingleMode && state.copySource === 'f1' ? state.baseBytes : state.activeBytes;
+  const end = Math.min(sel[1], src.length - 1, sel[0] + MAX_COPY_BYTES - 1);
+  return { bytes: src.subarray(sel[0], end + 1), start: sel[0], truncated: end < sel[1] };
+}
+
+function clipboardTextForCopy() {
+  const { bytes, start, truncated } = bytesForCopy();
+  if (!bytes.length) return null;
+  const parts = new Array(bytes.length);
+  if (state.cursorPane === 'ascii') {
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i];
+      parts[i] = b >= 32 && b <= 126 ? String.fromCharCode(b) : '.';
+    }
+  } else {
+    for (let i = 0; i < bytes.length; i++) parts[i] = bytes[i].toString(16).toUpperCase().padStart(2, '0');
+  }
+  const text = parts.join(state.cursorPane === 'ascii' ? '' : ' ');
+  const from = !state.isSingleMode && state.copySource === 'f1' ? 'File 1' : state.isSingleMode ? '' : 'File 2';
+  setStatus(
+    `Copied ${bytes.length} byte(s) ${from ? `from ${from} ` : ''}at ${fmtHex(start)} as ${state.cursorPane.toUpperCase()}` +
+      (truncated ? ` (limited to ${fmtBytes(MAX_COPY_BYTES)})` : ''),
+    'ready'
+  );
+  return text;
+}
+
+function parseClipboardBytes(text) {
+  if (state.cursorPane === 'ascii') {
+    const bytes = latin1Bytes(text);
+    return bytes ? { bytes } : { error: 'Paste: text contains characters that are not single-byte (Latin-1)' };
+  }
+  const cleaned = text.replace(/0x/gi, '').replace(/[\s,;:\-]/g, '');
+  if (!cleaned.length) return { error: 'Paste: clipboard is empty' };
+  if (/[^0-9a-fA-F]/.test(cleaned)) return { error: 'Paste: clipboard is not hex (switch to the ASCII column to paste text)' };
+  if (cleaned.length % 2 !== 0) return { error: 'Paste: odd number of hex digits' };
+  const bytes = new Uint8Array(cleaned.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(cleaned.substr(i * 2, 2), 16);
+  return { bytes };
+}
+
+function pasteText(text) {
+  if (!state.activeBytes.length) return;
+  const { bytes, error } = parseClipboardBytes(text || '');
+  if (error) {
+    setStatus(error, 'error');
+    return;
+  }
+  const sel = selRange();
+  const start = sel ? sel[0] : state.cursorOffset;
+  const room = state.activeBytes.length - start;
+  const written = Math.min(bytes.length, room);
+  const batch = writeBytesBatch(start, bytes.subarray ? bytes.subarray(0, written) : bytes.slice(0, written));
+
+  setCursorOffset(Math.min(start + written - 1, state.activeBytes.length - 1), true);
+  state.selAnchor = written > 1 ? start : null;
+  updateSelectionInfo();
+  renderHexViewport();
+  render2DView();
+  setStatus(
+    `Pasted ${written} byte(s) at ${fmtHex(start)} (${batch.length} changed)` +
+      (written < bytes.length ? ` — ${bytes.length - written} byte(s) beyond end of file ignored` : ''),
+    written < bytes.length ? 'error' : 'ready'
+  );
+}
+
+let pendingClipboardOp = null;
+
+function armClipboardFallback(op) {
+  pendingClipboardOp = op;
+  setTimeout(async () => {
+    if (pendingClipboardOp !== op) return; // l'evenement natif a ete traite
+    pendingClipboardOp = null;
+    try {
+      if (op === 'copy') {
+        const text = clipboardTextForCopy();
+        if (text !== null) await navigator.clipboard.writeText(text);
+      } else {
+        pasteText(await navigator.clipboard.readText());
+      }
+    } catch (err) {
+      setStatus(`Clipboard error: ${err}`, 'error');
+    }
+  }, 60);
+}
+
+document.addEventListener('copy', (e) => {
+  if (document.activeElement !== hexScroller || !state.activeBytes.length) return;
+  pendingClipboardOp = null;
+  const text = clipboardTextForCopy();
+  if (text === null) return;
+  e.preventDefault();
+  e.clipboardData.setData('text/plain', text);
+});
+
+document.addEventListener('paste', (e) => {
+  if (document.activeElement !== hexScroller || !state.activeBytes.length) return;
+  pendingClipboardOp = null;
+  e.preventDefault();
+  pasteText(e.clipboardData?.getData('text/plain') || '');
+});
+
 function undoEdit() {
   const batch = state.undoStack.pop();
   if (!batch) return;
   for (let i = batch.length - 1; i >= 0; i--) {
-    const { off, oldVal } = batch[i];
-    state.activeBytes[off] = oldVal;
-    if (oldVal !== state.originalActiveBytes[off]) state.editedOffsets.add(off);
-    else state.editedOffsets.delete(off);
-    syncDiffOffset(off);
+    writeByte(batch[i].off, batch[i].oldVal);
   }
   state.redoStack.push(batch);
   updateEditBadges();
@@ -1399,10 +1709,7 @@ function redoEdit() {
   const batch = state.redoStack.pop();
   if (!batch) return;
   for (const { off, newVal } of batch) {
-    state.activeBytes[off] = newVal;
-    if (newVal !== state.originalActiveBytes[off]) state.editedOffsets.add(off);
-    else state.editedOffsets.delete(off);
-    syncDiffOffset(off);
+    writeByte(off, newVal);
   }
   state.undoStack.push(batch);
   updateEditBadges();
@@ -1568,25 +1875,7 @@ document.getElementById('btn-hex-replace')?.addEventListener('click', () => {
     return;
   }
 
-  const batch = [];
-  for (let j = 0; j < repPat.length; j++) {
-    const off = startOff + j;
-    if (off >= state.activeBytes.length) break;
-    const oldVal = state.activeBytes[off];
-    const newVal = repPat[j];
-    if (oldVal !== newVal) {
-      batch.push({ off, oldVal, newVal });
-      state.activeBytes[off] = newVal;
-      if (newVal !== state.originalActiveBytes[off]) state.editedOffsets.add(off);
-      else state.editedOffsets.delete(off);
-      syncDiffOffset(off);
-    }
-  }
-  if (batch.length) {
-    state.undoStack.push(batch);
-    state.redoStack = [];
-    updateEditBadges();
-  }
+  writeBytesBatch(startOff, repPat);
 
   runFind();
   if (state.findMatches.length > 0) {
@@ -1625,13 +1914,7 @@ document.getElementById('btn-hex-replace-all')?.addEventListener('click', () => 
         const off = i + j;
         const oldVal = state.activeBytes[off];
         const newVal = repPat[j];
-        if (oldVal !== newVal) {
-          batch.push({ off, oldVal, newVal });
-          state.activeBytes[off] = newVal;
-          if (newVal !== state.originalActiveBytes[off]) state.editedOffsets.add(off);
-          else state.editedOffsets.delete(off);
-          syncDiffOffset(off);
-        }
+        if (writeByte(off, newVal)) batch.push({ off, oldVal, newVal });
       }
       replacedCount++;
       i += patLen;
@@ -1674,21 +1957,8 @@ document.getElementById('btn-hex-fill')?.addEventListener('click', () => {
     return;
   }
 
-  const batch = [];
-  for (let off = start; off <= end; off++) {
-    const oldVal = state.activeBytes[off];
-    if (oldVal !== byteVal) {
-      batch.push({ off, oldVal, newVal: byteVal });
-      state.activeBytes[off] = byteVal;
-      if (byteVal !== state.originalActiveBytes[off]) state.editedOffsets.add(off);
-      else state.editedOffsets.delete(off);
-      syncDiffOffset(off);
-    }
-  }
+  const batch = writeBytesBatch(start, new Uint8Array(end - start + 1).fill(byteVal));
   if (batch.length) {
-    state.undoStack.push(batch);
-    state.redoStack = [];
-    updateEditBadges();
     renderHexViewport();
     render2DView();
     setStatus(`Filled ${batch.length} bytes with 0x${byteVal.toString(16).toUpperCase().padStart(2, '0')}`, 'ready');
@@ -1709,7 +1979,7 @@ document.getElementById('btn-hex-save')?.addEventListener('click', async () => {
       savePath: outPath,
     });
     state.originalActiveBytes = new Uint8Array(state.activeBytes);
-    state.editedOffsets.clear();
+    state.editedCount = 0;
     updateEditBadges();
     renderHexViewport();
     setStatus(`Saved edited binary to ${outPath.split(/[\\/]/).pop()}`, 'ready');
@@ -1727,13 +1997,8 @@ document.getElementById('btn-hex-sync')?.addEventListener('click', async () => {
     if (state.isSingleMode) {
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
     } else {
-      state.diffOffsets.clear();
       state.blocks = (summary.blocks || []).map(normalizeBlock);
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
-      const maxLen = Math.max(state.baseBytes.length, state.activeBytes.length);
-      for (let i = 0; i < maxLen; i++) {
-        syncDiffOffset(i);
-      }
       document.getElementById('kpi-bytes').textContent = fmtBytes(summary.total_diff_bytes ?? 0);
       document.getElementById('kpi-sim').textContent = `${(summary.similarity_pct ?? 100).toFixed(2)}%`;
       renderBlocksTable();
@@ -2073,35 +2338,30 @@ document.getElementById('btn-2d-big-fwd')?.addEventListener('click', () => {
 });
 
 // Navigation Diffs 2D (◀ Diff / Diff ▶)
-function getDiffOffsetsSorted() {
-  if (state.isSingleMode || !state.diffOffsets.size) return [];
-  return Array.from(state.diffOffsets).sort((a, b) => a - b);
+/**
+ * Debut de la zone de differences suivante (direction > 0) ou precedente,
+ * en partant de `from` et en faisant le tour du fichier. null si aucune.
+ * On navigue de zone en zone (debut de chaque suite d'octets differents),
+ * sinon chaque clic n'avancerait que d'un octet a l'interieur d'une zone.
+ * Parcours direct des buffers : rien n'est stocke en memoire.
+ */
+function findDiffRunStart(from, direction) {
+  const maxLen = Math.max(state.baseBytes.length, state.activeBytes.length);
+  if (!maxLen) return null;
+  const isRunStart = (i) => isDiffAt(i) && !isDiffAt(i - 1);
+  for (let k = 1; k <= maxLen; k++) {
+    const i = (((from + direction * k) % maxLen) + maxLen) % maxLen;
+    if (isRunStart(i)) return i;
+  }
+  return null;
 }
 
 function jumpTo2DDiff(direction) {
   if (!state.activeBytes.length || state.isSingleMode) return;
-  const sorted = getDiffOffsetsSorted();
-  if (!sorted.length) {
+  const target = findDiffRunStart(state.view2d.startOffset, direction > 0 ? 1 : -1);
+  if (target === null) {
     setStatus('No differences found', 'idle');
     return;
-  }
-
-  // On navigue de zone en zone (debut de chaque suite d'octets differents),
-  // sinon chaque clic n'avancait que d'un octet a l'interieur d'une meme zone.
-  const runStarts = sorted.filter((off, i) => i === 0 || sorted[i - 1] !== off - 1);
-  const cur = state.view2d.startOffset;
-  let target = null;
-
-  if (direction > 0) {
-    target = runStarts.find((off) => off > cur) ?? runStarts[0];
-  } else {
-    for (let i = runStarts.length - 1; i >= 0; i--) {
-      if (runStarts[i] < cur) {
-        target = runStarts[i];
-        break;
-      }
-    }
-    if (target === null) target = runStarts[runStarts.length - 1];
   }
 
   state.view2d.startOffset = Math.max(0, Math.min(state.activeBytes.length - 1, target));
@@ -2659,7 +2919,7 @@ function render3DMap() {
     v2[i] = b;
     let edited = false;
     for (let k = 0; k < step; k++) {
-      if (state.editedOffsets.has(off + k)) edited = true;
+      if (isEditedAt(off + k)) edited = true;
     }
     if (edited) marks[i] = 2;
     else if (!state.isSingleMode && a !== b) marks[i] = 1;

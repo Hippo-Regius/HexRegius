@@ -1689,3 +1689,21 @@ td {
   font-style: italic;
   font-weight: 400 !important;
 }
+
+/* Selection dans l'editeur hex (Maj+fleches, Maj+clic, glisser, Ctrl+A) */
+.hb.sel,
+.ascii-cell.sel {
+  background: rgba(167, 139, 250, 0.32);
+  color: #ede9fe;
+}
+
+.hb.sel.edited,
+.ascii-cell.sel.edited {
+  background: rgba(167, 139, 250, 0.45);
+  color: #fde68a;
+}
+
+.hex-sel-info {
+  color: #c4b5fd;
+  margin-left: 6px;
+}
