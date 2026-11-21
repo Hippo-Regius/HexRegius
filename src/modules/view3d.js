@@ -5,7 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { state } from './state.js';
 import { fmtHex, setStatus } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
-import { setCursorOffset } from './hex-view.js';
+import { selRange, setCursorOffset } from './hex-view.js';
 import { isEditedAt } from './edits.js';
 import { readSampleValue } from './view2d.js';
 
@@ -299,6 +299,65 @@ function fitCamera3D() {
   controls3d.update();
 }
 
+// --- Selection et curseur affiches en 3D --------------------------------------
+let sel3dObject = null;
+
+function disposeSel3D() {
+  if (!sel3dObject) return;
+  sel3dObject.parent?.remove(sel3dObject);
+  disposeObject3D(sel3dObject);
+  sel3dObject = null;
+}
+
+/** Cellules selectionnees (violet) et cellule du curseur (cyan) sur la surface 3D. */
+function updateSelection3D() {
+  disposeSel3D();
+  if (!cell3d || !group3d) return;
+  const { rows, cols, step, baseOff, z, minZ, maxZ, H, cell, W, D } = cell3d;
+  const span = maxZ - minZ || 1;
+  const sel = selRange();
+  const pos = (i, lift) => {
+    const r = Math.floor(i / cols);
+    const c = i % cols;
+    return [c * cell - W / 2, ((z[i] - minZ) / span) * H + lift, r * cell - D / 2];
+  };
+
+  const obj = new THREE.Group();
+  if (sel) {
+    const pts = [];
+    for (let i = 0; i < rows * cols; i++) {
+      const a = baseOff + i * step;
+      if (a + step - 1 >= sel[0] && a <= sel[1]) pts.push(...pos(i, 0.3));
+    }
+    if (pts.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const p = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xa78bfa, size: 11, sizeAttenuation: false, depthTest: false }));
+      p.renderOrder = 11;
+      obj.add(p);
+    }
+  }
+  const ci = Math.floor((state.cursorOffset - baseOff) / step);
+  if (ci >= 0 && ci < rows * cols) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos(ci, 0.35), 3));
+    const p = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x22d3ee, size: 14, sizeAttenuation: false, depthTest: false }));
+    p.renderOrder = 12;
+    obj.add(p);
+  }
+  if (obj.children.length) {
+    sel3dObject = obj;
+    group3d.add(obj);
+  }
+}
+
+// Synchronisation : la 3D suit le curseur (voir follow3DToCursor) et affiche la
+// selection commune a chaque deplacement du curseur, d'ou qu'il vienne.
+window.addEventListener('hexregius:cursor', () => {
+  updateSelection3D();
+  follow3DToCursor();
+});
+
 function hideTooltip3D() {
   document.getElementById('map3d-tooltip')?.classList.add('hidden');
   if (hoverMarker3d) hoverMarker3d.visible = false;
@@ -431,18 +490,57 @@ function init3DScene() {
     hideTooltip3D();
   });
 
+  // Clic = curseur. Maj+clic = selection depuis le curseur. Maj+glisser = selection
+  // de cellule a cellule (la rotation est suspendue pendant le glisser).
   let down = null;
+  let sel3dDrag = null;
+  const cellOffset = (pick) => cell3d.baseOff + pick.i * cell3d.step;
+
   canvas.addEventListener('pointerdown', (ev) => {
     down = { x: ev.clientX, y: ev.clientY };
+    if (!ev.shiftKey || ev.button !== 0 || !cell3d) return;
+    const pick = pickCell3D(ev.clientX, ev.clientY);
+    if (!pick) return;
+    controls3d.enabled = false;
+    sel3dDrag = { start: cellOffset(pick), from: state.selAnchor ?? state.cursorOffset, moved: false };
+    // Phase de capture : coupe la rotation (OrbitControls) avant qu'elle ne demarre.
+  }, { capture: true });
+  canvas.addEventListener('pointermove', (ev) => {
+    if (!sel3dDrag || !(ev.buttons & 1)) return;
+    const pick = pickCell3D(ev.clientX, ev.clientY);
+    if (!pick) return;
+    const off = cellOffset(pick);
+    if (off === sel3dDrag.start && !sel3dDrag.moved) return;
+    sel3dDrag.moved = true;
+    // La selection couvre les valeurs entieres (8 ou 16 bits) des deux cellules.
+    const a = Math.min(sel3dDrag.start, off);
+    const b = Math.max(sel3dDrag.start, off) + cell3d.step - 1;
+    state.selAnchor = off >= sel3dDrag.start ? a : b;
+    setCursorOffset(off >= sel3dDrag.start ? b : a, true, true);
   });
   canvas.addEventListener('pointerup', (ev) => {
+    const drag = sel3dDrag;
+    sel3dDrag = null;
+    if (controls3d) controls3d.enabled = true;
     if (!down) return;
     const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
     down = null;
-    if (moved > 4 || !cell3d) return;
+    if (!cell3d) return;
+    if (drag) {
+      if (!drag.moved) {
+        // Maj+clic : de l'ancien curseur (ou debut de selection) a cette cellule.
+        const end = drag.start >= drag.from ? drag.start + cell3d.step - 1 : drag.start;
+        state.selAnchor = drag.from;
+        setCursorOffset(end, true, true);
+      }
+      const sel = selRange();
+      if (sel) setStatus(`3D selection ${fmtHex(sel[0])} – ${fmtHex(sel[1])} (${sel[1] - sel[0] + 1} bytes)`, 'ready');
+      return;
+    }
+    if (moved > 4) return;
     const pick = pickCell3D(ev.clientX, ev.clientY);
     if (!pick) return;
-    const off = cell3d.baseOff + pick.i * cell3d.step;
+    const off = cellOffset(pick);
     setCursorOffset(off, true);
     setStatus(`3D cell R${pick.r} C${pick.c} → hex cursor ${fmtHex(off)}`, 'ready');
   });
@@ -489,6 +587,7 @@ export function render3DMap() {
     empty?.classList.remove('hidden');
     if (badge) badge.classList.add('hidden');
     if (legend) legend.classList.add('hidden');
+    document.getElementById('map3d-files')?.classList.add('hidden');
     return;
   }
 
@@ -558,27 +657,43 @@ export function render3DMap() {
     side: THREE.DoubleSide,
   });
   mesh3d = new THREE.Mesh(geom, mat);
+  mesh3d.renderOrder = 0;
   group3d.add(mesh3d);
 
   if (showWire) {
-    group3d.add(buildGridLines(z, rows, cols, cell, W, D, minZ, maxZ, H, 0.015, 0x0b1220, 0.5));
+    const wire = buildGridLines(z, rows, cols, cell, W, D, minZ, maxZ, H, 0.015, 0x0b1220, 0.5);
+    wire.renderOrder = 1;
+    group3d.add(wire);
   }
 
+  // Superposition F1 + F2 : la surface de File 1 (voile cyan) ne doit apparaitre
+  // que la ou elle est REELLEMENT au-dessus de File 2. Auparavant, son quadrillage
+  // etait dessine un peu plus haut que celui de File 2 et son voile a la meme
+  // hauteur : partout ou les valeurs sont egales (la majorite d'une carto), File 1
+  // passait devant File 2, et l'ordre de dessin variait selon l'angle de vue.
   if (zGhost) {
     const ghostGeom = buildSurfaceGeometry(zGhost, rows, cols, cell, W, D, minZ, maxZ, H);
-    group3d.add(
-      new THREE.Mesh(
-        ghostGeom,
-        new THREE.MeshBasicMaterial({
-          color: 0x38bdf8,
-          transparent: true,
-          opacity: 0.16,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        })
-      )
+    const ghost = new THREE.Mesh(
+      ghostGeom,
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        // Repousse legerement le voile derriere File 2 la ou ils se confondent.
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2,
+      })
     );
-    group3d.add(buildGridLines(zGhost, rows, cols, cell, W, D, minZ, maxZ, H, 0.02, 0x38bdf8, 0.8));
+    ghost.renderOrder = 2; // toujours apres la surface opaque de File 2
+    group3d.add(ghost);
+    // Quadrillage de File 1 legerement SOUS sa surface : cache par File 2 quand les
+    // valeurs sont egales, visible seulement quand File 1 depasse.
+    const ghostWire = buildGridLines(zGhost, rows, cols, cell, W, D, minZ, maxZ, H, -0.02, 0x38bdf8, 0.8);
+    ghostWire.renderOrder = 3;
+    group3d.add(ghostWire);
   }
 
   if (showMarks) {
@@ -643,6 +758,37 @@ export function render3DMap() {
     document.getElementById('legend-min').textContent = fmt3DValue(minZ, zMode);
     document.getElementById('legend-max').textContent = fmt3DValue(maxZ, zMode);
   }
+  render3DFileLegend(zMode);
+  sel3dObject = null; // detruit par clear3DGroup
+  updateSelection3D();
+}
+
+/**
+ * Legende en bas a gauche de la 3D : quelle surface correspond a quel fichier,
+ * avec son nom, selon le mode de hauteur choisi (evite de confondre F1 et F2,
+ * surtout apres un echange des fichiers).
+ */
+function render3DFileLegend(zMode) {
+  const box = document.getElementById('map3d-files');
+  if (!box) return;
+  // Version compacte : pastille de couleur + etiquette F1 / F2 (memes couleurs
+  // que les fichiers dans la barre du haut).
+  if (state.isSingleMode) {
+    box.classList.add('hidden');
+    return;
+  }
+  const item = (swatch, tag) =>
+    `<span class="map3d-file-item"><span class="map3d-swatch ${swatch}"></span><span class="map3d-file-tag ${tag.toLowerCase()}">${tag}</span></span>`;
+
+  let html;
+  if (zMode === 'both') html = item('surface', 'F2') + item('veil', 'F1');
+  else if (zMode === 'file1') html = item('surface', 'F1');
+  else if (zMode === 'diff_abs' || zMode === 'diff_pct') {
+    html = `${item('surface', 'F2')}<span class="map3d-file-op">−</span><span class="map3d-file-tag f1">F1</span>`;
+  } else html = item('surface', 'F2');
+
+  box.innerHTML = html;
+  box.classList.remove('hidden');
 }
 
 export function schedule3DRefresh() {
@@ -653,27 +799,97 @@ export function schedule3DRefresh() {
   state.refresh3dTimer = setTimeout(render3DMap, 120);
 }
 
-function inspectCursorIn3D() {
-  if (!state.activeBytes.length) return;
-  ensurePaneVisible('pane-3d');
-
+/**
+ * Affiche en 3D une fenetre d'environ 256 valeurs a partir de `offset`
+ * (meme decoupage que "Cursor 3D"). `prefix` sert au libelle du badge.
+ */
+function show3DWindowAt(offset, prefix) {
   const fmt = document.getElementById('bit-mode')?.value || '16-bit LoHi';
   const step = fmt.startsWith('16-bit') ? 2 : 1;
   const targetCols = Math.max(2, Math.min(128, Number(document.getElementById('cols-input')?.value) || 16));
-  const availSamples = Math.max(0, Math.floor((state.activeBytes.length - state.cursorOffset) / step));
+  const availSamples = Math.max(0, Math.floor((state.activeBytes.length - offset) / step));
   const desiredSamples = Math.min(256, availSamples);
   const effCols = Math.max(2, Math.min(targetCols, Math.floor((desiredSamples || 4) / 2)));
   const effRows = Math.max(2, Math.min(16, Math.floor((desiredSamples || 4) / effCols)));
 
   state.view3d = {
-    offset: state.cursorOffset,
+    offset,
     length: Math.max(4, desiredSamples) * step,
     cols: effCols,
     rows: effRows,
-    label: `Cursor ${fmtHex(state.cursorOffset)} • ${effRows}×${effCols}`,
+    label: `${prefix} ${fmtHex(offset)} • ${effRows}×${effCols}`,
   };
   document.getElementById('cols-input').value = String(effCols);
   render3DMap();
+}
+
+function inspectCursorIn3D() {
+  if (!state.activeBytes.length) return;
+  ensurePaneVisible('pane-3d');
+  show3DWindowAt(state.cursorOffset, 'Cursor');
+}
+
+let follow3DTimer = null;
+
+/**
+ * La 3D suit le curseur de l'editeur hex (clic, fleches, Page haut / bas) :
+ * 1. curseur deja dans la zone affichee en 3D : rien ne bouge ;
+ * 2. dans une cartographie detectee : sa grille complete ;
+ * 3. dans un bloc de differences : comme un clic dans le volet Diffs ;
+ * 4. sinon : la zone autour du curseur.
+ * Leger delai : maintenir une fleche ne recalcule pas la 3D a chaque touche.
+ */
+export function follow3DToCursor() {
+  clearTimeout(follow3DTimer);
+  follow3DTimer = setTimeout(() => {
+    if (!state.activeBytes.length) return;
+    const off = state.cursorOffset;
+    const v = state.view3d;
+    if (state.has3d && off >= v.offset && off < v.offset + v.length) return;
+
+    const map = state.maps.find((m) => off >= m.offset && off < m.offset + m.length);
+    if (map) {
+      const cols = map.cols || 16;
+      const rows = map.rows || Math.max(1, Math.floor(map.length / 32));
+      state.view3d = { offset: map.offset, length: map.length, cols, rows, label: `${fmtHex(map.offset)} • ${rows}×${cols}` };
+      const colsInput = document.getElementById('cols-input');
+      if (colsInput) colsInput.value = String(cols);
+      render3DMap();
+      return;
+    }
+
+    const block = state.blocks.find((b) => off >= b.offset && off < b.offset + b.length);
+    if (block) {
+      follow3DToDiff(off, block);
+      return;
+    }
+    show3DWindowAt(Math.max(0, off - 32) & ~1, 'Cursor');
+  }, 150);
+}
+
+/**
+ * La 3D suit une difference cliquee (tableau des differences, ◀ Diff / Diff ▶) :
+ * - bloc reconnu comme cartographie : sa grille complete ;
+ * - sinon : la zone autour de la difference (un peu avant, pour voir le contexte).
+ * La vue affichee ne change pas : si la 3D est visible, elle se met a jour.
+ */
+export function follow3DToDiff(offset, block = null) {
+  if (!state.activeBytes.length) return;
+  if (block?.is_map_candidate && block.cols >= 2 && block.rows >= 2) {
+    state.view3d = {
+      offset: block.offset,
+      length: block.length,
+      cols: block.cols,
+      rows: block.rows,
+      label: `Diff ${fmtHex(block.offset)} • ${block.rows}×${block.cols}`,
+    };
+    document.getElementById('cols-input').value = String(block.cols);
+    render3DMap();
+    return;
+  }
+  // Debut aligne sur 2 octets pour ne pas decaler les valeurs 16 bits.
+  const start = Math.max(0, offset - 32) & ~1;
+  show3DWindowAt(start, 'Diff');
 }
 
 document.getElementById('btn-sync-cursor-to-3d')?.addEventListener('click', inspectCursorIn3D);

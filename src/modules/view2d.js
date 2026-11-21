@@ -3,8 +3,9 @@
 import { state } from './state.js';
 import { fmtHex, setStatus } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
-import { setCursorOffset } from './hex-view.js';
+import { selRange, setCursorOffset } from './hex-view.js';
 import { isDiffAt } from './edits.js';
+import { follow3DToDiff } from './view3d.js';
 
 export function readSampleValue(buf, offset, width, endian) {
   if (!buf || offset < 0 || offset >= buf.length) return null;
@@ -170,6 +171,22 @@ export function render2DView() {
   const toY = (v) => padY + plotH - ((v - minV) / (maxV - minV)) * plotH;
   const toX = (i) => (pts2.length > 1 ? (i / (pts2.length - 1)) * w : 0);
 
+  // Selection commune (Hex / 2D / 3D) : bande violette sous les courbes.
+  const sel = selRange();
+  if (sel && pts2.length) {
+    const a = Math.max(sel[0], start);
+    const b = Math.min(sel[1], start + pts2.length * step - 1);
+    if (a <= b) {
+      const x1 = toX(Math.floor((a - start) / step));
+      const x2 = toX(Math.floor((b - start) / step));
+      ctx.fillStyle = 'rgba(139, 92, 246, 0.2)';
+      ctx.fillRect(x1 - 2, 0, Math.max(4, x2 - x1 + 4), h);
+      ctx.strokeStyle = 'rgba(167, 139, 250, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x1 - 2, 0.5, Math.max(4, x2 - x1 + 4), h - 1);
+    }
+  }
+
   if (!state.isSingleMode && (state.view2d.curve === 'file1' || state.view2d.curve === 'both')) {
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 1.6;
@@ -185,7 +202,7 @@ export function render2DView() {
   }
 
   if (state.isSingleMode || state.view2d.curve === 'file2' || state.view2d.curve === 'both') {
-    ctx.strokeStyle = state.isSingleMode ? '#38bdf8' : '#f43f5e';
+    ctx.strokeStyle = state.isSingleMode ? '#38bdf8' : '#f472b6';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     pts2.forEach((p, i) => {
@@ -230,17 +247,63 @@ document.getElementById('map2d-canvas')?.addEventListener('mousemove', (e) => {
   document.getElementById('info-2d-delta').textContent = v1 !== null && v2 !== null ? String(v2 - v1) : '0';
 });
 
-document.getElementById('map2d-canvas')?.addEventListener('click', (e) => {
-  if (!state.activeBytes.length) return;
-  const canvas = e.currentTarget;
+/** Offset (octet) sous la souris dans la courbe 2D. */
+function offsetAt2DPointer(e) {
+  const canvas = document.getElementById('map2d-canvas');
   const rect = canvas.getBoundingClientRect();
   const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
   const step = get2DStepBytes();
   const ptsCount = state.view2d.lastPtsCount || get2DVisibleSampleCount(canvas.width);
   const idx = Math.round(ratio * Math.max(0, ptsCount - 1));
-  const off = state.view2d.startOffset + idx * step;
-  setCursorOffset(off, true);
-  render2DView();
+  return state.view2d.startOffset + idx * step;
+}
+
+// Clic = curseur ; glisser ou Maj+clic = selection (partagee avec Hex et 3D).
+let drag2dAnchor = null;
+
+document.getElementById('map2d-canvas')?.addEventListener('mousedown', (e) => {
+  if (!state.activeBytes.length || e.button !== 0) return;
+  e.preventDefault();
+  const off = offsetAt2DPointer(e);
+  if (e.shiftKey) {
+    setCursorOffset(off, true, true);
+  } else {
+    setCursorOffset(off, true);
+    drag2dAnchor = state.cursorOffset;
+  }
+});
+
+document.getElementById('map2d-canvas')?.addEventListener('mousemove', (e) => {
+  if (drag2dAnchor === null || !(e.buttons & 1)) return;
+  // Fin de la valeur survolee (8/16/32 bits) incluse dans la selection.
+  const off = offsetAt2DPointer(e);
+  const end = off >= drag2dAnchor ? off + get2DStepBytes() - 1 : off;
+  if (end === state.cursorOffset) return;
+  state.selAnchor = drag2dAnchor;
+  setCursorOffset(end, true, true);
+});
+
+window.addEventListener('mouseup', () => {
+  drag2dAnchor = null;
+});
+
+// Synchronisation : la fenetre 2D suit le curseur s'il sort de l'ecran, et la
+// bande de selection est redessinee.
+let sync2dRaf = null;
+window.addEventListener('hexregius:cursor', () => {
+  if (sync2dRaf) return;
+  sync2dRaf = requestAnimationFrame(() => {
+    sync2dRaf = null;
+    if (!state.activeBytes.length) return;
+    const step = get2DStepBytes();
+    const visible = (state.view2d.lastPtsCount || 64) * step;
+    const cur = state.cursorOffset;
+    if (drag2dAnchor === null && (cur < state.view2d.startOffset || cur >= state.view2d.startOffset + visible)) {
+      state.view2d.startOffset = Math.max(0, cur - Math.floor(visible / 4)) & ~(step - 1);
+    }
+    render2DView();
+    render2DMinimap();
+  });
 });
 
 document.querySelectorAll('#width-2d-group .seg-btn').forEach((btn) => {
@@ -356,6 +419,9 @@ function jumpTo2DDiff(direction) {
   setCursorOffset(target, true);
   render2DView();
   render2DMinimap();
+  // La 3D suit aussi (grille complete si la difference est une cartographie).
+  const block = state.blocks.find((b) => target >= b.offset && target < b.offset + b.length);
+  follow3DToDiff(target, block || null);
   setStatus(`2D jumped to diff ${fmtHex(target)}`, 'ready');
 }
 

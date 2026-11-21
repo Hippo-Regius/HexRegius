@@ -10,7 +10,7 @@
 //   shortcuts.js    raccourcis globaux   view2d.js     vue 2D, minimap, navigation des diffs
 //   files.js        charger / enregistrer view3d.js    vue 3D des cartographies
 //   ecu.js          identification ECU   explorer.js   blocs et cartographies (barre laterale)
-//   bookmarks.js    signets
+//   bookmarks.js    signets              home.js       accueil, fichiers recents, glisser-deposer
 
 import './modules/icons.js';
 import './modules/session.js';
@@ -26,5 +26,6 @@ import './modules/clipboard.js';
 import './modules/hex-tools.js';
 import './modules/view2d.js';
 import './modules/view3d.js';
+import './modules/home.js';
 
 rebuildFluidSplit();

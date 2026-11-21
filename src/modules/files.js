@@ -5,14 +5,42 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { fmtBytes, normalizeBlock, normalizeMaps, setStatus } from './utils.js';
 import { confirmDiscardEdits, pushBufferToRust } from './session.js';
-import { ensurePaneVisible } from './layout.js';
+import { openSidePanel } from './layout.js';
 import { renderEcuInfo, showEcuMismatchDialog } from './ecu.js';
 import { renderBlocksTable, renderMapCards, selectMap } from './explorer.js';
 import { loadBookmarksForFile } from './bookmarks.js';
-import { initHexEditor, renderHexViewport, setCursorOffset } from './hex-view.js';
+import { hexScroller, initHexEditor, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { updateEditBadges } from './edits.js';
 import { render2DMinimap, render2DView } from './view2d.js';
-import { clear3DGroup } from './view3d.js';
+import { clear3DGroup, render3DMap } from './view3d.js';
+import { addRecentFile, showWorkspace } from './home.js';
+
+const fileName = (p) => String(p).split(/[\\/]/).pop();
+
+/**
+ * Ouvre un fichier (analyse) ou deux fichiers (comparaison). Utilise par
+ * l'accueil, les fichiers recents et le glisser-deposer. Demande confirmation
+ * s'il y a des modifications non enregistrees ; en cas d'echec, les fichiers
+ * precedents restent affiches. Renvoie true si le chargement a reussi.
+ */
+export async function openFiles(path1, path2 = null, options = {}) {
+  if (!path1 || state.analyzing || !(await confirmDiscardEdits())) return false;
+  const prev = { p1: state.file1Path, n1: state.file1Name, p2: state.file2Path, n2: state.file2Name };
+  state.file1Path = path1;
+  state.file1Name = fileName(path1);
+  state.file2Path = path2 || null;
+  state.file2Name = path2 ? fileName(path2) : '';
+  updateFileButtonsUI();
+  const ok = await runAnalysis(options);
+  if (!ok && state.activeBytes.length) {
+    state.file1Path = prev.p1;
+    state.file1Name = prev.n1;
+    state.file2Path = prev.p2;
+    state.file2Name = prev.n2;
+    updateFileButtonsUI();
+  }
+  return ok;
+}
 
 function updateFileButtonsUI() {
   const b1 = document.getElementById('btn-file1');
@@ -32,6 +60,9 @@ function updateFileButtonsUI() {
     if (l1) l1.textContent = 'Select File 1...';
     if (analyzeBtn) analyzeBtn.disabled = true;
   }
+
+  const swapBtn = document.getElementById('btn-swap-files');
+  if (swapBtn) swapBtn.disabled = !(state.file1Path && state.file2Path) || state.analyzing;
 
   if (state.file2Path) {
     b2?.classList.add('loaded');
@@ -105,6 +136,22 @@ document.getElementById('btn-clear-file2')?.addEventListener('click', async () =
   }
 });
 
+// Echange File 1 <-> File 2. Si des fichiers sont deja charges, la comparaison
+// est relancee dans l'autre sens (openFiles demande confirmation s'il y a des
+// modifications non enregistrees) ; sinon on echange simplement la selection.
+document.getElementById('btn-swap-files')?.addEventListener('click', async () => {
+  if (state.analyzing || !state.file1Path || !state.file2Path) return;
+  if (state.activeBytes.length) {
+    if (await openFiles(state.file2Path, state.file1Path, { keepView: captureView() })) {
+      setStatus(`Swapped: File 1 = ${state.file1Name}, File 2 = ${state.file2Name}`, 'ready');
+    }
+    return;
+  }
+  [state.file1Path, state.file2Path] = [state.file2Path, state.file1Path];
+  [state.file1Name, state.file2Name] = [state.file2Name, state.file1Name];
+  updateFileButtonsUI();
+});
+
 document.getElementById('btn-analyze')?.addEventListener('click', async () => {
   if (state.analyzing || !(await confirmDiscardEdits())) return;
   runAnalysis();
@@ -112,7 +159,7 @@ document.getElementById('btn-analyze')?.addEventListener('click', async () => {
 
 function setAnalyzing(busy) {
   state.analyzing = busy;
-  ['btn-file1', 'btn-file2', 'btn-clear-file2', 'btn-analyze', 'btn-hex-sync'].forEach((id) => {
+  ['btn-file1', 'btn-file2', 'btn-clear-file2', 'btn-swap-files', 'btn-analyze', 'btn-hex-sync'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.disabled = busy;
   });
@@ -126,8 +173,12 @@ function setAnalyzing(busy) {
   }
 }
 
-/** Charge et analyse les fichiers selectionnes. Renvoie true si tout s'est bien passe. */
-async function runAnalysis() {
+/**
+ * Charge et analyse les fichiers selectionnes. Renvoie true si tout s'est bien passe.
+ * options.keepView : vue a restaurer apres le chargement (voir captureView), utilisee
+ * par l'echange F1 <-> F2 pour rester sur la meme carto / position.
+ */
+async function runAnalysis(options = {}) {
   if (!state.file1Path || state.analyzing) return false;
   setStatus('Analyzing binary file(s)...', 'busy');
   setAnalyzing(true);
@@ -140,6 +191,9 @@ async function runAnalysis() {
 
     const f1Raw = await invoke('cmd_get_loaded_buffer', { which: 'file1' });
     const f1Bytes = new Uint8Array(f1Raw);
+
+    // Quitte l'ecran d'accueil avant de dessiner (les vues doivent avoir une taille).
+    showWorkspace();
 
     state.undoStack = [];
     state.redoStack = [];
@@ -171,9 +225,7 @@ async function runAnalysis() {
       state.blocks = [];
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
 
-      document.getElementById('kpi-maps').textContent = String(state.maps.length);
-      document.getElementById('kpi-bytes').textContent = '0 B';
-      document.getElementById('kpi-sim').textContent = 'Single';
+      updateKpiTiles(summary);
       document.getElementById('btn-export').disabled = true;
 
       setStatus(`Loaded ${state.file1Name} (${fmtBytes(f1Bytes.length)}) — ${state.maps.length} map candidates found`, 'ready');
@@ -194,9 +246,7 @@ async function runAnalysis() {
       state.blocks = (summary.blocks || []).map(normalizeBlock);
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
 
-      document.getElementById('kpi-maps').textContent = String(state.maps.length);
-      document.getElementById('kpi-bytes').textContent = fmtBytes(summary.total_diff_bytes ?? summary.diff_bytes ?? 0);
-      document.getElementById('kpi-sim').textContent = `${(summary.similarity_pct ?? 100).toFixed(2)}%`;
+      updateKpiTiles(summary);
       document.getElementById('btn-export').disabled = false;
 
       setStatus(
@@ -222,17 +272,22 @@ async function runAnalysis() {
       document.getElementById('map3d-empty')?.classList.remove('hidden');
       document.getElementById('map3d-badge')?.classList.add('hidden');
       document.getElementById('map3d-legend')?.classList.add('hidden');
+      document.getElementById('map3d-files')?.classList.add('hidden');
       render2DMinimap();
       render2DView();
     }
 
-    if (ecuCmp?.mismatch) {
+    if (options.keepView) restoreView(options.keepView);
+
+    // Apres un echange, ce sont les memes fichiers : pas de nouvelle alerte ECU
+    // (le resume en rouge dans la barre du haut reste affiche).
+    if (ecuCmp?.mismatch && !options.keepView) {
       // Ouvre l'onglet ECU (tableau F1 / F2) et previent par une fenetre.
-      ensurePaneVisible('pane-sidebar');
-      document.querySelector('.side-tab-btn[data-side="side-ecu"]')?.click();
-      setStatus(`⚠ ECU mismatch between ${state.file1Name} and ${state.file2Name} — see the ECU tab`, 'error');
+      openSidePanel('side-ecu');
+      setStatus(`⚠ ECU mismatch between ${state.file1Name} and ${state.file2Name} — see the ECU panel`, 'error');
       showEcuMismatchDialog(ecuCmp);
     }
+    addRecentFile(state.file1Path, state.file2Path);
     return true;
   } catch (err) {
     console.error(err);
@@ -241,6 +296,88 @@ async function runAnalysis() {
   } finally {
     setAnalyzing(false);
   }
+}
+
+/** Photographie de la vue courante (position, carto, camera 3D...). */
+function captureView() {
+  return {
+    cursorOffset: state.cursorOffset,
+    cursorPane: state.cursorPane,
+    hexScrollTop: hexScroller?.scrollTop ?? 0,
+    view2dStart: state.view2d.startOffset,
+    info2dMap: document.getElementById('info-2d-map')?.textContent ?? '',
+    view3d: { ...state.view3d },
+    colsInput: document.getElementById('cols-input')?.value,
+    has3d: state.has3d,
+    userPicked3DZMode: state.userPicked3DZMode,
+    view3dFitKey: state.view3dFitKey,
+    selectedMapOffset: state.maps[state.selectedMapIdx]?.offset ?? null,
+    selectedBlockOffset: state.blocks[state.selectedBlockIdx]?.offset ?? null,
+  };
+}
+
+/** Remet la vue photographiee par captureView apres un rechargement. */
+function restoreView(v) {
+  state.userPicked3DZMode = v.userPicked3DZMode;
+  // Meme cle de cadrage : la camera 3D n'est pas recadree.
+  state.view3dFitKey = v.view3dFitKey;
+
+  state.selectedMapIdx = v.selectedMapOffset === null ? -1 : state.maps.findIndex((m) => m.offset === v.selectedMapOffset);
+  state.selectedBlockIdx = v.selectedBlockOffset === null ? -1 : state.blocks.findIndex((b) => b.offset === v.selectedBlockOffset);
+  renderMapCards();
+  renderBlocksTable();
+
+  state.cursorPane = v.cursorPane;
+  setCursorOffset(v.cursorOffset, false);
+  if (hexScroller) hexScroller.scrollTop = v.hexScrollTop;
+  renderHexViewport();
+
+  state.view2d.startOffset = v.view2dStart;
+  const infoMap = document.getElementById('info-2d-map');
+  if (infoMap) infoMap.textContent = v.info2dMap;
+  render2DView();
+  render2DMinimap();
+
+  if (v.has3d) {
+    state.view3d = { ...v.view3d };
+    const colsInput = document.getElementById('cols-input');
+    if (colsInput && v.colsInput) colsInput.value = v.colsInput;
+    render3DMap();
+  }
+}
+
+/**
+ * Tuiles Maps / Diff / Match du volet Differences, avec une infobulle qui
+ * explique chaque chiffre (Diff = nombre d'octets differents, affiche comme
+ * une taille : 1 KB = 1024 octets ; le nombre exact est dans l'infobulle).
+ */
+function updateKpiTiles(summary) {
+  const setTile = (id, text, tip) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text;
+    const tile = el.closest('.kpi-tile');
+    if (tile) tile.title = tip;
+  };
+  const n = (v) => Number(v).toLocaleString('en-US');
+  const maps = state.maps.length;
+  setTile('kpi-maps', String(maps), `${n(maps)} map candidate(s) detected — see the Maps panel`);
+
+  if (state.isSingleMode) {
+    setTile('kpi-bytes', '0 B', 'Single-file mode: load a File 2 to count the differences');
+    setTile('kpi-sim', 'Single', 'Single-file mode: load a File 2 to compare');
+    return;
+  }
+  const diff = summary.total_diff_bytes ?? summary.diff_bytes ?? 0;
+  const zones = state.blocks.length;
+  const sim = summary.similarity_pct ?? 100;
+  setTile(
+    'kpi-bytes',
+    fmtBytes(diff),
+    `${n(diff)} byte(s) differ between File 1 and File 2, in ${n(zones)} zone(s).\n` +
+      'Shown as a size: 1 KB = 1,024 bytes.'
+  );
+  setTile('kpi-sim', `${sim.toFixed(2)}%`, `${sim.toFixed(2)} % of the bytes are identical in both files`);
 }
 
 function enableLoadedControls(enabled) {
@@ -293,11 +430,9 @@ document.getElementById('btn-hex-sync')?.addEventListener('click', async () => {
     } else {
       state.blocks = (summary.blocks || []).map(normalizeBlock);
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
-      document.getElementById('kpi-bytes').textContent = fmtBytes(summary.total_diff_bytes ?? 0);
-      document.getElementById('kpi-sim').textContent = `${(summary.similarity_pct ?? 100).toFixed(2)}%`;
       renderBlocksTable();
     }
-    document.getElementById('kpi-maps').textContent = String(state.maps.length);
+    updateKpiTiles(summary);
     renderEcuInfo(summary);
     renderMapCards();
     renderHexViewport();

@@ -2,7 +2,7 @@
 
 import { state } from './state.js';
 import { isTextInput } from './utils.js';
-import { ensurePaneVisible } from './layout.js';
+import { ensurePaneVisible, openSidePanel } from './layout.js';
 import { redoEdit, undoEdit } from './edits.js';
 
 window.addEventListener('keydown', (e) => {
@@ -17,9 +17,7 @@ window.addEventListener('keydown', (e) => {
     else undoEdit();
   } else if (key === 'f') {
     e.preventDefault();
-    ensurePaneVisible('pane-hex');
-    const drawer = document.getElementById('hex-tools-drawer');
-    drawer?.classList.remove('hidden');
+    openSidePanel('side-search');
     const findInp = document.getElementById('hex-find-input');
     findInp?.focus();
     findInp?.select();

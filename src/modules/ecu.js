@@ -3,7 +3,7 @@
 import { message } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { escapeHtml, fmtHex } from './utils.js';
-import { ensurePaneVisible } from './layout.js';
+import { ensurePaneVisible, openSidePanel } from './layout.js';
 import { setCursorOffset } from './hex-view.js';
 
 const ECU_KIND_CLASS = { type: 'emerald', hw: 'cyan', sw: 'amber', info: '' };
@@ -137,14 +137,13 @@ export function renderEcuInfo(summary) {
       chip.title = cmp.mismatch
         ? `ECU MISMATCH\n${cmp.rows
             .map((r) => `${r.differs ? '⚠ ' : ''}${r.label}: F1 ${r.v1 || '?'}  |  F2 ${r.v2 || '?'}`)
-            .join('\n')}\n(see the ECU tab)`
-        : `ECU: ${main.ecu_type || '?'}\nHW: ${main.hw || '?'}\nSW: ${main.sw || '?'}\n(see the ECU tab)`;
+            .join('\n')}\n(see the ECU panel)`
+        : `ECU: ${main.ecu_type || '?'}\nHW: ${main.hw || '?'}\nSW: ${main.sw || '?'}\n(see the ECU panel)`;
     }
   }
   return cmp;
 }
 
 document.getElementById('kpi-ecu-chip')?.addEventListener('click', () => {
-  ensurePaneVisible('pane-sidebar');
-  document.querySelector('.side-tab-btn[data-side="side-ecu"]')?.click();
+  openSidePanel('side-ecu');
 });

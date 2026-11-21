@@ -1,6 +1,7 @@
 // Outils de l'editeur hex : aller a, rechercher / remplacer, remplir.
 
 import { state } from './state.js';
+import { toggleSidePanel } from './layout.js';
 import { fmtHex, latin1Bytes, setStatus } from './utils.js';
 import { hexScroller, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { updateEditBadges, writeByte, writeBytesBatch } from './edits.js';
@@ -24,7 +25,7 @@ document.getElementById('hex-goto-input')?.addEventListener('keydown', (e) => {
 });
 
 document.getElementById('btn-hex-tools-toggle')?.addEventListener('click', () => {
-  document.getElementById('hex-tools-drawer')?.classList.toggle('hidden');
+  toggleSidePanel('side-search');
 });
 
 function parseSearchPattern() {

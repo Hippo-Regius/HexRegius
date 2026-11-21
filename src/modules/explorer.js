@@ -5,7 +5,7 @@ import { escapeHtml, fmtHex } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
 import { setCursorOffset } from './hex-view.js';
 import { render2DMinimap, render2DView } from './view2d.js';
-import { render3DMap } from './view3d.js';
+import { follow3DToDiff, render3DMap } from './view3d.js';
 
 export function renderBlocksTable() {
   const tbody = document.getElementById('blocks-tbody');
@@ -14,7 +14,7 @@ export function renderBlocksTable() {
   if (state.blocks.length === 0) {
     tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">${
       state.isSingleMode
-        ? 'Single-file mode active. Switch to the <strong>Maps</strong> tab to browse auto-detected maps.'
+        ? 'Single-file mode active. Open the <strong>Maps</strong> panel to browse auto-detected maps.'
         : 'No differences detected between File 1 and File 2.'
     }</td></tr>`;
     return;
@@ -44,6 +44,7 @@ export function renderBlocksTable() {
         state.view2d.startOffset = Math.max(0, blk.offset - 32);
         render2DView();
         render2DMinimap();
+        follow3DToDiff(blk.offset, blk);
       }
     });
   });

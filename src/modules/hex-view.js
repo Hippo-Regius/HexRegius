@@ -372,6 +372,10 @@ export function setCursorOffset(offset, scrollIntoView = false, extendSelection 
   }
 
   renderHexViewport();
+
+  // Signal commun : la 2D et la 3D se synchronisent sur le curseur / la selection
+  // (voir view2d.js et view3d.js, evenement 'hexregius:cursor').
+  window.dispatchEvent(new CustomEvent('hexregius:cursor'));
 }
 
 function updateDataInspector(off) {
