@@ -109,7 +109,7 @@
             <span class="rail-label">Diffs</span>
             <span class="badge" id="block-count">0</span>
           </button>
-          <button type="button" class="side-tab-btn rail-btn" data-side="side-maps" title="Map candidates">
+          <button type="button" class="side-tab-btn rail-btn" data-side="side-maps" title="Detected maps">
             <i data-lucide="layout-grid"></i>
             <span class="rail-label">Maps</span>
             <span class="badge" id="filtered-map-count">0</span>
@@ -161,9 +161,14 @@
           </div>
 
           <div id="side-maps" class="side-pane">
-            <div class="drawer-head"><h3>Map candidates</h3></div>
+            <div class="drawer-head"><h3 id="maps-title">Detected maps</h3></div>
             <div class="drawer-tools">
               <input type="text" id="map-search" class="field" placeholder="Filter: offset, 16x16..." />
+              <div class="seg-group map-kind-group" id="map-kind-group" title="Detected = header found or smooth surface · Potential = guessed shape or irregular surface">
+                <button type="button" class="seg-btn active" data-kind="all">All <span id="map-count-all">0</span></button>
+                <button type="button" class="seg-btn" data-kind="detected">Detected <span id="map-count-detected">0</span></button>
+                <button type="button" class="seg-btn" data-kind="potential">Potential <span id="map-count-potential">0</span></button>
+              </div>
               <div class="drawer-tools-row">
                 <select id="map-size-filter" class="field">
                   <option value="all">All sizes</option>
@@ -177,7 +182,7 @@
             </div>
             <div class="map-cards" id="map-cards">
               <div class="empty-state compact">
-                <span class="empty-sub">No maps detected yet. Load a dump to auto-scan map candidates.</span>
+                <span class="empty-sub">No maps detected yet. Load a dump to scan it for maps.</span>
               </div>
             </div>
           </div>
@@ -430,7 +435,7 @@
                       <input type="range" id="z-scale" min="20" max="300" value="100" />
                     </div>
                     <label class="check-row" title="Show mesh grid lines"><input type="checkbox" id="opt-wire" checked /><span>Grid lines</span></label>
-                    <label class="check-row" title="Mark points that differ from F1 (red) or were edited (amber)"><input type="checkbox" id="opt-diffpts" checked /><span>Mark differences</span></label>
+                    <label class="check-row" title="Mark points that differ from F1 (red) or were edited (amber)"><input type="checkbox" id="opt-diffpts" /><span>Mark differences</span></label>
                     <label class="check-row" title="Show the numeric value on every point (maps up to 256 points)"><input type="checkbox" id="opt-values" /><span>Show values</span></label>
                   </div>
                 </div>

@@ -7,7 +7,14 @@ import { fmtBytes, normalizeBlock, normalizeMaps, setStatus } from './utils.js';
 import { confirmDiscardEdits, pushBufferToRust } from './session.js';
 import { openSidePanel } from './layout.js';
 import { renderEcuInfo, showEcuMismatchDialog } from './ecu.js';
-import { renderBlocksTable, renderMapCards, selectMap } from './explorer.js';
+import { countMapKinds, renderBlocksTable, renderMapCards, selectMap } from './explorer.js';
+
+/** Resume des cartos pour la barre d'etat : "3 maps detected, 5 potential". */
+function mapSummary() {
+  const k = countMapKinds();
+  if (!state.isSingleMode) return `${k.all} modified map(s)`;
+  return `${k.detected} map(s) detected, ${k.potential} potential`;
+}
 import { loadBookmarksForFile } from './bookmarks.js';
 import { hexScroller, initHexEditor, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { updateEditBadges } from './edits.js';
@@ -233,7 +240,7 @@ async function runAnalysis(options = {}) {
       updateKpiTiles(summary);
       document.getElementById('btn-export').disabled = true;
 
-      setStatus(`Loaded ${state.file1Name} (${fmtBytes(f1Bytes.length)}) — ${state.maps.length} map candidates found`, 'ready');
+      setStatus(`Loaded ${state.file1Name} (${fmtBytes(f1Bytes.length)}) — ${mapSummary()}`, 'ready');
     } else {
       state.isSingleMode = false;
       const f2Raw = await invoke('cmd_get_loaded_buffer', { which: 'file2' });
@@ -255,7 +262,7 @@ async function runAnalysis(options = {}) {
       document.getElementById('btn-export').disabled = false;
 
       setStatus(
-        `Compared ${state.file1Name} vs ${state.file2Name} — ${state.blocks.length} diff blocks, ${state.maps.length} maps`,
+        `Compared ${state.file1Name} vs ${state.file2Name} — ${state.blocks.length} diff blocks, ${mapSummary()}`,
         'ready'
       );
     }
@@ -365,8 +372,14 @@ function updateKpiTiles(summary) {
     if (tile) tile.title = tip;
   };
   const n = (v) => Number(v).toLocaleString('en-US');
-  const maps = state.maps.length;
-  setTile('kpi-maps', String(maps), `${n(maps)} map candidate(s) detected — see the Maps panel`);
+  const kinds = countMapKinds();
+  setTile(
+    'kpi-maps',
+    String(state.isSingleMode ? kinds.detected : kinds.all),
+    state.isSingleMode
+      ? `${n(kinds.detected)} detected map(s) + ${n(kinds.potential)} potential map(s) — see the Maps panel`
+      : `${n(kinds.all)} map(s) modified between File 1 and File 2 — see the Maps panel`
+  );
 
   if (state.isSingleMode) {
     setTile('kpi-bytes', '0 B', 'Single-file mode: load a File 2 to count the differences');
@@ -443,7 +456,7 @@ document.getElementById('btn-hex-sync')?.addEventListener('click', async () => {
     renderHexViewport();
     render2DMinimap();
     render2DView();
-    setStatus(`Re-synced buffer: ${state.maps.length} map candidates`, 'ready');
+    setStatus(`Re-synced buffer: ${mapSummary()}`, 'ready');
   } catch (err) {
     setStatus(`Sync error: ${err}`, 'error');
   }

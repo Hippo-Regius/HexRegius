@@ -55,6 +55,8 @@ export function render2DMinimap() {
   for (const m of state.maps) {
     const x = (m.offset / totalLen) * w;
     const mw = Math.max(2, (m.length / totalLen) * w);
+    // Cartos potentielles en plus discret que les cartos detectees.
+    ctx.fillStyle = m.confidence === 'potential' ? 'rgba(251, 191, 36, 0.22)' : 'rgba(56, 189, 248, 0.45)';
     ctx.fillRect(x, 2, mw, h - 4);
   }
 
@@ -286,6 +288,32 @@ document.getElementById('map2d-canvas')?.addEventListener('mousemove', (e) => {
 window.addEventListener('mouseup', () => {
   drag2dAnchor = null;
 });
+
+// Molette : defilement horizontal de la courbe (~1/8 de la fenetre par cran,
+// Maj = rapide) ; Ctrl+molette = zoom.
+function on2DWheel(e) {
+  if (!state.activeBytes.length) return;
+  e.preventDefault();
+  if (e.ctrlKey) {
+    const z = state.view2d.zoomPct;
+    state.view2d.zoomPct = e.deltaY < 0 ? Math.min(800, z * 2) : Math.max(25, Math.floor(z / 2));
+    const sel = document.getElementById('zoom-2d-select');
+    if (sel) sel.value = String(state.view2d.zoomPct);
+  } else {
+    const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (!delta) return;
+    const step = get2DStepBytes();
+    const visible = (state.view2d.lastPtsCount || 64) * step;
+    const notch = Math.max(step, Math.floor(visible / 8 / step) * step) * (e.shiftKey ? 8 : 1);
+    const max = Math.max(0, state.activeBytes.length - step);
+    const next = state.view2d.startOffset + Math.sign(delta) * notch;
+    state.view2d.startOffset = Math.max(0, Math.min(max, next));
+  }
+  render2DView();
+  render2DMinimap();
+}
+document.getElementById('map2d-canvas')?.addEventListener('wheel', on2DWheel, { passive: false });
+document.getElementById('map2d-minimap-canvas')?.addEventListener('wheel', on2DWheel, { passive: false });
 
 // Synchronisation : la fenetre 2D suit le curseur s'il sort de l'ecran, et la
 // bande de selection est redessinee.

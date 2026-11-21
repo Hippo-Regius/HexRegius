@@ -597,7 +597,7 @@ export function render3DMap() {
   const n = rows * cols;
 
   const showWire = isChecked3D('opt-wire', true);
-  const showMarks = isChecked3D('opt-diffpts', true);
+  const showMarks = isChecked3D('opt-diffpts', false);
   const showValues = isChecked3D('opt-values', false);
   const heightScale = (Number(document.getElementById('z-scale')?.value) || 100) / 100;
 

@@ -1,5 +1,6 @@
 mod ecu_id;
 mod engine;
+mod maps;
 
 use engine::{AppState, CompareSummary, EditorStatus, LoadedFiles, analyze_buffers};
 use std::path::Path;
@@ -161,7 +162,7 @@ async fn export_comparison_report(
     out.push_str(&format!("Similarity: {:.2} %\n", summary.similarity_pct));
     out.push_str(&format!("Diff blocks: {}\n", summary.blocks.len()));
     out.push_str(&format!(
-        "Map candidates: {}\n\n",
+        "Modified maps: {}\n\n",
         summary.map_candidates.len()
     ));
     out.push_str("Offset      Size     File 1 -> File 2   (max diff %)\n");

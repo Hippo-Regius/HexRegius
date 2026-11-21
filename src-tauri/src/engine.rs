@@ -1,11 +1,12 @@
 use crate::ecu_id::{EcuInfo, identify_ecu};
+use crate::maps::{detect_single_file_maps, grid_quality};
 use serde::Serialize;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-const MINIMAP_BINS: usize = 1024;
+pub(crate) const MINIMAP_BINS: usize = 1024;
 
 #[derive(Serialize, Clone)]
 pub struct DiffBlock {
@@ -17,6 +18,18 @@ pub struct DiffBlock {
     pub suggested_cols: usize,
     pub suggested_rows: usize,
     pub max_diff_pct: f64,
+    /// Confiance de la cartographie : "detected" (en-tete trouve ou surface bien
+    /// lisse), "potential" (forme devinee, surface irreguliere) ou "none".
+    pub confidence: &'static str,
+    /// Lissage de la surface (0-100) ; sert a classer detected / potential.
+    pub map_score: f64,
+    /// Methode qui a trouve la carto : "header" (dimensions + axes), "blind"
+    /// (forme devinee), "diff" (bloc de differences) ou "none".
+    pub method: &'static str,
+    /// Valeurs 16 bits en HiLo (big endian) plutot qu'en LoHi.
+    pub big_endian: bool,
+    /// Mode comparaison : nombre d'octets differents entre File 1 et File 2 dans la zone.
+    pub changed_bytes: usize,
 }
 
 #[derive(Serialize)]
@@ -255,7 +268,7 @@ fn same_file(a: &str, b: &str) -> bool {
     }
 }
 
-fn format_hex_preview(bytes: &[u8], max_len: usize) -> String {
+pub(crate) fn format_hex_preview(bytes: &[u8], max_len: usize) -> String {
     let slice = if bytes.len() > max_len {
         &bytes[..max_len]
     } else {
@@ -308,6 +321,46 @@ fn guess_grid_dimensions(byte_len: usize) -> (usize, usize, bool) {
 }
 
 const MIN_MAP_ITEMS: usize = 24;
+
+/// Bloc de differences de taille "carto" : "detected" a partir de ce lissage.
+const DIFF_DETECTED_SCORE: f64 = 80.0;
+
+/// Qualite d'un bloc de differences vu comme une grille cols x rows : en 16 bits
+/// (LoHi et HiLo, on garde le meilleur) si le bloc contient cols x rows valeurs
+/// 16 bits, sinon en 8 bits. Renvoie (score 0-100, HiLo ?, vrai degrade ?).
+fn block_map_score(bytes: &[u8], cols: usize, rows: usize) -> (f64, bool, bool) {
+    let n = cols * rows;
+    if n < MIN_MAP_ITEMS || cols < 2 || rows < 2 {
+        return (0.0, false, false);
+    }
+    let grids: Vec<(Vec<u16>, bool)> = if bytes.len() >= n * 2 {
+        let le: Vec<u16> = bytes[..n * 2]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        let be = le.iter().map(|v| v.swap_bytes()).collect();
+        vec![(le, false), (be, true)]
+    } else if bytes.len() >= n {
+        vec![(bytes[..n].iter().map(|&b| b as u16).collect(), false)]
+    } else {
+        return (0.0, false, false);
+    };
+    grids
+        .iter()
+        .filter_map(|(vals, be)| {
+            grid_quality(vals, cols, rows).map(|q| (q.score(), *be, q.is_strict_map()))
+        })
+        .fold((0.0, false, false), |best, cur| {
+            // Un vrai degrade passe avant un meilleur score sans degrade.
+            if (cur.2, cur.0) > (best.2, best.0) {
+                cur
+            } else {
+                best
+            }
+        })
+}
 
 pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareSummary {
     if single_file_mode {
@@ -393,6 +446,12 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
             }
 
             let (cols, rows, is_map) = guess_grid_dimensions(len);
+            // Un bloc de la bonne taille n'est une "vraie" carto que si sa surface est lisse.
+            let (map_score, map_be, smooth_map) = if is_map {
+                block_map_score(f2_slice, cols, rows)
+            } else {
+                (0.0, false, false)
+            };
 
             blocks.push(DiffBlock {
                 offset: start,
@@ -403,6 +462,17 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
                 suggested_cols: cols,
                 suggested_rows: rows,
                 max_diff_pct: (max_pct * 10.0).round() / 10.0,
+                confidence: match (is_map, smooth_map && map_score >= DIFF_DETECTED_SCORE) {
+                    (false, _) => "none",
+                    (true, true) => "detected",
+                    (true, false) => "potential",
+                },
+                map_score,
+                method: if is_map { "diff" } else { "none" },
+                big_endian: map_be,
+                changed_bytes: (start..end)
+                    .filter(|&k| k >= min_len || f1[k] != f2[k])
+                    .count(),
             });
 
             i = end;
@@ -436,11 +506,7 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
         (((max_len - total_diff_bytes) as f64 / max_len as f64) * 10000.0).round() / 100.0
     };
 
-    let map_candidates = blocks
-        .iter()
-        .filter(|b| b.is_map_candidate)
-        .cloned()
-        .collect();
+    let map_candidates = modified_maps(f1, f2, &blocks);
 
     CompareSummary {
         single_file_mode: false,
@@ -456,7 +522,65 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
     }
 }
 
-fn read_u16_at(buf: &[u8], off: usize, big_endian: bool) -> u16 {
+/// Mode comparaison : on ne montre que les cartos **modifiees**.
+/// 1. Les vraies cartos sont detectees dans File 1 (reference ; dimensions exactes
+///    pour celles qui ont un en-tete) et gardees si elles contiennent au moins une
+///    difference, avec le nombre d'octets modifies et l'ecart maximal en %.
+/// 2. Les blocs de differences de taille "carto" qui ne tombent dans aucune de ces
+///    cartos restent proposes (comme avant), pour ne rien perdre.
+fn modified_maps(f1: &[u8], f2: &[u8], blocks: &[DiffBlock]) -> Vec<DiffBlock> {
+    let reference = if f1.len() >= 64 { f1 } else { f2 };
+    let (maps, _) = detect_single_file_maps(reference);
+    let min_len = f1.len().min(f2.len());
+    let max_len = f1.len().max(f2.len());
+    // Les blocs sont tries par offset : recherche du premier bloc qui finit apres `a`.
+    let overlaps_block = |a: usize, b: usize| {
+        let i = blocks.partition_point(|blk| blk.offset + blk.length <= a);
+        blocks.get(i).is_some_and(|blk| blk.offset < b)
+    };
+
+    let mut out: Vec<DiffBlock> = Vec::new();
+    for mut m in maps {
+        let end = (m.offset + m.length).min(max_len);
+        if !overlaps_block(m.offset, end) {
+            continue;
+        }
+        let changed = (m.offset..end)
+            .filter(|&k| k >= min_len || f1[k] != f2[k])
+            .count();
+        if changed == 0 {
+            continue;
+        }
+        // Ecart maximal en % entre les valeurs 16 bits de File 1 et File 2
+        let mut max_pct = 0.0f64;
+        let mut k = m.offset;
+        while k + 1 < end.min(min_len) {
+            let a = read_u16_at(f1, k, m.big_endian) as f64;
+            let b = read_u16_at(f2, k, m.big_endian) as f64;
+            max_pct = max_pct.max((b - a).abs() / a.max(1.0) * 100.0);
+            k += 2;
+        }
+        m.changed_bytes = changed;
+        m.max_diff_pct = (max_pct * 10.0).round() / 10.0;
+        m.file2_hex = format_hex_preview(&f2[m.offset.min(f2.len())..end.min(f2.len())], 16);
+        out.push(m);
+    }
+
+    let inside_modified = |b: &DiffBlock, maps: &[DiffBlock]| {
+        maps.iter()
+            .any(|m| b.offset < m.offset + m.length && b.offset + b.length > m.offset)
+    };
+    let extra: Vec<DiffBlock> = blocks
+        .iter()
+        .filter(|b| b.is_map_candidate && !inside_modified(b, &out))
+        .cloned()
+        .collect();
+    out.extend(extra);
+    out.sort_by_key(|m| m.offset);
+    out
+}
+
+pub(crate) fn read_u16_at(buf: &[u8], off: usize, big_endian: bool) -> u16 {
     if big_endian {
         u16::from_be_bytes([buf[off], buf[off + 1]])
     } else {
@@ -464,444 +588,9 @@ fn read_u16_at(buf: &[u8], off: usize, big_endian: bool) -> u16 {
     }
 }
 
-fn is_monotonic_u16_axis(buf: &[u8], off: usize, count: usize, big_endian: bool) -> bool {
-    if !(4..=32).contains(&count) || off + count * 2 > buf.len() {
-        return false;
-    }
-    let first = read_u16_at(buf, off, big_endian);
-    let last = read_u16_at(buf, off + (count - 1) * 2, big_endian);
-    if (first == 0 && last == 0) || last <= first {
-        return false;
-    }
-    if last >= 0xFE00 || (last - first) < (count as u16) {
-        return false;
-    }
-
-    let mut prev = first;
-    let mut strict_steps = 0usize;
-    for i in 1..count {
-        let cur = read_u16_at(buf, off + i * 2, big_endian);
-        if cur < prev || cur >= 0xFE00 {
-            return false;
-        }
-        if cur > prev {
-            strict_steps += 1;
-        }
-        prev = cur;
-    }
-    strict_steps * 4 >= count * 3
-}
-
-/// Score de "lissage" d'une surface u16 (valeurs deja decodees).
-/// Renvoie le score (0-100) si le lissage atteint `min_smoothness`.
-/// Sortie anticipee des que la somme des ecarts depasse la limite autorisee :
-/// resultat identique a un calcul complet, mais bien plus rapide sur les
-/// zones de code / donnees non cartographiques.
-fn score_smooth_surface(
-    vals: &[u16],
-    start: usize,
-    cols: usize,
-    rows: usize,
-    min_smoothness: f64,
-) -> Option<f64> {
-    let total_elems = cols * rows;
-    if total_elems < 24 || cols < 2 || start + total_elems > vals.len() {
-        return None;
-    }
-    let region = &vals[start..start + total_elems];
-    let stats = RegionStats::default().extend(region);
-    score_with_stats(region, cols, rows, stats, min_smoothness)
-}
-
-/// Min / max / nombre de valeurs 0x0000 ou 0xFFFF d'une zone.
-#[derive(Clone, Copy)]
-struct RegionStats {
-    min_v: u16,
-    max_v: u16,
-    zero_or_ff: usize,
-}
-
-impl Default for RegionStats {
-    fn default() -> Self {
-        Self {
-            min_v: u16::MAX,
-            max_v: 0,
-            zero_or_ff: 0,
-        }
-    }
-}
-
-impl RegionStats {
-    fn extend(mut self, vals: &[u16]) -> Self {
-        for &v in vals {
-            self.min_v = self.min_v.min(v);
-            self.max_v = self.max_v.max(v);
-            self.zero_or_ff += (v == 0 || v == 0xFFFF) as usize;
-        }
-        self
-    }
-}
-
-fn score_with_stats(
-    region: &[u16],
-    cols: usize,
-    rows: usize,
-    stats: RegionStats,
-    min_smoothness: f64,
-) -> Option<f64> {
-    let total_elems = cols * rows;
-    let RegionStats {
-        min_v,
-        max_v,
-        zero_or_ff,
-    } = stats;
-    let span = (max_v - min_v) as f64;
-    if span < 12.0 || zero_or_ff * 3 > total_elems {
-        return None;
-    }
-
-    let edges = rows * (cols - 1) + (rows - 1) * cols;
-    // lissage = 1 - moyenne/span >= min  <=>  somme_ecarts <= (1 - min) * span * aretes
-    let limit = (1.0 - min_smoothness) * span * edges as f64 * (1.0 + 1e-9);
-    let mut step_sum = 0u64;
-
-    for r in 0..rows {
-        let row = &region[r * cols..(r + 1) * cols];
-        for c in 0..cols - 1 {
-            step_sum += row[c].abs_diff(row[c + 1]) as u64;
-        }
-        if r + 1 < rows {
-            let next = &region[(r + 1) * cols..(r + 2) * cols];
-            for c in 0..cols {
-                step_sum += row[c].abs_diff(next[c]) as u64;
-            }
-        }
-        if step_sum as f64 > limit {
-            return None;
-        }
-    }
-
-    let avg_step = step_sum as f64 / edges as f64;
-    let smoothness = 1.0 - (avg_step / span).min(1.0);
-    if smoothness >= min_smoothness {
-        Some((smoothness * 1000.0).round() / 10.0)
-    } else {
-        None
-    }
-}
-
-/// Lissage minimal pour une carto avec en-tete (dimensions + axes).
-const MIN_SMOOTH_WITH_HEADER: f64 = 0.72;
-/// Recherche "a l'aveugle" : score arrondi >= 82.0  <=>  lissage >= 0.8195.
-const MIN_SMOOTH_BLIND: f64 = 0.8195;
-
-fn detect_single_file_maps(buf: &[u8]) -> (Vec<DiffBlock>, Vec<u8>) {
-    let mut maps = Vec::new();
-    let mut minimap_bins = vec![0u8; MINIMAP_BINS];
-    if buf.len() < 64 {
-        return (maps, minimap_bins);
-    }
-
-    // Decodage unique des mots 16 bits (les offsets explores sont toujours pairs).
-    let le_vals: Vec<u16> = buf
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .collect();
-    let be_vals: Vec<u16> = le_vals.iter().map(|v| v.swap_bytes()).collect();
-    let vals_for = |be: bool| if be { &be_vals } else { &le_vals };
-
-    let allowed_dims = [6usize, 8, 10, 12, 14, 16, 20, 24];
-    let common_shapes = [
-        (16usize, 16usize),
-        (16, 12),
-        (12, 16),
-        (12, 12),
-        (10, 10),
-        (8, 8),
-    ];
-    let mut offset = 0usize;
-
-    while offset + 48 <= buf.len() && maps.len() < 600 {
-        if (buf[offset] == 0x00 || buf[offset] == 0xFF)
-            && offset + 16 <= buf.len()
-            && buf[offset..offset + 16].iter().all(|&b| b == buf[offset])
-        {
-            offset += 16;
-            continue;
-        }
-
-        let mut matched: Option<(usize, usize, usize, f64)> = None;
-
-        for &be in &[false, true] {
-            if offset + 20 > buf.len() {
-                continue;
-            }
-            let c_cand = read_u16_at(buf, offset, be) as usize;
-            let r_cand = read_u16_at(buf, offset + 2, be) as usize;
-
-            if allowed_dims.contains(&c_cand) && allowed_dims.contains(&r_cand) {
-                let ax_x_off = offset + 4;
-                let ax_y_off = ax_x_off + c_cand * 2;
-                let data_off = ax_y_off + r_cand * 2;
-                if is_monotonic_u16_axis(buf, ax_x_off, c_cand, be)
-                    && is_monotonic_u16_axis(buf, ax_y_off, r_cand, be)
-                    && let Some(score) = score_smooth_surface(
-                        vals_for(be),
-                        data_off / 2,
-                        c_cand,
-                        r_cand,
-                        MIN_SMOOTH_WITH_HEADER,
-                    )
-                {
-                    matched = Some((data_off, c_cand, r_cand, score));
-                    break;
-                }
-            }
-        }
-
-        if matched.is_none() && offset.is_multiple_of(4) {
-            // Les formes testees commencent toutes au meme offset : leurs zones sont des
-            // prefixes de 64/100/144/192/256 valeurs. On calcule min/max une seule fois.
-            let start = offset / 2;
-            let prefix_stats = |vals: &[u16]| -> [Option<RegionStats>; 5] {
-                let mut out = [None; 5];
-                let mut st = RegionStats::default();
-                let mut done = 0usize;
-                for (k, &n) in [64usize, 100, 144, 192, 256].iter().enumerate() {
-                    if start + n > vals.len() {
-                        break;
-                    }
-                    st = st.extend(&vals[start + done..start + n]);
-                    done = n;
-                    out[k] = Some(st);
-                }
-                out
-            };
-            let stats_le = prefix_stats(&le_vals);
-            let stats_be = prefix_stats(&be_vals);
-            let stats_idx = |n: usize| match n {
-                64 => 0,
-                100 => 1,
-                144 => 2,
-                192 => 3,
-                _ => 4,
-            };
-
-            'shape_loop: for &(cols, rows) in &common_shapes {
-                for &be in &[false, true] {
-                    let n = cols * rows;
-                    let stats = if be { &stats_be } else { &stats_le }[stats_idx(n)];
-                    let Some(stats) = stats else { continue };
-                    let region = &vals_for(be)[start..start + n];
-                    if let Some(score) =
-                        score_with_stats(region, cols, rows, stats, MIN_SMOOTH_BLIND)
-                        && score >= 82.0
-                    {
-                        matched = Some((offset, cols, rows, score));
-                        break 'shape_loop;
-                    }
-                }
-            }
-        }
-
-        if let Some((data_off, cols, rows, score)) = matched {
-            let byte_len = cols * rows * 2;
-            let slice = &buf[data_off..(data_off + byte_len).min(buf.len())];
-
-            maps.push(DiffBlock {
-                offset: data_off,
-                length: byte_len,
-                file1_hex: format_hex_preview(slice, 16),
-                file2_hex: String::new(),
-                is_map_candidate: true,
-                suggested_cols: cols,
-                suggested_rows: rows,
-                max_diff_pct: score,
-            });
-
-            let start_bin =
-                ((data_off as u128 * MINIMAP_BINS as u128) / buf.len() as u128) as usize;
-            let end_bin = (((data_off + byte_len) as u128 * MINIMAP_BINS as u128)
-                / buf.len() as u128) as usize;
-            let last_bin = end_bin.min(MINIMAP_BINS - 1);
-            if start_bin <= last_bin {
-                minimap_bins[start_bin..=last_bin].fill(190);
-            }
-
-            offset = data_off + byte_len;
-        } else {
-            offset += 2;
-        }
-    }
-
-    (maps, minimap_bins)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // Ancienne implementation, conservee comme reference pour verifier
-    // que l'optimisation donne exactement les memes resultats.
-    fn legacy_score(
-        buf: &[u8],
-        data_off: usize,
-        cols: usize,
-        rows: usize,
-        big_endian: bool,
-    ) -> Option<f64> {
-        let total_elems = cols * rows;
-        let byte_len = total_elems * 2;
-        if total_elems < 24 || data_off + byte_len > buf.len() {
-            return None;
-        }
-
-        let mut min_v = u16::MAX;
-        let mut max_v = 0u16;
-        let mut zero_or_ff = 0usize;
-
-        for i in 0..total_elems {
-            let v = read_u16_at(buf, data_off + i * 2, big_endian);
-            if v < min_v {
-                min_v = v;
-            }
-            if v > max_v {
-                max_v = v;
-            }
-            if v == 0 || v == 0xFFFF {
-                zero_or_ff += 1;
-            }
-        }
-
-        let span = (max_v - min_v) as f64;
-        if span < 12.0 || zero_or_ff * 3 > total_elems {
-            return None;
-        }
-
-        let mut step_sum = 0.0f64;
-        let mut edges = 0usize;
-
-        for r in 0..rows {
-            for c in 0..cols {
-                let cur = read_u16_at(buf, data_off + (r * cols + c) * 2, big_endian) as f64;
-                if c + 1 < cols {
-                    let right =
-                        read_u16_at(buf, data_off + (r * cols + c + 1) * 2, big_endian) as f64;
-                    step_sum += (right - cur).abs();
-                    edges += 1;
-                }
-                if r + 1 < rows {
-                    let down =
-                        read_u16_at(buf, data_off + ((r + 1) * cols + c) * 2, big_endian) as f64;
-                    step_sum += (down - cur).abs();
-                    edges += 1;
-                }
-            }
-        }
-
-        if edges == 0 {
-            return None;
-        }
-
-        let avg_step = step_sum / edges as f64;
-        let smoothness = 1.0 - (avg_step / span).min(1.0);
-        if smoothness >= 0.72 {
-            Some((smoothness * 1000.0).round() / 10.0)
-        } else {
-            None
-        }
-    }
-
-    fn legacy_detect(buf: &[u8]) -> (Vec<DiffBlock>, Vec<u8>) {
-        let mut maps = Vec::new();
-        let mut minimap_bins = vec![0u8; MINIMAP_BINS];
-        if buf.len() < 64 {
-            return (maps, minimap_bins);
-        }
-
-        let allowed_dims = [6usize, 8, 10, 12, 14, 16, 20, 24];
-        let mut offset = 0usize;
-
-        while offset + 48 <= buf.len() && maps.len() < 600 {
-            if (buf[offset] == 0x00 || buf[offset] == 0xFF)
-                && offset + 16 <= buf.len()
-                && buf[offset..offset + 16].iter().all(|&b| b == buf[offset])
-            {
-                offset += 16;
-                continue;
-            }
-
-            let mut matched: Option<(usize, usize, usize, f64)> = None;
-
-            for &be in &[false, true] {
-                if offset + 20 > buf.len() {
-                    continue;
-                }
-                let c_cand = read_u16_at(buf, offset, be) as usize;
-                let r_cand = read_u16_at(buf, offset + 2, be) as usize;
-
-                if allowed_dims.contains(&c_cand) && allowed_dims.contains(&r_cand) {
-                    let ax_x_off = offset + 4;
-                    let ax_y_off = ax_x_off + c_cand * 2;
-                    let data_off = ax_y_off + r_cand * 2;
-                    if is_monotonic_u16_axis(buf, ax_x_off, c_cand, be)
-                        && is_monotonic_u16_axis(buf, ax_y_off, r_cand, be)
-                        && let Some(score) = legacy_score(buf, data_off, c_cand, r_cand, be)
-                    {
-                        matched = Some((data_off, c_cand, r_cand, score));
-                        break;
-                    }
-                }
-            }
-
-            if matched.is_none() && offset.is_multiple_of(4) {
-                let common_shapes = [(16, 16), (16, 12), (12, 16), (12, 12), (10, 10), (8, 8)];
-                'shape_loop: for &(cols, rows) in &common_shapes {
-                    for &be in &[false, true] {
-                        if let Some(score) = legacy_score(buf, offset, cols, rows, be)
-                            && score >= 82.0
-                        {
-                            matched = Some((offset, cols, rows, score));
-                            break 'shape_loop;
-                        }
-                    }
-                }
-            }
-
-            if let Some((data_off, cols, rows, score)) = matched {
-                let byte_len = cols * rows * 2;
-                let slice = &buf[data_off..(data_off + byte_len).min(buf.len())];
-
-                maps.push(DiffBlock {
-                    offset: data_off,
-                    length: byte_len,
-                    file1_hex: format_hex_preview(slice, 16),
-                    file2_hex: String::new(),
-                    is_map_candidate: true,
-                    suggested_cols: cols,
-                    suggested_rows: rows,
-                    max_diff_pct: score,
-                });
-
-                let start_bin =
-                    ((data_off as u128 * MINIMAP_BINS as u128) / buf.len() as u128) as usize;
-                let end_bin = (((data_off + byte_len) as u128 * MINIMAP_BINS as u128)
-                    / buf.len() as u128) as usize;
-                let last_bin = end_bin.min(MINIMAP_BINS - 1);
-                if start_bin <= last_bin {
-                    minimap_bins[start_bin..=last_bin].fill(190);
-                }
-
-                offset = data_off + byte_len;
-            } else {
-                offset += 2;
-            }
-        }
-
-        (maps, minimap_bins)
-    }
 
     fn rng_buf(len: usize, seed: u32) -> Vec<u8> {
         let mut x = seed;
@@ -939,47 +628,6 @@ mod tests {
         }
         out.extend(smooth_map(cols, rows, be));
         out
-    }
-
-    fn same(a: &(Vec<DiffBlock>, Vec<u8>), b: &(Vec<DiffBlock>, Vec<u8>)) -> bool {
-        a.1 == b.1
-            && a.0.len() == b.0.len()
-            && a.0.iter().zip(b.0.iter()).all(|(x, y)| {
-                x.offset == y.offset
-                    && x.length == y.length
-                    && x.suggested_cols == y.suggested_cols
-                    && x.suggested_rows == y.suggested_rows
-                    && x.max_diff_pct == y.max_diff_pct
-            })
-    }
-
-    #[test]
-    fn optimized_scan_matches_legacy() {
-        for seed in 1..6u32 {
-            let mut buf = rng_buf(48 * 1024, seed);
-            let pieces = [
-                (1000usize, with_header(16, 12, false)),
-                (5002, with_header(10, 8, true)),
-                (9000, smooth_map(16, 16, false)),
-                (14004, smooth_map(12, 12, true)),
-                (20000, vec![0u8; 512]),
-                (30000, smooth_map(8, 8, false)),
-            ];
-            for (off, p) in pieces.iter() {
-                buf[*off..*off + p.len()].copy_from_slice(p);
-            }
-            let new = detect_single_file_maps(&buf);
-            let old = legacy_detect(&buf);
-            assert!(
-                new.0.len() >= 4,
-                "should find the embedded maps, got {}",
-                new.0.len()
-            );
-            assert!(
-                same(&new, &old),
-                "seed {seed}: optimized scan differs from legacy"
-            );
-        }
     }
 
     #[test]
@@ -1062,6 +710,207 @@ mod tests {
         assert!(!st.dirty);
         assert_eq!(b.saved_path, out.to_string_lossy());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Verification manuelle sur de vrais dumps :
+    /// HEXREGIUS_DUMP=ori.bin [HEXREGIUS_DUMP2=mod.bin] cargo test real_dump_maps -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_dump_maps() {
+        let p1 = std::env::var("HEXREGIUS_DUMP").expect("set HEXREGIUS_DUMP");
+        let f1 = fs::read(&p1).unwrap();
+        let s = match std::env::var("HEXREGIUS_DUMP2") {
+            Ok(p2) => analyze_buffers(&f1, &fs::read(p2).unwrap(), false),
+            Err(_) => analyze_buffers(&f1, &f1, true),
+        };
+        let det = s
+            .map_candidates
+            .iter()
+            .filter(|m| m.confidence == "detected")
+            .count();
+        let pot = s
+            .map_candidates
+            .iter()
+            .filter(|m| m.confidence == "potential")
+            .count();
+        eprintln!("maps: {} detected, {} potential", det, pot);
+        if !s.single_file_mode {
+            let (all, _) = detect_single_file_maps(&f1);
+            eprintln!(
+                "sizes {} / {} | diff blocks {} | diff bytes {} | maps in file 1: {}",
+                s.file1_size,
+                s.file2_size,
+                s.blocks.len(),
+                s.total_diff_bytes,
+                all.len()
+            );
+            for b in s.blocks.iter().take(25) {
+                let near = all
+                    .iter()
+                    .filter(|m| {
+                        m.offset < b.offset + b.length + 64 && m.offset + m.length + 64 > b.offset
+                    })
+                    .map(|m| {
+                        format!(
+                            "{:#x}+{} {}x{} {}",
+                            m.offset, m.length, m.suggested_cols, m.suggested_rows, m.method
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                eprintln!(
+                    "  block {:#08x} len {:>4} changed {:>4}  near maps: {:?}",
+                    b.offset, b.length, b.changed_bytes, near
+                );
+            }
+        }
+    }
+
+    /// Outil de mesure : exporte un echantillon de cartos (valeurs decodees) pour
+    /// une planche d'apercus (map-sheet.html).
+    /// HEXREGIUS_DUMP=dump.bin HEXREGIUS_OUT=dossier cargo test map_preview_sheet -- --ignored
+    #[test]
+    #[ignore]
+    fn map_preview_sheet() {
+        let p = std::env::var("HEXREGIUS_DUMP").expect("set HEXREGIUS_DUMP");
+        let out = std::env::var("HEXREGIUS_OUT").expect("set HEXREGIUS_OUT");
+        let buf = fs::read(&p).unwrap();
+        let t = std::time::Instant::now();
+        let (all_maps, _) = detect_single_file_maps(&buf);
+        eprintln!("detection: {:?}", t.elapsed());
+        // HEXREGIUS_METHOD=header|blind : n'affiche que ces cartos sur la planche
+        let only = std::env::var("HEXREGIUS_METHOD").ok();
+        let maps: Vec<DiffBlock> = all_maps
+            .iter()
+            .filter(|m| only.as_deref().is_none_or(|o| m.method == o))
+            .cloned()
+            .collect();
+        let count = |m: &str, c: &str| {
+            maps.iter()
+                .filter(|x| x.method == m && x.confidence == c)
+                .count()
+        };
+        let step = (maps.len() as f64 / 60.0).max(1.0);
+        let sample: Vec<_> = (0..maps.len().min(60))
+            .map(|i| &maps[(i as f64 * step) as usize])
+            .collect();
+        let items: Vec<serde_json::Value> = sample
+            .iter()
+            .map(|m| {
+                let vals: Vec<u16> = (0..m.suggested_cols * m.suggested_rows)
+                    .map(|i| read_u16_at(&buf, m.offset + i * 2, m.big_endian))
+                    .collect();
+                serde_json::json!({
+                    "offset": m.offset, "cols": m.suggested_cols, "rows": m.suggested_rows,
+                    "confidence": m.confidence, "method": m.method, "score": m.map_score, "values": vals
+                })
+            })
+            .collect();
+        let data = serde_json::json!({
+            "file": std::path::Path::new(&p).file_name().unwrap().to_string_lossy(),
+            "total": maps.len(),
+            "header_detected": count("header", "detected"),
+            "blind_detected": count("blind", "detected"),
+            "blind_potential": count("blind", "potential"),
+            "maps": items,
+        });
+        fs::write(format!("{out}/maps.js"), format!("window.MAPS = {data};")).unwrap();
+        eprintln!(
+            "{} maps: header {} | blind detected {} | blind potential {}",
+            maps.len(),
+            count("header", "detected"),
+            count("blind", "detected"),
+            count("blind", "potential")
+        );
+    }
+
+    #[test]
+    fn diff_block_confidence_follows_smoothness() {
+        // 16 x 12 valeurs 16 bits : rampe lisse -> detected ; valeurs en dents de scie -> potential
+        let base = vec![0u8; 2048];
+        let mut smooth = base.clone();
+        let mut jagged = base.clone();
+        for r in 0..12 {
+            for c in 0..16 {
+                let i = 100 + (r * 16 + c) * 2;
+                let v = (1000 + r * 40 + c * 25) as u16;
+                smooth[i..i + 2].copy_from_slice(&v.to_le_bytes());
+                let w: u16 = if (r + c) % 2 == 0 { 300 } else { 9000 };
+                jagged[i..i + 2].copy_from_slice(&w.to_le_bytes());
+            }
+        }
+        let s = analyze_buffers(&base, &smooth, false);
+        assert_eq!(s.map_candidates.len(), 1);
+        assert_eq!(s.map_candidates[0].confidence, "detected");
+        assert!(s.map_candidates[0].map_score >= 80.0);
+
+        let j = analyze_buffers(&base, &jagged, false);
+        assert_eq!(
+            j.map_candidates.len(),
+            1,
+            "irregular maps are kept, not removed"
+        );
+        assert_eq!(j.map_candidates[0].confidence, "potential");
+        // Les blocs qui ne sont pas des cartos n'ont pas de confiance.
+        assert!(
+            j.blocks
+                .iter()
+                .filter(|b| !b.is_map_candidate)
+                .all(|b| b.confidence == "none")
+        );
+    }
+
+    #[test]
+    fn single_file_header_maps_are_detected() {
+        // Fond neutre (00) : seule la carto avec en-tete doit etre trouvee.
+        let mut buf = vec![0u8; 16 * 1024];
+        let m = with_header(16, 12, false);
+        buf[2000..2000 + m.len()].copy_from_slice(&m);
+        let (maps, _) = detect_single_file_maps(&buf);
+        let hit = maps
+            .iter()
+            .find(|x| x.offset == 2000 + 4 + 16 * 2 + 12 * 2)
+            .unwrap_or_else(|| {
+                panic!(
+                    "header map not found, maps: {:?}",
+                    maps.iter()
+                        .map(|x| (x.offset, x.suggested_cols, x.suggested_rows, x.confidence))
+                        .collect::<Vec<_>>()
+                )
+            });
+        assert_eq!(hit.confidence, "detected");
+    }
+
+    #[test]
+    fn compare_shows_only_modified_real_maps() {
+        // Deux vraies cartos 16x12 avec en-tete ; seule la seconde est modifiee
+        // (quelques cellules au milieu), plus un octet isole modifie hors cartos.
+        let mut f1 = vec![0u8; 8192];
+        let m = with_header(16, 12, false);
+        f1[1000..1000 + m.len()].copy_from_slice(&m);
+        f1[4000..4000 + m.len()].copy_from_slice(&m);
+        let mut f2 = f1.clone();
+        let data2 = 4000 + 4 + 16 * 2 + 12 * 2;
+        for cell in [40usize, 41, 56, 57] {
+            let o = data2 + cell * 2;
+            let v = u16::from_le_bytes([f2[o], f2[o + 1]]) + 120;
+            f2[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        f2[7000] = 0x55;
+
+        let s = analyze_buffers(&f1, &f2, false);
+        assert_eq!(s.map_candidates.len(), 1, "only the modified map");
+        let mm = &s.map_candidates[0];
+        assert_eq!(
+            (mm.offset, mm.suggested_cols, mm.suggested_rows),
+            (data2, 16, 12)
+        );
+        assert_eq!(mm.method, "header");
+        assert!(
+            mm.changed_bytes >= 4 && mm.changed_bytes <= 8,
+            "changed {}",
+            mm.changed_bytes
+        );
+        assert!(mm.max_diff_pct > 0.0);
     }
 
     #[test]

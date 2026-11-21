@@ -2071,3 +2071,32 @@ body.no-file .data-inspector {
     display: none;
   }
 }
+
+/* Cartographies : detectees (sures) / potentielles (forme devinee, surface irreguliere) */
+.map-kind-group {
+  display: flex;
+  width: 100%;
+}
+.map-kind-group .seg-btn {
+  flex: 1;
+  padding: 0 6px;
+}
+.map-kind-group .seg-btn span {
+  opacity: 0.75;
+  margin-left: 3px;
+}
+.map-kind {
+  font-weight: 600;
+}
+.map-kind.detected {
+  color: var(--emerald);
+}
+.map-kind.potential {
+  color: var(--amber);
+}
+.map-card.potential {
+  border-style: dashed;
+}
+.map-card.potential:not(.active) {
+  opacity: 0.82;
+}
