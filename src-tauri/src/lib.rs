@@ -4,8 +4,8 @@ mod maps;
 
 use engine::{AppState, CompareSummary, EditorStatus, LoadedFiles, analyze_buffers};
 use std::path::Path;
-use tauri::{AppHandle, Emitter, State};
 use tauri::ipc::{InvokeBody, Response};
+use tauri::{AppHandle, Emitter, State};
 
 // ---------------------------------------------------------------------------
 // Commandes utilisees par l'interface (main.js).
