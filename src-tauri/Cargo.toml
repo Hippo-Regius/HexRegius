@@ -1,6 +1,6 @@
 [package]
 name = "hexregius"
-version = "0.4.0"
+version = "0.4.1"
 description = "Binary comparator and hex editor for ECU dumps"
 authors = ["Hippo-Regius"]
 edition = "2024"
