@@ -519,6 +519,19 @@
       </div>
     </div>
 
+    <!-- Chargement d'un fichier : barre de progression (voir load-progress.js) -->
+    <div class="load-overlay hidden" id="load-overlay" role="progressbar" aria-live="polite">
+      <div class="load-card">
+        <div class="load-head">
+          <strong id="load-title">Opening file</strong>
+          <span id="load-pct" class="load-pct">0%</span>
+        </div>
+        <span id="load-files" class="load-files"></span>
+        <div class="load-bar"><div class="load-bar-fill" id="load-bar-fill"></div></div>
+        <span id="load-stage" class="load-stage">Reading file(s)…</span>
+      </div>
+    </div>
+
     <script type="module" src="./main.js"></script>
   </body>
 </html>

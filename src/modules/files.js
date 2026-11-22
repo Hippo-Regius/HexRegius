@@ -8,6 +8,7 @@ import { confirmDiscardEdits, pushBufferToRust } from './session.js';
 import { openSidePanel } from './layout.js';
 import { renderEcuInfo, showEcuMismatchDialog } from './ecu.js';
 import { countMapKinds, renderBlocksTable, renderMapCards, selectMap } from './explorer.js';
+import { finishLoadProgress, nextPaint, setLoadStage, startLoadProgress } from './load-progress.js';
 
 /** Resume des cartos pour la barre d'etat : "3 maps detected, 5 potential". */
 function mapSummary() {
@@ -195,6 +196,7 @@ async function runAnalysis(options = {}) {
   if (!state.file1Path || state.analyzing) return false;
   setStatus('Analyzing binary file(s)...', 'busy');
   setAnalyzing(true);
+  startLoadProgress(state.file1Name, state.file2Path ? state.file2Name : '');
 
   try {
     const summary = await invoke('cmd_load_binaries', {
@@ -202,8 +204,16 @@ async function runAnalysis(options = {}) {
       file2Path: state.file2Path || null,
     });
 
+    setLoadStage('transfer');
     const f1Raw = await invoke('cmd_get_loaded_buffer', { which: 'file1' });
     const f1Bytes = new Uint8Array(f1Raw);
+    const f2Bytes = state.file2Path
+      ? new Uint8Array(await invoke('cmd_get_loaded_buffer', { which: 'file2' }))
+      : null;
+
+    // Le dessin des vues est synchrone : on laisse d'abord la barre s'afficher.
+    setLoadStage('render');
+    await nextPaint();
 
     // Quitte l'ecran d'accueil avant de dessiner (les vues doivent avoir une taille).
     showWorkspace();
@@ -244,9 +254,6 @@ async function runAnalysis(options = {}) {
       setStatus(`Loaded ${state.file1Name} (${fmtBytes(f1Bytes.length)}) — ${mapSummary()}`, 'ready');
     } else {
       state.isSingleMode = false;
-      const f2Raw = await invoke('cmd_get_loaded_buffer', { which: 'file2' });
-      const f2Bytes = new Uint8Array(f2Raw);
-
       state.baseBytes = f1Bytes;
       state.activeBytes = new Uint8Array(f2Bytes);
       state.originalActiveBytes = new Uint8Array(f2Bytes);
@@ -327,6 +334,7 @@ async function runAnalysis(options = {}) {
     setStatus(`Error: ${err}`, 'error');
     return false;
   } finally {
+    finishLoadProgress();
     setAnalyzing(false);
   }
 }

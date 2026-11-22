@@ -805,6 +805,64 @@ body.no-file .topbar-right {
   color: var(--text-muted);
 }
 
+/* Chargement d'un fichier : carte centree avec barre de progression */
+.load-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: grid;
+  place-items: center;
+  background: rgba(9, 13, 28, 0.6);
+  backdrop-filter: blur(4px);
+}
+.load-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(420px, calc(100vw - 32px));
+  padding: 22px 24px;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-2);
+  box-shadow: var(--glow);
+}
+.load-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.load-head strong {
+  font-size: 15px;
+}
+.load-pct {
+  font-family: var(--font-mono);
+  color: var(--cyan);
+}
+.load-files {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.load-bar {
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.load-bar-fill {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--grad);
+  transition: width 0.15s ease-out;
+}
+.load-stage {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
 /* ============================================================================
    ESPACE DE TRAVAIL : rail + volet + scene
    ============================================================================ */

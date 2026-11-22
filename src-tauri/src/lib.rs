@@ -4,7 +4,7 @@ mod maps;
 
 use engine::{AppState, CompareSummary, EditorStatus, LoadedFiles, analyze_buffers};
 use std::path::Path;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use tauri::ipc::{InvokeBody, Response};
 
 // ---------------------------------------------------------------------------
@@ -41,9 +41,13 @@ fn cmd_get_loaded_buffer(which: String, state: State<'_, AppState>) -> Result<Re
 async fn cmd_load_binaries(
     file1_path: String,
     file2_path: Option<String>,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<CompareSummary, String> {
+    // Etapes envoyees a la barre de chargement de l'interface (load-progress.js).
+    let _ = app.emit("load-progress", "read");
     let files = LoadedFiles::read(&file1_path, file2_path.as_deref())?;
+    let _ = app.emit("load-progress", "analyze");
     let summary = files.analyze();
     state.0.lock().map_err(lock_err)?.install(files);
     Ok(summary)
