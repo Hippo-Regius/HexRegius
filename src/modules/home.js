@@ -38,13 +38,21 @@ export function addRecentFile(path1, path2 = null) {
   const key = `${path1}|${path2 || ''}`.toLowerCase();
   const list = readRecent().filter((r) => `${r.path1}|${r.path2 || ''}`.toLowerCase() !== key);
   list.unshift({ path1, path2: path2 || null, at: Date.now() });
+  writeRecent(list.slice(0, RECENT_MAX));
+}
+
+function writeRecent(list) {
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
+    if (list.length) localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    else localStorage.removeItem(RECENT_KEY);
   } catch {
     /* stockage indisponible */
   }
   renderRecent();
 }
+
+const REMOVE_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 
 function renderRecent() {
   const box = document.getElementById('welcome-recent');
@@ -54,14 +62,17 @@ function renderRecent() {
   box.classList.toggle('hidden', items.length === 0);
   list.innerHTML = items
     .map(
-      (r, i) => `<button type="button" class="recent-item" data-recent="${i}" title="${escapeHtml(r.path1)}${r.path2 ? '\n' + escapeHtml(r.path2) : ''}">
-        <span class="recent-icon ${r.path2 ? 'f2' : 'f1'}">${r.path2 ? '⇄' : '◆'}</span>
-        <span class="recent-names">
-          <span class="recent-name">${escapeHtml(baseName(r.path1))}</span>
-          ${r.path2 ? `<span class="recent-name second">${escapeHtml(baseName(r.path2))}</span>` : ''}
-        </span>
-        <span class="recent-date">${new Date(r.at).toLocaleDateString()}</span>
-      </button>`
+      (r, i) => `<div class="recent-row">
+        <button type="button" class="recent-item" data-recent="${i}" title="${escapeHtml(r.path1)}${r.path2 ? '\n' + escapeHtml(r.path2) : ''}">
+          <span class="recent-icon ${r.path2 ? 'f2' : 'f1'}">${r.path2 ? '⇄' : '◆'}</span>
+          <span class="recent-names">
+            <span class="recent-name">${escapeHtml(baseName(r.path1))}</span>
+            ${r.path2 ? `<span class="recent-name second">${escapeHtml(baseName(r.path2))}</span>` : ''}
+          </span>
+          <span class="recent-date">${new Date(r.at).toLocaleDateString()}</span>
+        </button>
+        <button type="button" class="recent-remove" data-remove="${i}" title="Remove from the list">${REMOVE_ICON}</button>
+      </div>`
     )
     .join('');
   list.querySelectorAll('.recent-item').forEach((btn) => {
@@ -70,7 +81,16 @@ function renderRecent() {
       if (r) openFiles(r.path1, r.path2);
     });
   });
+  // Retire une entree de la liste (le fichier sur le disque n'est pas touche).
+  list.querySelectorAll('.recent-remove').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.remove);
+      writeRecent(items.filter((_, j) => j !== i));
+    });
+  });
 }
+
+document.getElementById('btn-recent-clear')?.addEventListener('click', () => writeRecent([]));
 
 // --- Boutons de l'accueil --------------------------------------------------------
 async function pickFile(title) {

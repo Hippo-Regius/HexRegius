@@ -39,6 +39,13 @@ const STEPS = [
     text: () =>
       'Click a byte in Hex and type to change it (<strong>Ctrl+Z</strong> to undo). Modified bytes are highlighted.<br><strong>Save</strong> (Ctrl+S) writes the edited file.',
   },
+  {
+    target: () => document.getElementById('btn-export'),
+    title: 'Export a report',
+    text: () =>
+      '<strong>Report</strong> saves a text file listing every difference between <strong>File 1</strong> and <strong>File 2</strong>: zones, offsets, modified maps and ECU info. Your unsaved edits are included.' +
+      (state.isSingleMode ? '<br>Available once a <strong>File 2</strong> is loaded for comparison.' : ''),
+  },
 ];
 
 let stepIdx = -1;

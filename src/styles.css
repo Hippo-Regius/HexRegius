@@ -716,6 +716,56 @@ body.no-file .topbar-right {
   flex-direction: column;
   gap: 6px;
 }
+.recent-clear {
+  margin-left: auto;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.recent-clear:hover {
+  background: var(--surface-hover);
+  color: var(--red);
+}
+.recent-row {
+  position: relative;
+  display: flex;
+}
+.recent-row .recent-item {
+  flex: 1;
+  min-width: 0;
+  padding-right: 44px;
+}
+.recent-remove {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.recent-row:hover .recent-remove,
+.recent-remove:focus-visible {
+  opacity: 1;
+}
+.recent-remove:hover {
+  background: rgba(251, 113, 133, 0.14);
+  color: var(--red);
+}
 .recent-item {
   display: flex;
   align-items: center;
