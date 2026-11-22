@@ -1,0 +1,60 @@
+# Publication d'une version : a chaque tag vX.Y.Z pousse sur GitHub, compile
+# l'installateur Windows et le depose dans les Releases du depot.
+#
+#   1. mettre le numero a jour dans package.json et src-tauri/Cargo.toml
+#   2. commit, puis : git tag -a v0.3.0 -m "HexRegius 0.3.0" && git push origin v0.3.0
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Le tag doit correspondre au numero de package.json (source unique).
+      - name: Check version
+        shell: bash
+        run: |
+          app="v$(node -p "require('./package.json').version")"
+          if [ "$app" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} different de la version de package.json ($app)"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: HexRegius ${{ github.ref_name }}
+          releaseBody: |
+            Installateur Windows : telecharger **HexRegius_*_x64-setup.exe** ci-dessous.
+
+            Au premier lancement, Windows peut afficher « Windows a protege votre ordinateur » :
+            cliquer sur **Informations complementaires** puis **Executer quand meme**.
+          releaseDraft: false
+          prerelease: false
