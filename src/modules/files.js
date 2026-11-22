@@ -19,7 +19,8 @@ import { loadBookmarksForFile } from './bookmarks.js';
 import { hexScroller, initHexEditor, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { updateEditBadges } from './edits.js';
 import { render2DMinimap, render2DView } from './view2d.js';
-import { clear3DGroup, render3DMap } from './view3d.js';
+import { clear3DGroup, follow3DToDiff, render3DMap } from './view3d.js';
+import { maybeStartTour } from './tour.js';
 import { addRecentFile, showWorkspace } from './home.js';
 
 const fileName = (p) => String(p).split(/[\\/]/).pop();
@@ -275,8 +276,25 @@ async function runAnalysis(options = {}) {
     initHexEditor();
     setCursorOffset(0, true);
 
+    // Nouveau fichier : le volet de gauche montre ce qui compte dans ce contexte
+    // (cartos d'un fichier seul ; cartos modifiees ou differences en comparaison).
+    if (!options.keepView) {
+      const showMaps = state.isSingleMode || state.maps.length > 0;
+      openSidePanel(showMaps ? 'side-maps' : 'side-blocks');
+    }
+
     if (state.maps.length > 0) {
       selectMap(0, false);
+    } else if (!state.isSingleMode && state.blocks.length > 0) {
+      // Comparaison sans carto modifiee : on se place sur la premiere difference.
+      const blk = state.blocks[0];
+      state.selectedBlockIdx = 0;
+      renderBlocksTable();
+      setCursorOffset(blk.offset, true);
+      state.view2d.startOffset = Math.max(0, blk.offset - 32);
+      render2DView();
+      render2DMinimap();
+      follow3DToDiff(blk.offset, blk);
     } else {
       const infoMap = document.getElementById('info-2d-map');
       if (infoMap) infoMap.textContent = 'No Map';
@@ -298,6 +316,9 @@ async function runAnalysis(options = {}) {
       openSidePanel('side-ecu');
       setStatus(`⚠ ECU mismatch between ${state.file1Name} and ${state.file2Name} — see the ECU panel`, 'error');
       showEcuMismatchDialog(ecuCmp);
+    } else if (!options.keepView) {
+      // Premier fichier ouvert : guide de demarrage (une seule fois).
+      maybeStartTour();
     }
     addRecentFile(state.file1Path, state.file2Path);
     return true;

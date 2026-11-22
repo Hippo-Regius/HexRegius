@@ -14,6 +14,7 @@
 
 import './modules/icons.js';
 import './modules/session.js';
+import './modules/window-controls.js';
 import { rebuildFluidSplit } from './modules/layout.js';
 import './modules/shortcuts.js';
 import './modules/files.js';

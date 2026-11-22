@@ -12,16 +12,16 @@
       <!-- ================================================================
            BARRE DU HAUT : fichiers, identification ECU, enregistrer / exporter
            ================================================================ -->
-      <header class="topbar">
-        <div class="brand">
-          <img src="./assets/logo-mark.png" class="brand-mark" alt="" />
-          <div class="brand-text">
-            <h1><img src="./assets/logo-wordmark.png" class="brand-wordmark" alt="HexRegius" /></h1>
-            <span class="brand-sub">By AAE PERFORMANCE</span>
+      <header class="topbar" data-tauri-drag-region>
+        <div class="brand" data-tauri-drag-region>
+          <img src="./assets/logo-mark.png" class="brand-mark" alt="" draggable="false" data-tauri-drag-region />
+          <div class="brand-text" data-tauri-drag-region>
+            <h1 data-tauri-drag-region><img src="./assets/logo-wordmark.png" class="brand-wordmark" alt="HexRegius" draggable="false" data-tauri-drag-region /></h1>
+            <span class="brand-sub" data-tauri-drag-region>By AAE PERFORMANCE</span>
           </div>
         </div>
 
-        <div class="file-controls">
+        <div class="file-controls" data-tauri-drag-region>
           <button type="button" id="btn-file1" class="file-chip f1" title="File 1 — open a dump (single-file analysis or reference ORI)">
             <span class="file-tag">F1</span>
             <span id="lbl-file1" class="file-name">Select File 1...</span>
@@ -47,7 +47,7 @@
           </button>
         </div>
 
-        <div class="topbar-right">
+        <div class="topbar-right" data-tauri-drag-region>
           <span class="ecu-chip hidden" id="kpi-ecu-chip" title="ECU identification (see the ECU panel)">
             <i data-lucide="cpu"></i>
             <span class="ecu-seg ecu-seg-type"><strong id="kpi-ecu-type">—</strong></span>
@@ -63,6 +63,16 @@
             <i data-lucide="download"></i>
             <span>Report</span>
           </button>
+        </div>
+
+        <!-- Boutons de fenetre (la barre Windows est masquee) -->
+        <div class="win-controls">
+          <button type="button" id="win-minimize" class="win-btn" title="Minimize"><i data-lucide="minus"></i></button>
+          <button type="button" id="win-maximize" class="win-btn" title="Maximize">
+            <i data-lucide="square" class="win-ico-max"></i>
+            <i data-lucide="copy" class="win-ico-restore"></i>
+          </button>
+          <button type="button" id="win-close" class="win-btn win-close" title="Close"><i data-lucide="x"></i></button>
         </div>
       </header>
 
@@ -128,6 +138,10 @@
           <button type="button" class="side-tab-btn rail-btn" data-side="side-search" title="Find, replace & fill (Ctrl+F)">
             <i data-lucide="search"></i>
             <span class="rail-label">Find</span>
+          </button>
+          <button type="button" class="rail-btn rail-help" id="btn-tour" title="Quick guide">
+            <i data-lucide="circle-help"></i>
+            <span class="rail-label">Guide</span>
           </button>
         </nav>
 

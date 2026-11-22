@@ -353,6 +353,10 @@ select.field option {
   align-items: center;
   gap: 2px;
   min-width: 0;
+  flex: 0 1 auto;
+}
+#btn-analyze {
+  flex-shrink: 0;
 }
 
 .file-chip {
@@ -363,7 +367,9 @@ select.field option {
   /* F1 et F2 ont toujours la meme largeur, quelle que soit la longueur du nom
      (nom coupe avec "…", nom complet au survol). */
   width: clamp(150px, 16vw, 250px);
-  flex-shrink: 0;
+  /* Retrecit (F1 et F2 a parts egales) quand le bandeau manque de place. */
+  flex-shrink: 1;
+  min-width: 118px;
   padding: 0 12px 0 4px;
   border-radius: 99px;
   border: 1px dashed var(--border-strong);
@@ -447,6 +453,58 @@ select.field option {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+/* Barre de titre integree : la poignee de deplacement ne doit pas selectionner de texte */
+.topbar {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Boutons de fenetre : dans le coin haut droit, taille standard Windows (46 x 32) */
+.win-controls {
+  display: flex;
+  align-self: flex-start;
+  height: 32px;
+  margin-right: -16px;
+  /* Toujours a l'extremite droite, meme sur l'accueil (bandeau presque vide) */
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.win-btn {
+  width: 46px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: default;
+  transition: background 0.12s, color 0.12s;
+}
+.win-btn svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+#win-maximize svg {
+  width: 12px;
+  height: 12px;
+}
+.win-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+.win-btn.win-close:hover {
+  background: #e81123;
+  color: #fff;
+}
+.win-ico-restore,
+body.win-maximized .win-ico-max {
+  display: none;
+}
+body.win-maximized .win-ico-restore {
+  display: block;
 }
 
 /* Resume ECU en segments : type | HW | SW. Seul le type se raccourcit ("…") ;
@@ -824,6 +882,73 @@ body.no-file .topbar-right {
 .rail-label {
   font-size: 9.5px;
   font-weight: 600;
+}
+/* Bouton du guide, en bas du rail */
+.rail-help {
+  margin-top: auto;
+}
+
+/* Guide de demarrage : zone mise en avant + bulle */
+.tour {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+}
+.tour.hidden {
+  display: none;
+}
+.tour-spot {
+  position: fixed;
+  border-radius: 14px;
+  border: 2px solid rgba(129, 140, 248, 0.9);
+  box-shadow: 0 0 0 9999px rgba(4, 6, 16, 0.62), 0 0 24px rgba(99, 102, 241, 0.45);
+  pointer-events: none;
+}
+.tour-bubble {
+  position: fixed;
+  width: 320px;
+  padding: 16px 18px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-2);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  color: var(--text);
+}
+.tour-step {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+.tour-title {
+  margin: 4px 0 6px;
+  font-size: 15px;
+  background: var(--grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.tour-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+.tour-text strong {
+  color: var(--text);
+}
+.tour-list {
+  margin: 8px 0 0;
+  padding-left: 16px;
+}
+.tour-list li {
+  margin: 2px 0;
+}
+.tour-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
 }
 .rail-btn:hover {
   background: var(--surface-2);

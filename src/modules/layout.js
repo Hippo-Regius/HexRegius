@@ -19,13 +19,20 @@ const VIEW_IDS = ['pane-hex', 'pane-2d', 'pane-3d'];
 const MODES = ['tabs', 'side', 'bottom', 'full'];
 const LAYOUT_KEY = 'hexregius.layout';
 
+// Version de la disposition par defaut : quand elle change, les dispositions
+// memorisees reprennent une fois la nouvelle disposition par defaut.
+const LAYOUT_VERSION = 2;
+
 const layout = {
-  mode: 'tabs',
+  v: LAYOUT_VERSION,
+  // Par defaut : Hex en haut, courbe 2D en bas, liste a gauche (la 3D s'ouvre
+  // quand on choisit une carto).
+  mode: 'bottom',
   view: 'pane-hex', // onglet actif (dispositions tabs / side)
   secondary: 'pane-2d', // vue a cote du Hex (disposition side)
   topView: 'pane-hex', // vue du haut (disposition bottom) : Hex ou 3D
   drawerOpen: true,
-  side: 'side-blocks', // contenu du volet lateral
+  side: 'side-maps', // contenu du volet lateral
   sizesSide: [55, 45], // largeurs Hex | 2D-3D (side)
   sizesFull: [55, 45], // largeurs Hex | 3D (full)
   sizesDock: [66, 34], // hauteurs haut | 2D en bas (bottom / full)
@@ -42,11 +49,16 @@ try {
   if (Array.isArray(saved.splitSizes) && !saved.sizesSide) saved.sizesSide = saved.splitSizes;
   delete saved.split;
   delete saved.splitSizes;
+  if (saved.v !== LAYOUT_VERSION) {
+    // Ancienne disposition par defaut : on garde les tailles, pas la disposition.
+    for (const k of ['mode', 'view', 'topView', 'drawerOpen', 'side']) delete saved[k];
+    saved.v = LAYOUT_VERSION;
+  }
   Object.assign(layout, saved);
 } catch {
   /* disposition par defaut */
 }
-if (!MODES.includes(layout.mode)) layout.mode = 'tabs';
+if (!MODES.includes(layout.mode)) layout.mode = 'bottom';
 if (!VIEW_IDS.includes(layout.view)) layout.view = 'pane-hex';
 if (!['pane-2d', 'pane-3d'].includes(layout.secondary)) layout.secondary = 'pane-2d';
 if (!['pane-hex', 'pane-3d'].includes(layout.topView)) layout.topView = 'pane-hex';
