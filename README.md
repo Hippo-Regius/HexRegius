@@ -7,6 +7,10 @@
   Open a dump, find the maps, compare against the original and edit in place.
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/compare-3d-overlay.png" alt="Original and modified map compared in 3D" width="900">
+</p>
+
 ---
 
 ## Overview
@@ -22,12 +26,28 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 - Search for maps without a header, ranked as *detected* or *potential* depending on how regular the surface is
 - ECU identification: ECU type, hardware and software references (Bosch EDC17 / MED17 / MD1 / MG1, VAG, PSA, Renault), with the offset of each value so you can check it in the editor
 
+<table>
+  <tr>
+    <td><img src="docs/screenshots/maps-hex-2d.png" alt="Detected maps, hex editor and 2D view"></td>
+    <td><img src="docs/screenshots/ecu-identification.png" alt="ECU identification panel"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Detected maps with the hex editor and the 2D curve</sub></td>
+    <td align="center"><sub>ECU identification, each value linked to its offset</sub></td>
+  </tr>
+</table>
+
 **Comparing two files**
 - List of modified zones, with the number of differing bytes and the similarity rate
 - Jump from one difference to the next
 - Modified maps shown as F1, F2, F1 + F2 overlay, absolute difference or difference in %
 - Warning when the two files don't come from the same ECU
 - Comparison report export as a text file
+
+<p align="center">
+  <img src="docs/screenshots/compare-hex.png" alt="ORI and MOD side by side in the hex editor" width="900"><br>
+  <sub>ORI and MOD side by side: differing bytes highlighted, list of modified zones on the left</sub>
+</p>
 
 **Editing**
 - Hex and ASCII editor, built for large files
@@ -41,6 +61,11 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 - 2D view of the whole file, with a minimap to move around
 - 3D map view: vertical scale, mesh grid, value shown on every point
 - Several layouts: tabs, side by side, 2D at the bottom, full view
+
+<p align="center">
+  <img src="docs/screenshots/map-3d.png" alt="Map shown in 3D" width="900"><br>
+  <sub>A detected map in 3D, with the 2D curve and the minimap below</sub>
+</p>
 
 > HexRegius does not recalculate checksums. Edited files must go through your flashing tool, which takes care of it before writing.
 
