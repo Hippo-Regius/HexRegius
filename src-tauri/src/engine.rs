@@ -18,17 +18,17 @@ pub struct DiffBlock {
     pub suggested_cols: usize,
     pub suggested_rows: usize,
     pub max_diff_pct: f64,
-    /// Confiance de la cartographie : "detected" (en-tete trouve ou surface bien
-    /// lisse), "potential" (forme devinee, surface irreguliere) ou "none".
+    /// Map confidence: "detected" (header found or very smooth surface),
+    /// "potential" (guessed shape, irregular surface) or "none".
     pub confidence: &'static str,
-    /// Lissage de la surface (0-100) ; sert a classer detected / potential.
+    /// Surface smoothness (0-100); used to rank detected / potential.
     pub map_score: f64,
-    /// Methode qui a trouve la carto : "header" (dimensions + axes), "blind"
-    /// (forme devinee), "diff" (bloc de differences) ou "none".
+    /// Method that found the map: "header" (dimensions + axes), "blind"
+    /// (guessed shape), "diff" (difference block) or "none".
     pub method: &'static str,
-    /// Valeurs 16 bits en HiLo (big endian) plutot qu'en LoHi.
+    /// 16-bit values in HiLo (big endian) rather than LoHi.
     pub big_endian: bool,
-    /// Mode comparaison : nombre d'octets differents entre File 1 et File 2 dans la zone.
+    /// Compare mode: number of bytes that differ between File 1 and File 2 in this zone.
     pub changed_bytes: usize,
 }
 
@@ -42,9 +42,9 @@ pub struct CompareSummary {
     pub blocks: Vec<DiffBlock>,
     pub map_candidates: Vec<DiffBlock>,
     pub minimap_bins: Vec<u8>,
-    /// Identification ECU du Fichier 1 (ou du fichier unique).
+    /// ECU identification of File 1 (or of the single file).
     pub file1_ecu: EcuInfo,
-    /// Identification ECU du Fichier 2 (buffer de l'editeur), en mode comparaison.
+    /// ECU identification of File 2 (editor buffer), in compare mode.
     pub file2_ecu: Option<EcuInfo>,
 }
 
@@ -57,18 +57,18 @@ pub struct EditorStatus {
     pub file2_size: usize,
 }
 
-/// Copie Rust des fichiers charges.
+/// Rust copy of the loaded files.
 ///
-/// L'interface (main.js) est la seule source de verite pour les modifications :
-/// elle applique les editions et gere annuler/retablir. Le buffer edite n'est
-/// envoye ici (`sync_target`) qu'avant une sauvegarde, une re-analyse ou un export.
+/// The UI (main.js) is the single source of truth for edits: it applies
+/// changes and handles undo/redo. The edited buffer is only sent here
+/// (`sync_target`) right before a save, a re-analysis or an export.
 #[derive(Default)]
 pub struct EditorBuffer {
     pub loaded: bool,
     pub single_file_mode: bool,
     pub file1_path: String,
     pub file2_path: String,
-    /// Dernier chemin ou le buffer edite a ete enregistre (vide si jamais enregistre).
+    /// Last path the edited buffer was saved to (empty if never saved).
     pub saved_path: String,
     pub file1_bytes: Vec<u8>,
     pub base_target_bytes: Vec<u8>,
@@ -84,8 +84,8 @@ impl Default for AppState {
     }
 }
 
-/// Fichiers lus sur le disque, prets a etre installes dans l'`EditorBuffer`.
-/// La lecture et l'analyse se font hors du verrou pour ne pas bloquer les autres commandes.
+/// Files read from disk, ready to be installed into the `EditorBuffer`.
+/// Reading and analysis happen outside the lock so other commands are never blocked.
 pub struct LoadedFiles {
     file1_path: String,
     file2_path: Option<String>,
@@ -148,7 +148,7 @@ impl EditorBuffer {
         }
     }
 
-    /// Installe des fichiers deja lus (voir `LoadedFiles`).
+    /// Installs files that were already read (see `LoadedFiles`).
     pub fn install(&mut self, files: LoadedFiles) {
         self.loaded = true;
         self.file1_path = files.file1_path;
@@ -174,7 +174,7 @@ impl EditorBuffer {
         }
     }
 
-    /// Donnees necessaires a une analyse, copiees pour pouvoir relacher le verrou.
+    /// Data needed for an analysis, copied so the lock can be released.
     pub fn analysis_input(&self) -> Result<(Vec<u8>, Vec<u8>, bool), String> {
         if !self.loaded {
             return Err("No binary file loaded".into());
@@ -186,8 +186,8 @@ impl EditorBuffer {
         ))
     }
 
-    /// Remplace le buffer edite par celui de l'interface (source de verite).
-    /// Garantit que ce qui est enregistre est exactement ce que l'utilisateur voit.
+    /// Replaces the edited buffer with the UI's one (source of truth).
+    /// Guarantees that what gets saved is exactly what the user sees.
     pub fn sync_target(&mut self, data: Vec<u8>) -> Result<EditorStatus, String> {
         if !self.loaded {
             return Err("No binary loaded".into());
@@ -220,11 +220,11 @@ impl EditorBuffer {
     }
 }
 
-/// Ecrit `data` dans `path` sans jamais laisser un fichier a moitie ecrit :
-/// - si `path` existe et qu'aucun `<path>.bak` n'existe encore, l'original est
-///   d'abord copie en `.bak` (la toute premiere version est ainsi conservee) ;
-/// - les donnees sont ecrites dans un fichier temporaire voisin, forcees sur le
-///   disque, puis le temporaire remplace la cible d'un seul coup (rename).
+/// Writes `data` to `path` without ever leaving a half-written file:
+/// - if `path` exists and no `<path>.bak` exists yet, the original is
+///   first copied to `.bak` (so the very first version is always kept);
+/// - the data is written to a temporary file next to it, flushed to
+///   disk, then the temporary file replaces the target in one step (rename).
 pub fn write_file_safely(path: &Path, data: &[u8]) -> Result<(), String> {
     let file_name = path
         .file_name()
@@ -252,15 +252,15 @@ pub fn write_file_safely(path: &Path, data: &[u8]) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
         return Err(format!("Failed to save {}: {}", path.display(), e));
     }
-    // Sous Windows comme ailleurs, rename remplace la cible existante.
+    // On Windows as elsewhere, rename replaces the existing target.
     fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("Failed to save {}: {}", path.display(), e)
     })
 }
 
-/// Compare deux chemins en resolvant la casse / les `..` / les liens (Windows :
-/// "C:\a.bin" et "c:\A.BIN" designent le meme fichier).
+/// Compares two paths, resolving case / `..` / links (on Windows,
+/// "C:\a.bin" and "c:\A.BIN" are the same file).
 fn same_file(a: &str, b: &str) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(ca), Ok(cb)) => ca == cb,
@@ -296,9 +296,9 @@ fn guess_grid_dimensions(byte_len: usize) -> (usize, usize, bool) {
         return (items.max(1), 1, false);
     }
 
-    // Meme minimum que la detection en mode fichier unique (score_smooth_surface) :
-    // en dessous, un bloc de differences (ex. 16 octets -> "carto 4x2") n'est
-    // presque jamais une cartographie.
+    // Same minimum as single-file detection (score_smooth_surface):
+    // below that, a difference block (e.g. 16 bytes -> "4x2 map") is
+    // almost never a map.
     let big_enough = items >= MIN_MAP_ITEMS;
 
     let common_widths = [16, 12, 20, 24, 10, 8, 21, 14, 18, 32, 6, 4];
@@ -315,19 +315,19 @@ fn guess_grid_dimensions(byte_len: usize) -> (usize, usize, bool) {
         }
     }
 
-    // Pas de grille rectangulaire exacte : on propose un decoupage pour
-    // l'affichage, mais ce n'est pas une carto candidate.
+    // No exact rectangular grid: we suggest a layout for display,
+    // but it is not a map candidate.
     (items.min(16), items.div_ceil(16), false)
 }
 
 const MIN_MAP_ITEMS: usize = 24;
 
-/// Bloc de differences de taille "carto" : "detected" a partir de ce lissage.
+/// Map-sized difference block: "detected" from this smoothness upwards.
 const DIFF_DETECTED_SCORE: f64 = 80.0;
 
-/// Qualite d'un bloc de differences vu comme une grille cols x rows : en 16 bits
-/// (LoHi et HiLo, on garde le meilleur) si le bloc contient cols x rows valeurs
-/// 16 bits, sinon en 8 bits. Renvoie (score 0-100, HiLo ?, vrai degrade ?).
+/// Quality of a difference block seen as a cols x rows grid: as 16-bit values
+/// (LoHi and HiLo, the best one wins) if the block holds cols x rows 16-bit
+/// values, otherwise as 8-bit values. Returns (score 0-100, HiLo?, real gradient?).
 fn block_map_score(bytes: &[u8], cols: usize, rows: usize) -> (f64, bool, bool) {
     let n = cols * rows;
     if n < MIN_MAP_ITEMS || cols < 2 || rows < 2 {
@@ -353,7 +353,7 @@ fn block_map_score(bytes: &[u8], cols: usize, rows: usize) -> (f64, bool, bool) 
             grid_quality(vals, cols, rows).map(|q| (q.score(), *be, q.is_strict_map()))
         })
         .fold((0.0, false, false), |best, cur| {
-            // Un vrai degrade passe avant un meilleur score sans degrade.
+            // A real gradient wins over a better score without a gradient.
             if (cur.2, cur.0) > (best.2, best.0) {
                 cur
             } else {
@@ -446,7 +446,7 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
             }
 
             let (cols, rows, is_map) = guess_grid_dimensions(len);
-            // Un bloc de la bonne taille n'est une "vraie" carto que si sa surface est lisse.
+            // A block of the right size is only a "real" map if its surface is smooth.
             let (map_score, map_be, smooth_map) = if is_map {
                 block_map_score(f2_slice, cols, rows)
             } else {
@@ -522,18 +522,18 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
     }
 }
 
-/// Mode comparaison : on ne montre que les cartos **modifiees**.
-/// 1. Les vraies cartos sont detectees dans File 1 (reference ; dimensions exactes
-///    pour celles qui ont un en-tete) et gardees si elles contiennent au moins une
-///    difference, avec le nombre d'octets modifies et l'ecart maximal en %.
-/// 2. Les blocs de differences de taille "carto" qui ne tombent dans aucune de ces
-///    cartos restent proposes (comme avant), pour ne rien perdre.
+/// Compare mode: only **modified** maps are shown.
+/// 1. Real maps are detected in File 1 (reference; exact dimensions for
+///    those with a header) and kept if they contain at least one
+///    difference, with the number of modified bytes and the max deviation in %.
+/// 2. Map-sized difference blocks that fall outside all of these maps
+///    are still suggested (as before), so nothing is lost.
 fn modified_maps(f1: &[u8], f2: &[u8], blocks: &[DiffBlock]) -> Vec<DiffBlock> {
     let reference = if f1.len() >= 64 { f1 } else { f2 };
     let (maps, _) = detect_single_file_maps(reference);
     let min_len = f1.len().min(f2.len());
     let max_len = f1.len().max(f2.len());
-    // Les blocs sont tries par offset : recherche du premier bloc qui finit apres `a`.
+    // Blocks are sorted by offset: find the first block that ends after `a`.
     let overlaps_block = |a: usize, b: usize| {
         let i = blocks.partition_point(|blk| blk.offset + blk.length <= a);
         blocks.get(i).is_some_and(|blk| blk.offset < b)
@@ -551,7 +551,7 @@ fn modified_maps(f1: &[u8], f2: &[u8], blocks: &[DiffBlock]) -> Vec<DiffBlock> {
         if changed == 0 {
             continue;
         }
-        // Ecart maximal en % entre les valeurs 16 bits de File 1 et File 2
+        // Max deviation in % between the 16-bit values of File 1 and File 2
         let mut max_pct = 0.0f64;
         let mut k = m.offset;
         while k + 1 < end.min(min_len) {
@@ -680,7 +680,7 @@ mod tests {
         assert_eq!(fs::read(&p).unwrap(), vec![2, 2, 2]);
         assert_eq!(fs::read(d.join("ecu.bin.bak")).unwrap(), vec![1, 1, 1]);
 
-        // Une 2e sauvegarde ne doit pas ecraser la sauvegarde d'origine.
+        // A second save must not overwrite the original backup.
         write_file_safely(&p, &[3, 3, 3]).unwrap();
         assert_eq!(fs::read(&p).unwrap(), vec![3, 3, 3]);
         assert_eq!(fs::read(d.join("ecu.bin.bak")).unwrap(), vec![1, 1, 1]);
@@ -689,7 +689,7 @@ mod tests {
             "temp file must be gone"
         );
 
-        // Nouveau fichier : pas de .bak.
+        // New file: no .bak.
         let n = d.join("new.bin");
         write_file_safely(&n, &[9]).unwrap();
         assert!(!d.join("new.bin.bak").exists());
@@ -712,7 +712,7 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
-    /// Verification manuelle sur de vrais dumps :
+    /// Manual check on real dumps:
     /// HEXREGIUS_DUMP=ori.bin [HEXREGIUS_DUMP2=mod.bin] cargo test real_dump_maps -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -765,9 +765,9 @@ mod tests {
         }
     }
 
-    /// Outil de mesure : exporte un echantillon de cartos (valeurs decodees) pour
-    /// une planche d'apercus (map-sheet.html).
-    /// HEXREGIUS_DUMP=dump.bin HEXREGIUS_OUT=dossier cargo test map_preview_sheet -- --ignored
+    /// Measurement tool: exports a sample of maps (decoded values) for
+    /// a preview sheet (map-sheet.html).
+    /// HEXREGIUS_DUMP=dump.bin HEXREGIUS_OUT=folder cargo test map_preview_sheet -- --ignored
     #[test]
     #[ignore]
     fn map_preview_sheet() {
@@ -777,7 +777,7 @@ mod tests {
         let t = std::time::Instant::now();
         let (all_maps, _) = detect_single_file_maps(&buf);
         eprintln!("detection: {:?}", t.elapsed());
-        // HEXREGIUS_METHOD=header|blind : n'affiche que ces cartos sur la planche
+        // HEXREGIUS_METHOD=header|blind: only show these maps on the sheet
         let only = std::env::var("HEXREGIUS_METHOD").ok();
         let maps: Vec<DiffBlock> = all_maps
             .iter()
@@ -825,7 +825,7 @@ mod tests {
 
     #[test]
     fn diff_block_confidence_follows_smoothness() {
-        // 16 x 12 valeurs 16 bits : rampe lisse -> detected ; valeurs en dents de scie -> potential
+        // 16 x 12 16-bit values: smooth ramp -> detected; sawtooth values -> potential
         let base = vec![0u8; 2048];
         let mut smooth = base.clone();
         let mut jagged = base.clone();
@@ -850,7 +850,7 @@ mod tests {
             "irregular maps are kept, not removed"
         );
         assert_eq!(j.map_candidates[0].confidence, "potential");
-        // Les blocs qui ne sont pas des cartos n'ont pas de confiance.
+        // Blocks that are not maps have no confidence.
         assert!(
             j.blocks
                 .iter()
@@ -861,7 +861,7 @@ mod tests {
 
     #[test]
     fn single_file_header_maps_are_detected() {
-        // Fond neutre (00) : seule la carto avec en-tete doit etre trouvee.
+        // Neutral background (00): only the map with a header must be found.
         let mut buf = vec![0u8; 16 * 1024];
         let m = with_header(16, 12, false);
         buf[2000..2000 + m.len()].copy_from_slice(&m);
@@ -882,8 +882,8 @@ mod tests {
 
     #[test]
     fn compare_shows_only_modified_real_maps() {
-        // Deux vraies cartos 16x12 avec en-tete ; seule la seconde est modifiee
-        // (quelques cellules au milieu), plus un octet isole modifie hors cartos.
+        // Two real 16x12 maps with a header; only the second one is modified
+        // (a few cells in the middle), plus one isolated modified byte outside the maps.
         let mut f1 = vec![0u8; 8192];
         let m = with_header(16, 12, false);
         f1[1000..1000 + m.len()].copy_from_slice(&m);
@@ -915,7 +915,7 @@ mod tests {
 
     #[test]
     fn small_diff_blocks_are_not_map_candidates() {
-        // 16 octets differents : auparavant marque "carto 4x2".
+        // 16 differing bytes: previously flagged as "4x2 map".
         let f1 = vec![0u8; 64];
         let mut f2 = f1.clone();
         for b in &mut f2[10..26] {
@@ -925,7 +925,7 @@ mod tests {
         assert_eq!(s.blocks.len(), 1);
         assert!(s.map_candidates.is_empty());
 
-        // 16x12 valeurs 16 bits : vraie carto.
+        // 16x12 16-bit values: a real map.
         let mut f3 = vec![0u8; 1024];
         for b in &mut f3[100..100 + 384] {
             *b = 3;

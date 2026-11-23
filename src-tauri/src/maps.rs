@@ -1,61 +1,61 @@
-//! Detection des cartographies dans un dump (mode fichier unique).
+//! Map detection in a dump (single-file mode).
 //!
-//! 1. **Cartos avec en-tete** (format Bosch "Kennfeld") :
-//!    `[Nx][Ny][axe X : Nx valeurs][axe Y : Ny valeurs][Nx * Ny valeurs]`, en 16 bits
-//!    LoHi ou HiLo. Dimensions et position exactes : classees "detected".
-//!    Toutes les zones trouvees sont reservees avant l'etape 2.
-//! 2. **Recherche a l'aveugle** dans les zones restantes : grilles de tailles
-//!    courantes dont les valeurs forment un vrai degrade (peu de grands sauts,
-//!    peu de plateaux, assez de valeurs differentes). Forme devinee : "potential",
-//!    ou "detected" si le degrade est excellent.
+//! 1. **Maps with a header** (Bosch "Kennfeld" format):
+//!    `[Nx][Ny][X axis: Nx values][Y axis: Ny values][Nx * Ny values]`, as 16-bit
+//!    LoHi or HiLo. Exact dimensions and position: ranked "detected".
+//!    Every zone found here is reserved before step 2.
+//! 2. **Blind search** in the remaining zones: grids of common sizes
+//!    whose values form a real gradient (few big jumps, few plateaus,
+//!    enough distinct values). Guessed shape: "potential",
+//!    or "detected" if the gradient is excellent.
 //!
-//! Le simple "lissage" (ecart moyen entre voisines) ne suffit pas : une zone presque
-//! constante avec quelques pics a un ecart moyen faible et passait pour une carto.
+//! Plain "smoothness" (mean gap between neighbours) is not enough: an almost
+//! constant zone with a few spikes has a low mean gap and used to pass for a map.
 
 use crate::engine::{DiffBlock, MINIMAP_BINS, format_hex_preview, read_u16_at};
 
-/// Nombre maximal de cartos renvoyees.
+/// Maximum number of maps returned.
 const MAX_MAPS: usize = 3000;
-/// Dimensions acceptees dans un en-tete (Nx et Ny).
+/// Dimensions accepted in a header (Nx and Ny).
 const HEADER_DIM_MIN: usize = 3;
 const HEADER_DIM_MAX: usize = 32;
-/// Nombre minimal de valeurs d'une carto avec en-tete.
+/// Minimum number of values in a map with a header.
 const HEADER_MIN_ITEMS: usize = 12;
-/// Lissage minimal (pre-filtre rapide) en recherche a l'aveugle.
+/// Minimum smoothness (fast pre-filter) in blind search.
 const BLIND_MIN_SMOOTH: f64 = 0.82;
-/// Recherche a l'aveugle : "detected" seulement si le degrade est excellent.
+/// Blind search: "detected" only if the gradient is excellent.
 const BLIND_DETECTED_SMOOTH: f64 = 0.95;
 
-/// Pre-tri de la recherche a l'aveugle (voir scan_blind_maps).
+/// Pre-sorting for the blind search (see scan_blind_maps).
 const REGULAR_BLOCK: usize = 32;
 const REGULAR_RATIO: u64 = 7;
 
-/// Formes testees a l'aveugle (colonnes, lignes), de la plus grande a la plus petite.
+/// Shapes tried in blind search (columns, rows), largest first.
 const BLIND_SHAPES: [(usize, usize); 6] =
     [(16, 16), (16, 12), (12, 16), (12, 12), (10, 10), (8, 8)];
 
 // ---------------------------------------------------------------------------
-// Qualite d'une grille de valeurs
+// Quality of a grid of values
 // ---------------------------------------------------------------------------
 
-/// Mesures d'une grille `cols x rows` (valeurs dans l'ordre non signe).
+/// Measurements of a `cols x rows` grid (values in unsigned order).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Quality {
-    /// 1 - ecart moyen entre voisines / amplitude (1 = parfaitement lisse).
+    /// 1 - mean gap between neighbours / range (1 = perfectly smooth).
     pub smooth: f64,
-    /// Part des ecarts entre voisines superieurs a 1/4 de l'amplitude.
+    /// Share of neighbour gaps larger than 1/4 of the range.
     pub big_jumps: f64,
-    /// Part des voisines identiques (plateaux).
+    /// Share of identical neighbours (plateaus).
     pub flat: f64,
-    /// Part de valeurs differentes dans la grille.
+    /// Share of distinct values in the grid.
     pub distinct: f64,
-    /// Amplitude (max - min).
+    /// Range (max - min).
     pub span: u32,
-    /// Lissage mesure sur l'amplitude "robuste" (sans les 5 % de valeurs extremes
-    /// en haut et en bas) : un pic isole ne fait plus passer du bruit pour lisse.
+    /// Smoothness measured on the "robust" range (ignoring the top and bottom 5 %
+    /// of values): an isolated spike no longer makes noise look smooth.
     pub smooth_robust: f64,
-    /// Coherence de la tendance : dans chaque ligne (ou colonne), part des pas qui
-    /// vont dans le sens dominant. Vraie carto ~ 1 ; bruit ~ 0,5.
+    /// Trend consistency: in each row (or column), share of steps going in the
+    /// dominant direction. Real map ~ 1; noise ~ 0.5.
     pub trend: f64,
 }
 
@@ -103,7 +103,7 @@ pub(crate) fn grid_quality(vals: &[u16], cols: usize, rows: usize) -> Option<Qua
     let e = edges as f64;
     let avg_step = sum as f64 / e;
 
-    // Tendance : sens dominant des pas, ligne par ligne et colonne par colonne.
+    // Trend: dominant direction of the steps, row by row and column by column.
     let coherence = |lines: usize, len: usize, at: &dyn Fn(usize, usize) -> u16| -> f64 {
         let (mut agree, mut total) = (0usize, 0usize);
         for l in 0..lines {
@@ -140,7 +140,7 @@ pub(crate) fn grid_quality(vals: &[u16], cols: usize, rows: usize) -> Option<Qua
 }
 
 impl Quality {
-    /// Criteres stricts (recherche a l'aveugle, blocs de differences) : un vrai degrade.
+    /// Strict criteria (blind search, difference blocks): a real gradient.
     pub(crate) fn is_strict_map(&self) -> bool {
         self.span >= 16
             && self.smooth >= BLIND_MIN_SMOOTH
@@ -150,11 +150,11 @@ impl Quality {
             && self.flat <= 0.55
             && self.distinct >= 0.2
     }
-    /// Recherche a l'aveugle : "detected" seulement pour un degrade excellent.
+    /// Blind search: "detected" only for an excellent gradient.
     fn is_excellent(&self) -> bool {
         self.smooth >= BLIND_DETECTED_SMOOTH && self.smooth_robust >= 0.85 && self.trend >= 0.9
     }
-    /// Criteres souples (carto avec en-tete : la structure est deja confirmee).
+    /// Loose criteria (map with a header: the structure is already confirmed).
     fn is_header_map(&self) -> bool {
         self.span >= 3 && self.smooth >= 0.6 && self.big_jumps <= 0.15 && self.flat <= 0.9
     }
@@ -163,8 +163,8 @@ impl Quality {
     }
 }
 
-/// Valeurs 16 bits d'une zone. `signed` : ordre des valeurs signees (i16), obtenu
-/// en inversant le bit de signe (l'ordre non signe devient l'ordre signe).
+/// 16-bit values of a zone. `signed`: order of signed values (i16), obtained
+/// by flipping the sign bit (unsigned order becomes signed order).
 fn read_grid(buf: &[u8], off: usize, n: usize, be: bool, signed: bool) -> Vec<u16> {
     let flip = if signed { 0x8000 } else { 0 };
     (0..n)
@@ -172,8 +172,8 @@ fn read_grid(buf: &[u8], off: usize, n: usize, be: bool, signed: bool) -> Vec<u1
         .collect()
 }
 
-/// Axe d'en-tete : croissant (au sens non signe ou signe), au moins 70 % de pas
-/// strictement croissants, premiere valeur differente de la derniere.
+/// Header axis: increasing (unsigned or signed), at least 70 % of steps
+/// strictly increasing, first value different from the last.
 fn is_axis(buf: &[u8], off: usize, count: usize, be: bool) -> bool {
     if off + count * 2 > buf.len() {
         return false;
@@ -197,12 +197,12 @@ fn is_axis(buf: &[u8], off: usize, count: usize, be: bool) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Etape 1 : cartos avec en-tete
+// Step 1: maps with a header
 // ---------------------------------------------------------------------------
 
 struct Found {
-    start: usize, // debut de l'en-tete (zone reservee)
-    end: usize,   // fin des valeurs
+    start: usize, // start of the header (reserved zone)
+    end: usize,   // end of the values
     map: DiffBlock,
 }
 
@@ -225,8 +225,8 @@ fn header_map_at(buf: &[u8], off: usize) -> Option<Found> {
         if end > buf.len() || !is_axis(buf, ax, nx, be) || !is_axis(buf, ay, ny, be) {
             continue;
         }
-        // Les valeurs peuvent etre stockees ligne par ligne selon X ou selon Y,
-        // et etre signees : on garde la lecture qui donne la surface la plus nette.
+        // Values may be stored row by row along X or along Y, and may be
+        // signed: keep the reading that gives the cleanest surface.
         let mut best: Option<(Quality, usize)> = None;
         for signed in [false, true] {
             let vals = read_grid(buf, data, n, be, signed);
@@ -279,11 +279,11 @@ fn scan_header_maps(buf: &[u8]) -> Vec<Found> {
 }
 
 // ---------------------------------------------------------------------------
-// Etape 2 : recherche a l'aveugle dans les zones libres
+// Step 2: blind search in the free zones
 // ---------------------------------------------------------------------------
 
-/// Pre-filtre rapide : lissage >= `min`, avec sortie anticipee des que la somme
-/// des ecarts depasse la limite (la plupart des zones sont rejetees ici).
+/// Fast pre-filter: smoothness >= `min`, with an early exit as soon as the sum
+/// of gaps exceeds the limit (most zones are rejected here).
 fn quick_smooth(
     region: &[u16],
     cols: usize,
@@ -319,8 +319,8 @@ fn quick_smooth(
 
 fn blind_map_at(buf: &[u8], le: &[u16], be: &[u16], off: usize, free_end: usize) -> Option<Found> {
     let start = off / 2;
-    // Toutes les formes commencent au meme offset : leurs zones sont des prefixes
-    // de la plus grande. Min / max / nombre de 00-FF de chaque prefixe en une passe.
+    // All shapes start at the same offset: their zones are prefixes of the
+    // largest one. Min / max / count of 00-FF for each prefix in one pass.
     let max_n = BLIND_SHAPES.iter().map(|(c, r)| c * r).max().unwrap_or(0);
     let avail = (free_end.min(buf.len()) / 2)
         .saturating_sub(start)
@@ -394,10 +394,10 @@ fn scan_blind_maps(buf: &[u8], reserved: &[(usize, usize)], budget: usize) -> Ve
         .collect();
     let be: Vec<u16> = le.iter().map(|v| v.swap_bytes()).collect();
 
-    // Pre-tri rapide par blocs de 32 valeurs : un bloc est "regulier" si la somme de
-    // ses ecarts reste sous REGULAR_RATIO x son amplitude. Code et donnees aleatoires
-    // sont autour de 10x ; des lignes de carto (meme bossues, avec les sauts entre
-    // lignes) restent en dessous. Les blocs irreguliers sont sautes d'un coup.
+    // Fast pre-sort in blocks of 32 values: a block is "regular" if the sum of
+    // its gaps stays below REGULAR_RATIO x its range. Code and random data
+    // sit around 10x; map rows (even bumpy ones, with the jumps between
+    // rows) stay below. Irregular blocks are skipped in one go.
     let regular = |vals: &[u16]| -> Vec<bool> {
         vals.chunks(REGULAR_BLOCK)
             .map(|b| {
@@ -410,8 +410,8 @@ fn scan_blind_maps(buf: &[u8], reserved: &[(usize, usize)], budget: usize) -> Ve
             .collect()
     };
     let (reg_le, reg_be) = (regular(&le), regular(&be));
-    // Offset ou reprendre si la zone minimale (8 x 8 valeurs) des deux lectures
-    // contient un bloc irregulier ; None si au moins une lecture est reguliere.
+    // Offset to resume from if the minimal zone (8 x 8 values) of both readings
+    // contains an irregular block; None if at least one reading is regular.
     let skip_irregular = |off: usize| -> Option<usize> {
         let first = off / 2 / REGULAR_BLOCK;
         let last = (off / 2 + 63) / REGULAR_BLOCK;
@@ -427,10 +427,10 @@ fn scan_blind_maps(buf: &[u8], reserved: &[(usize, usize)], budget: usize) -> Ve
     };
 
     let mut out = Vec::new();
-    let mut next_res = 0usize; // prochaine zone reservee
+    let mut next_res = 0usize; // next reserved zone
     let mut off = 0usize;
     while off + 48 <= buf.len() && out.len() < budget {
-        // Saute les zones reservees (cartos avec en-tete)
+        // Skip reserved zones (maps with a header)
         while next_res < reserved.len() && reserved[next_res].1 <= off {
             next_res += 1;
         }
@@ -439,7 +439,7 @@ fn scan_blind_maps(buf: &[u8], reserved: &[(usize, usize)], budget: usize) -> Ve
             continue;
         }
         let free_end = reserved.get(next_res).map_or(buf.len(), |r| r.0);
-        // Saute les zones vides (00 / FF)
+        // Skip empty zones (00 / FF)
         if (buf[off] == 0x00 || buf[off] == 0xFF)
             && off + 16 <= buf.len()
             && buf[off..off + 16].iter().all(|&b| b == buf[off])
@@ -464,10 +464,10 @@ fn scan_blind_maps(buf: &[u8], reserved: &[(usize, usize)], budget: usize) -> Ve
 }
 
 // ---------------------------------------------------------------------------
-// Point d'entree
+// Entry point
 // ---------------------------------------------------------------------------
 
-/// Cartos d'un dump + minimap (zones de cartos marquees).
+/// Maps of a dump + minimap (map zones marked).
 pub(crate) fn detect_single_file_maps(buf: &[u8]) -> (Vec<DiffBlock>, Vec<u8>) {
     let mut minimap = vec![0u8; MINIMAP_BINS];
     if buf.len() < 64 {
@@ -501,7 +501,7 @@ mod tests {
         if be { v.to_be_bytes() } else { v.to_le_bytes() }
     }
 
-    /// Carto avec en-tete : axes croissants, surface en degrade.
+    /// Map with a header: increasing axes, gradient surface.
     fn header_map(nx: usize, ny: usize, be: bool, signed_axis: bool) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&w(nx as u16, be));
@@ -529,7 +529,7 @@ mod tests {
     fn header_maps_of_any_size_and_signed_axes() {
         let mut buf = vec![0u8; 8192];
         let a = header_map(9, 13, false, false);
-        let b = header_map(18, 5, true, true); // HiLo + axe signe (temperatures)
+        let b = header_map(18, 5, true, true); // HiLo + signed axis (temperatures)
         buf[100..100 + a.len()].copy_from_slice(&a);
         buf[2000..2000 + b.len()].copy_from_slice(&b);
         let (maps, _) = detect_single_file_maps(&buf);
@@ -555,14 +555,14 @@ mod tests {
 
     #[test]
     fn flat_region_with_spikes_is_not_a_map() {
-        // Le piege de l'ancien score : zone constante + quelques pics.
+        // The trap of the old score: constant zone + a few spikes.
         let mut vals = vec![500u16; 256];
         for i in [17, 90, 151, 230] {
             vals[i] = 9000;
         }
         let q = grid_quality(&vals, 16, 16).unwrap();
         assert!(!q.is_strict_map(), "{q:?}");
-        // Un vrai degrade passe.
+        // A real gradient passes.
         let ramp: Vec<u16> = (0..256)
             .map(|i| 1000 + (i / 16) as u16 * 40 + (i % 16) as u16 * 25)
             .collect();
@@ -572,8 +572,8 @@ mod tests {
     #[test]
     fn blind_search_does_not_overlap_header_maps() {
         let mut buf = vec![0u8; 8192];
-        // Rampe lisse juste avant une carto avec en-tete : l'ancienne recherche a
-        // l'aveugle "debordait" sur la carto suivante.
+        // Smooth ramp right before a map with a header: the old blind search
+        // "spilled over" onto the next map.
         for i in 0..200 {
             buf[1000 + i * 2..1002 + i * 2].copy_from_slice(&(3000 + i as u16 * 7).to_le_bytes());
         }

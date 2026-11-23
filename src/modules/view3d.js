@@ -1,4 +1,4 @@
-// Vue 3D des cartographies (Three.js) : surface, axes, infobulle.
+// 3D map view (Three.js): surface, axes, tooltip.
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -299,7 +299,7 @@ function fitCamera3D() {
   controls3d.update();
 }
 
-// --- Selection et curseur affiches en 3D --------------------------------------
+// --- Selection and cursor shown in 3D ------------------------------------------
 let sel3dObject = null;
 
 function disposeSel3D() {
@@ -309,7 +309,7 @@ function disposeSel3D() {
   sel3dObject = null;
 }
 
-/** Cellules selectionnees (violet) et cellule du curseur (cyan) sur la surface 3D. */
+/** Selected cells (violet) and cursor cell (cyan) on the 3D surface. */
 function updateSelection3D() {
   disposeSel3D();
   if (!cell3d || !group3d) return;
@@ -351,8 +351,8 @@ function updateSelection3D() {
   }
 }
 
-// Synchronisation : la 3D suit le curseur (voir follow3DToCursor) et affiche la
-// selection commune a chaque deplacement du curseur, d'ou qu'il vienne.
+// Sync: the 3D follows the cursor (see follow3DToCursor) and shows the shared
+// selection on every cursor move, wherever it comes from.
 window.addEventListener('hexregius:cursor', () => {
   updateSelection3D();
   follow3DToCursor();
@@ -490,8 +490,8 @@ function init3DScene() {
     hideTooltip3D();
   });
 
-  // Clic = curseur. Maj+clic = selection depuis le curseur. Maj+glisser = selection
-  // de cellule a cellule (la rotation est suspendue pendant le glisser).
+  // Click = cursor. Shift+click = selection from the cursor. Shift+drag = selection
+  // from cell to cell (rotation is paused while dragging).
   let down = null;
   let sel3dDrag = null;
   const cellOffset = (pick) => cell3d.baseOff + pick.i * cell3d.step;
@@ -503,7 +503,7 @@ function init3DScene() {
     if (!pick) return;
     controls3d.enabled = false;
     sel3dDrag = { start: cellOffset(pick), from: state.selAnchor ?? state.cursorOffset, moved: false };
-    // Phase de capture : coupe la rotation (OrbitControls) avant qu'elle ne demarre.
+    // Capture phase: stops the rotation (OrbitControls) before it starts.
   }, { capture: true });
   canvas.addEventListener('pointermove', (ev) => {
     if (!sel3dDrag || !(ev.buttons & 1)) return;
@@ -512,7 +512,7 @@ function init3DScene() {
     const off = cellOffset(pick);
     if (off === sel3dDrag.start && !sel3dDrag.moved) return;
     sel3dDrag.moved = true;
-    // La selection couvre les valeurs entieres (8 ou 16 bits) des deux cellules.
+    // The selection covers the whole values (8 or 16 bits) of both cells.
     const a = Math.min(sel3dDrag.start, off);
     const b = Math.max(sel3dDrag.start, off) + cell3d.step - 1;
     state.selAnchor = off >= sel3dDrag.start ? a : b;
@@ -528,7 +528,7 @@ function init3DScene() {
     if (!cell3d) return;
     if (drag) {
       if (!drag.moved) {
-        // Maj+clic : de l'ancien curseur (ou debut de selection) a cette cellule.
+        // Shift+click: from the old cursor (or selection start) to this cell.
         const end = drag.start >= drag.from ? drag.start + cell3d.step - 1 : drag.start;
         state.selAnchor = drag.from;
         setCursorOffset(end, true, true);
@@ -666,11 +666,11 @@ export function render3DMap() {
     group3d.add(wire);
   }
 
-  // Superposition F1 + F2 : la surface de File 1 (voile cyan) ne doit apparaitre
-  // que la ou elle est REELLEMENT au-dessus de File 2. Auparavant, son quadrillage
-  // etait dessine un peu plus haut que celui de File 2 et son voile a la meme
-  // hauteur : partout ou les valeurs sont egales (la majorite d'une carto), File 1
-  // passait devant File 2, et l'ordre de dessin variait selon l'angle de vue.
+  // F1 + F2 overlay: the File 1 surface (cyan veil) must only show where it is
+  // ACTUALLY above File 2. Previously its grid was drawn slightly higher than
+  // the File 2 grid and its veil at the same height: wherever the values are
+  // equal (most of a map), File 1 showed in front of File 2, and the drawing
+  // order changed with the viewing angle.
   if (zGhost) {
     const ghostGeom = buildSurfaceGeometry(zGhost, rows, cols, cell, W, D, minZ, maxZ, H);
     const ghost = new THREE.Mesh(
@@ -681,16 +681,16 @@ export function render3DMap() {
         opacity: 0.16,
         side: THREE.DoubleSide,
         depthWrite: false,
-        // Repousse legerement le voile derriere File 2 la ou ils se confondent.
+        // Pushes the veil slightly behind File 2 where they overlap.
         polygonOffset: true,
         polygonOffsetFactor: 2,
         polygonOffsetUnits: 2,
       })
     );
-    ghost.renderOrder = 2; // toujours apres la surface opaque de File 2
+    ghost.renderOrder = 2; // always after the opaque File 2 surface
     group3d.add(ghost);
-    // Quadrillage de File 1 legerement SOUS sa surface : cache par File 2 quand les
-    // valeurs sont egales, visible seulement quand File 1 depasse.
+    // File 1 grid slightly BELOW its surface: hidden by File 2 when the values
+    // are equal, visible only where File 1 is higher.
     const ghostWire = buildGridLines(zGhost, rows, cols, cell, W, D, minZ, maxZ, H, -0.02, 0x38bdf8, 0.8);
     ghostWire.renderOrder = 3;
     group3d.add(ghostWire);
@@ -759,20 +759,20 @@ export function render3DMap() {
     document.getElementById('legend-max').textContent = fmt3DValue(maxZ, zMode);
   }
   render3DFileLegend(zMode);
-  sel3dObject = null; // detruit par clear3DGroup
+  sel3dObject = null; // destroyed by clear3DGroup
   updateSelection3D();
 }
 
 /**
- * Legende en bas a gauche de la 3D : quelle surface correspond a quel fichier,
- * avec son nom, selon le mode de hauteur choisi (evite de confondre F1 et F2,
- * surtout apres un echange des fichiers).
+ * Legend at the bottom left of the 3D: which surface belongs to which file,
+ * with its name, depending on the chosen height mode (avoids mixing up F1 and F2,
+ * especially after swapping the files).
  */
 function render3DFileLegend(zMode) {
   const box = document.getElementById('map3d-files');
   if (!box) return;
-  // Version compacte : pastille de couleur + etiquette F1 / F2 (memes couleurs
-  // que les fichiers dans la barre du haut).
+  // Compact version: color dot + F1 / F2 label (same colors as the files in
+  // the top bar).
   if (state.isSingleMode) {
     box.classList.add('hidden');
     return;
@@ -800,8 +800,8 @@ export function schedule3DRefresh() {
 }
 
 /**
- * Affiche en 3D une fenetre d'environ 256 valeurs a partir de `offset`
- * (meme decoupage que "Cursor 3D"). `prefix` sert au libelle du badge.
+ * Shows in 3D a window of about 256 values starting at `offset`
+ * (same layout as "Cursor 3D"). `prefix` is used for the badge label.
  */
 function show3DWindowAt(offset, prefix) {
   const fmt = document.getElementById('bit-mode')?.value || '16-bit LoHi';
@@ -832,12 +832,12 @@ function inspectCursorIn3D() {
 let follow3DTimer = null;
 
 /**
- * La 3D suit le curseur de l'editeur hex (clic, fleches, Page haut / bas) :
- * 1. curseur deja dans la zone affichee en 3D : rien ne bouge ;
- * 2. dans une cartographie detectee : sa grille complete ;
- * 3. dans un bloc de differences : comme un clic dans le volet Diffs ;
- * 4. sinon : la zone autour du curseur.
- * Leger delai : maintenir une fleche ne recalcule pas la 3D a chaque touche.
+ * The 3D follows the hex editor cursor (click, arrows, Page Up / Down):
+ * 1. cursor already inside the zone shown in 3D: nothing moves;
+ * 2. inside a detected map: its full grid;
+ * 3. inside a difference block: like a click in the Diffs panel;
+ * 4. otherwise: the zone around the cursor.
+ * Short delay: holding an arrow key doesn't recompute the 3D on every key press.
  */
 export function follow3DToCursor() {
   clearTimeout(follow3DTimer);
@@ -868,10 +868,10 @@ export function follow3DToCursor() {
 }
 
 /**
- * La 3D suit une difference cliquee (tableau des differences, ◀ Diff / Diff ▶) :
- * - bloc reconnu comme cartographie : sa grille complete ;
- * - sinon : la zone autour de la difference (un peu avant, pour voir le contexte).
- * La vue affichee ne change pas : si la 3D est visible, elle se met a jour.
+ * The 3D follows a clicked difference (differences table, ◀ Diff / Diff ▶):
+ * - block recognized as a map: its full grid;
+ * - otherwise: the zone around the difference (a little before, for context).
+ * The visible view doesn't change: if the 3D is visible, it updates.
  */
 export function follow3DToDiff(offset, block = null) {
   if (!state.activeBytes.length) return;
@@ -887,7 +887,7 @@ export function follow3DToDiff(offset, block = null) {
     render3DMap();
     return;
   }
-  // Debut aligne sur 2 octets pour ne pas decaler les valeurs 16 bits.
+  // Start aligned on 2 bytes so 16-bit values are not shifted.
   const start = Math.max(0, offset - 32) & ~1;
   show3DWindowAt(start, 'Diff');
 }

@@ -25,8 +25,8 @@ tauri-plugin-dialog = "2"
 regex = "1.13.2"
 
 
-# Optimise le moteur d'analyse meme en `tauri dev` (sinon le scan des
-# cartographies est ~20x plus lent qu'en release).
+# Optimize the analysis engine even in `tauri dev` (otherwise the map
+# scan is ~20x slower than in release).
 [profile.dev.package.hexregius]
 opt-level = 3
 

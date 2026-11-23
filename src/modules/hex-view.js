@@ -1,4 +1,4 @@
-// Editeur hex virtualise : affichage, curseur, selection, clavier, inspecteur.
+// Virtualized hex editor: display, cursor, selection, keyboard, inspector.
 
 import { BYTES_PER_ROW, HEX_ROW_HEIGHT, state } from './state.js';
 import { fmtHex } from './utils.js';
@@ -6,8 +6,8 @@ import { applyByteEdit, isEditedAt } from './edits.js';
 import { armClipboardFallback } from './clipboard.js';
 import { render2DView } from './view2d.js';
 
-// --- Base d'affichage des offsets (selecteur Hex / Dec de la barre d'outils) ---
-/** Adresse de ligne dans la colonne de gauche. */
+// --- Offset display base (Hex / Dec selector in the toolbar) ---
+/** Row address in the left column. */
 function fmtAddr(off) {
   return state.offsetRadix === 'dec' ? String(off).padStart(8, '0') : (off >>> 0).toString(16).toUpperCase().padStart(8, '0');
 }
@@ -18,7 +18,7 @@ function fmtIndicator(off) {
   return state.offsetRadix === 'dec' ? String(off) : fmtHex(off, 8);
 }
 
-/** Reaffiche les offsets apres un changement de base (sans toucher au curseur ni a la selection). */
+/** Redraws the offsets after a base change (without touching the cursor or the selection). */
 export function refreshOffsetRadix() {
   const hexInd = document.getElementById('hex-offset-indicator');
   if (hexInd) hexInd.textContent = fmtIndicator(state.cursorOffset);
@@ -198,7 +198,7 @@ export function renderHexViewport() {
         <span>${ascii}</span>
       </div>`;
     } else {
-      // Mode Cote-a-Cote : File 1 (Bleu sur diff) | File 2 (Rouge sur diff, editable) | ASCII F1 / F2
+      // Side-by-side mode: File 1 (blue on diff) | File 2 (red on diff, editable) | ASCII F1 / F2
       let f1g1 = '';
       let f1g2 = '';
       let f2g1 = '';
@@ -217,7 +217,7 @@ export function renderHexViewport() {
         const isEdited = isEditedAt(off);
         const isDiff = (has1 && has2 && b1 !== b2) || (has1 !== has2);
 
-        // --- File 1 (Gauche - Bleu) ---
+        // --- File 1 (left - blue) ---
         if (!has1) {
           const pad1 = '<span class="hb pad">--</span>';
           if (c < 8) f1g1 += pad1;
@@ -242,7 +242,7 @@ export function renderHexViewport() {
           ascii1 += `<span class="${aCls1}" data-off="${off}" data-src="f1">${formatAsciiChar(b1)}</span>`;
         }
 
-        // --- File 2 (Droite - Rouge) ---
+        // --- File 2 (right - red) ---
         if (!has2) {
           const pad2 = '<span class="hb pad">--</span>';
           if (c < 8) f2g1 += pad2;
@@ -293,7 +293,7 @@ export function renderHexViewport() {
   viewport.innerHTML = html;
 }
 
-// --- Selection a la souris : clic = curseur, Maj+clic ou glisser = selection ---
+// --- Mouse selection: click = cursor, Shift+click or drag = selection ---
 let hexDragAnchor = null;
 
 function hexCellFromEvent(e) {
@@ -333,7 +333,7 @@ window.addEventListener('mouseup', () => {
   hexDragAnchor = null;
 });
 
-/** Plage selectionnee [debut, fin] (inclusive), ou null. */
+/** Selected range [start, end] (inclusive), or null. */
 export function selRange() {
   if (state.selAnchor === null || state.selAnchor === state.cursorOffset) return null;
   return [Math.min(state.selAnchor, state.cursorOffset), Math.max(state.selAnchor, state.cursorOffset)];
@@ -347,7 +347,7 @@ export function updateSelectionInfo() {
       ? `│ Sel: ${fmtHex(sel[0], 8)} – ${fmtHex(sel[1], 8)} (${sel[1] - sel[0] + 1} bytes)`
       : '';
   }
-  // Pre-remplit l'outil "Fill" avec la plage selectionnee.
+  // Pre-fills the "Fill" tool with the selected range.
   if (sel) {
     const from = document.getElementById('hex-fill-from');
     const to = document.getElementById('hex-fill-to');
@@ -357,8 +357,8 @@ export function updateSelectionInfo() {
 }
 
 /**
- * Deplace le curseur. Avec `extendSelection`, la selection s'etend depuis
- * l'ancienne position (Maj+fleches, Maj+clic, glisser) ; sinon elle est annulee.
+ * Moves the cursor. With `extendSelection`, the selection extends from
+ * the old position (Shift+arrows, Shift+click, drag); otherwise it is cleared.
  */
 export function setCursorOffset(offset, scrollIntoView = false, extendSelection = false) {
   if (!state.activeBytes.length) return;
@@ -392,8 +392,8 @@ export function setCursorOffset(offset, scrollIntoView = false, extendSelection 
 
   renderHexViewport();
 
-  // Signal commun : la 2D et la 3D se synchronisent sur le curseur / la selection
-  // (voir view2d.js et view3d.js, evenement 'hexregius:cursor').
+  // Shared signal: the 2D and 3D sync with the cursor / selection
+  // (see view2d.js and view3d.js, 'hexregius:cursor' event).
   window.dispatchEvent(new CustomEvent('hexregius:cursor'));
 }
 
@@ -418,7 +418,7 @@ function updateDataInspector(off) {
 
 hexScroller?.addEventListener('keydown', (e) => {
   if (!state.activeBytes.length) return;
-  // Ctrl+Z / Ctrl+Y sont geres par le raccourci global (window).
+  // Ctrl+Z / Ctrl+Y are handled by the global shortcut (window).
   const ctrl = e.ctrlKey || e.metaKey;
 
   if (ctrl && !e.altKey) {
@@ -428,8 +428,8 @@ hexScroller?.addEventListener('keydown', (e) => {
       state.selAnchor = 0;
       setCursorOffset(state.activeBytes.length - 1, false, true);
     } else if (key === 'c' || key === 'v') {
-      // Pas de preventDefault : le navigateur declenche alors l'evenement
-      // copy / paste (gere plus bas, sans permission). Secours si rien n'arrive.
+      // No preventDefault: the browser then fires the copy / paste
+      // event (handled below, no permission needed). Fallback if nothing comes.
       armClipboardFallback(key === 'c' ? 'copy' : 'paste');
     } else if (e.key === 'Home' || e.key === 'End') {
       e.preventDefault();
@@ -438,7 +438,7 @@ hexScroller?.addEventListener('keydown', (e) => {
     return;
   }
 
-  // Deplacements : avec Maj, la selection s'etend.
+  // Moves: with Shift, the selection extends.
   const rowStart = state.cursorOffset - (state.cursorOffset % BYTES_PER_ROW);
   const moves = {
     ArrowRight: state.cursorOffset + 1,
@@ -460,7 +460,7 @@ hexScroller?.addEventListener('keydown', (e) => {
       setCursorOffset(state.cursorOffset, false);
     }
   } else if (e.key === 'Tab' && !e.shiftKey) {
-    // Tab : bascule entre la colonne HEX et la colonne ASCII.
+    // Tab: switches between the HEX column and the ASCII column.
     e.preventDefault();
     state.cursorPane = state.cursorPane === 'hex' ? 'ascii' : 'hex';
     setCursorOffset(state.cursorOffset, false);
@@ -479,8 +479,8 @@ hexScroller?.addEventListener('keydown', (e) => {
   } else if (state.cursorPane === 'ascii' && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     const code = e.key.charCodeAt(0);
-    // Un caractere hors Latin-1 (ex. '€') ne tient pas sur un octet : on l'ignore
-    // au lieu d'ecrire un octet tronque.
+    // A character outside Latin-1 (e.g. '€') doesn't fit in one byte: ignore it
+    // instead of writing a truncated byte.
     if (code > 0xff) return;
     applyByteEdit(state.cursorOffset, code, true);
     setCursorOffset(state.cursorOffset + 1, true);

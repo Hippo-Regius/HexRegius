@@ -1,8 +1,8 @@
-# Publication d'une version : a chaque tag vX.Y.Z pousse sur GitHub, compile
-# l'installateur Windows et le depose dans les Releases du depot.
+# Release: on every vX.Y.Z tag pushed to GitHub, builds the Windows
+# installer and uploads it to the repository's Releases.
 #
-#   1. mettre le numero a jour dans package.json et src-tauri/Cargo.toml
-#   2. commit, puis : git tag -a v0.3.0 -m "HexRegius 0.3.0" && git push origin v0.3.0
+#   1. update the version number in package.json and src-tauri/Cargo.toml
+#   2. commit, then: git tag -a v0.3.0 -m "HexRegius 0.3.0" && git push origin v0.3.0
 name: Release
 
 on:
@@ -21,13 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Le tag doit correspondre au numero de package.json (source unique).
+      # The tag must match the version in package.json (single source).
       - name: Check version
         shell: bash
         run: |
           app="v$(node -p "require('./package.json').version")"
           if [ "$app" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} different de la version de package.json ($app)"
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match the package.json version ($app)"
             exit 1
           fi
 
@@ -52,9 +52,9 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: HexRegius ${{ github.ref_name }}
           releaseBody: |
-            Installateur Windows : telecharger **HexRegius_*_x64-setup.exe** ci-dessous.
+            Windows installer: download **HexRegius_*_x64-setup.exe** below.
 
-            Au premier lancement, Windows peut afficher « Windows a protege votre ordinateur » :
-            cliquer sur **Informations complementaires** puis **Executer quand meme**.
+            On first launch, Windows may show "Windows protected your PC":
+            click **More info**, then **Run anyway**.
           releaseDraft: false
           prerelease: false

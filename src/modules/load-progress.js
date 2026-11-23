@@ -1,10 +1,10 @@
-// Barre de chargement affichee pendant l'ouverture / l'analyse d'un fichier.
+// Loading bar shown while a file is being opened / analyzed.
 //
-// Le chargement passe par des etapes connues : lecture et analyse (cote Rust,
-// signalees par l'evenement "load-progress"), puis transfert des buffers et
-// dessin des vues (cote interface). Chaque etape occupe une tranche de la barre ;
-// a l'interieur d'une tranche la barre avance doucement vers sa fin, pour ne
-// jamais paraitre figee pendant une longue analyse.
+// Loading goes through known stages: reading and analysis (Rust side,
+// reported by the "load-progress" event), then buffer transfer and drawing
+// the views (UI side). Each stage takes a slice of the bar; inside a slice
+// the bar moves slowly towards its end, so it never looks frozen during
+// a long analysis.
 
 import { listen } from '@tauri-apps/api/event';
 
@@ -15,8 +15,8 @@ const STAGES = {
   render: { from: 85, to: 98, label: 'Rendering views…' },
 };
 
-// Les petits fichiers se chargent en un clin d'oeil : on n'affiche la barre
-// que si le chargement dure plus longtemps, pour eviter un clignotement.
+// Small files load in the blink of an eye: the bar is only shown if loading
+// takes longer, to avoid a flicker.
 const SHOW_DELAY_MS = 150;
 
 const overlay = document.getElementById('load-overlay');
@@ -39,12 +39,12 @@ function paint() {
 }
 
 function tick() {
-  // Avance de 6 % de la distance restante : rapide au debut, puis ralentit.
+  // Move 6 % of the remaining distance: fast at first, then slower.
   pct += (cap - pct) * 0.06;
   paint();
 }
 
-/** Passe a une etape (read, analyze, transfer, render). */
+/** Switches to a stage (read, analyze, transfer, render). */
 export function setLoadStage(name) {
   const st = STAGES[name];
   if (!active || !st) return;
@@ -54,7 +54,7 @@ export function setLoadStage(name) {
   paint();
 }
 
-/** Debut d'un chargement : file1 seul (analyse) ou file1 + file2 (comparaison). */
+/** Start of a load: file1 alone (analysis) or file1 + file2 (comparison). */
 export function startLoadProgress(file1Name, file2Name = '') {
   active = true;
   compare = !!file2Name;
@@ -69,7 +69,7 @@ export function startLoadProgress(file1Name, file2Name = '') {
   showTimer = setTimeout(() => overlay?.classList.remove('hidden'), SHOW_DELAY_MS);
 }
 
-/** Fin du chargement (reussi ou non) : la barre se remplit puis disparait. */
+/** End of the load (successful or not): the bar fills up then disappears. */
 export function finishLoadProgress() {
   if (!active) return;
   active = false;
@@ -83,7 +83,7 @@ export function finishLoadProgress() {
   }, 250);
 }
 
-/** Laisse le navigateur redessiner la barre avant un travail synchrone. */
+/** Lets the browser repaint the bar before synchronous work. */
 export function nextPaint() {
   return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }

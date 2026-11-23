@@ -1,4 +1,4 @@
-// Fonctions utilitaires sans etat : formatage, echappement HTML, conversions.
+// Stateless helpers: formatting, HTML escaping, conversions.
 
 function hexPreviewToBytes(str) {
   return String(str || '')
@@ -49,8 +49,8 @@ export function isTextInput(el) {
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
 }
 
-// Convertit un texte en octets Latin-1. Renvoie null si un caractere ne tient
-// pas sur un octet (ex. '€'), au lieu de chercher un octet tronque.
+// Converts text to Latin-1 bytes. Returns null if a character doesn't fit
+// in one byte (e.g. '€'), instead of looking for a truncated byte.
 export function latin1Bytes(text) {
   const out = [];
   for (const ch of text) {

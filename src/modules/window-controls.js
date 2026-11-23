@@ -1,8 +1,8 @@
-// Barre de titre integree : la fenetre n'a plus de cadre Windows (decorations: false
-// dans tauri.conf.json). Le bandeau du haut sert de poignee (data-tauri-drag-region :
-// glisser = deplacer, double-clic = agrandir) et porte les boutons reduire /
-// agrandir / fermer. Fermer passe par onCloseRequested (confirmation des
-// modifications non enregistrees, voir session.js).
+// Built-in title bar: the window no longer has a Windows frame (decorations: false
+// in tauri.conf.json). The top strip is the drag handle (data-tauri-drag-region:
+// drag = move, double-click = maximize) and holds the minimize / maximize /
+// close buttons. Close goes through onCloseRequested (confirmation of unsaved
+// edits, see session.js).
 
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
@@ -15,7 +15,7 @@ async function syncMaximized() {
     document.body.classList.toggle('win-maximized', maximized);
     maxBtn?.setAttribute('title', maximized ? 'Restore' : 'Maximize');
   } catch {
-    /* hors Tauri */
+    /* outside Tauri */
   }
 }
 

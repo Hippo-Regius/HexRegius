@@ -1,4 +1,4 @@
-// Chargement / analyse des fichiers, enregistrement, re-analyse, export du rapport.
+// File loading / analysis, saving, re-analysis, report export.
 
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -10,7 +10,7 @@ import { renderEcuInfo, showEcuMismatchDialog } from './ecu.js';
 import { countMapKinds, renderBlocksTable, renderMapCards, selectMap } from './explorer.js';
 import { finishLoadProgress, nextPaint, setLoadStage, startLoadProgress } from './load-progress.js';
 
-/** Resume des cartos pour la barre d'etat : "3 maps detected, 5 potential". */
+/** Map summary for the status bar: "3 maps detected, 5 potential". */
 function mapSummary() {
   const k = countMapKinds();
   if (!state.isSingleMode) return `${k.all} modified map(s)`;
@@ -27,10 +27,10 @@ import { addRecentFile, showWorkspace } from './home.js';
 const fileName = (p) => String(p).split(/[\\/]/).pop();
 
 /**
- * Ouvre un fichier (analyse) ou deux fichiers (comparaison). Utilise par
- * l'accueil, les fichiers recents et le glisser-deposer. Demande confirmation
- * s'il y a des modifications non enregistrees ; en cas d'echec, les fichiers
- * precedents restent affiches. Renvoie true si le chargement a reussi.
+ * Opens one file (analysis) or two files (comparison). Used by the home
+ * screen, recent files and drag & drop. Asks for confirmation if there are
+ * unsaved edits; on failure, the previous files stay displayed.
+ * Returns true if loading succeeded.
  */
 export async function openFiles(path1, path2 = null, options = {}) {
   if (!path1 || state.analyzing || !(await confirmDiscardEdits())) return false;
@@ -63,7 +63,7 @@ function updateFileButtonsUI() {
   if (state.file1Path) {
     b1?.classList.add('loaded');
     if (l1) l1.textContent = state.file1Name;
-    // Nom complet au survol (l'etiquette a une largeur fixe, le nom peut etre coupe).
+    // Full name on hover (the label has a fixed width, the name may be cut).
     if (b1) b1.title = `File 1 — ${state.file1Path}\nClick to open another file`;
     if (analyzeBtn) analyzeBtn.disabled = false;
   } else {
@@ -104,7 +104,7 @@ document.getElementById('btn-file1')?.addEventListener('click', async () => {
       state.file1Name = selected.split(/[\\/]/).pop();
       updateFileButtonsUI();
       if (!(await runAnalysis()) && prev.path && state.activeBytes.length) {
-        // Echec : l'ancien fichier est toujours celui qui est charge.
+        // Failure: the old file is still the one loaded.
         state.file1Path = prev.path;
         state.file1Name = prev.name;
         updateFileButtonsUI();
@@ -150,9 +150,9 @@ document.getElementById('btn-clear-file2')?.addEventListener('click', async () =
   }
 });
 
-// Echange File 1 <-> File 2. Si des fichiers sont deja charges, la comparaison
-// est relancee dans l'autre sens (openFiles demande confirmation s'il y a des
-// modifications non enregistrees) ; sinon on echange simplement la selection.
+// Swap File 1 <-> File 2. If files are already loaded, the comparison is
+// run again the other way round (openFiles asks for confirmation if there are
+// unsaved edits); otherwise the selection is simply swapped.
 document.getElementById('btn-swap-files')?.addEventListener('click', async () => {
   if (state.analyzing || !state.file1Path || !state.file2Path) return;
   if (state.activeBytes.length) {
@@ -188,9 +188,9 @@ function setAnalyzing(busy) {
 }
 
 /**
- * Charge et analyse les fichiers selectionnes. Renvoie true si tout s'est bien passe.
- * options.keepView : vue a restaurer apres le chargement (voir captureView), utilisee
- * par l'echange F1 <-> F2 pour rester sur la meme carto / position.
+ * Loads and analyzes the selected files. Returns true if everything went well.
+ * options.keepView: view to restore after loading (see captureView), used by
+ * the F1 <-> F2 swap to stay on the same map / position.
  */
 async function runAnalysis(options = {}) {
   if (!state.file1Path || state.analyzing) return false;
@@ -211,11 +211,11 @@ async function runAnalysis(options = {}) {
       ? new Uint8Array(await invoke('cmd_get_loaded_buffer', { which: 'file2' }))
       : null;
 
-    // Le dessin des vues est synchrone : on laisse d'abord la barre s'afficher.
+    // Drawing the views is synchronous: let the bar paint first.
     setLoadStage('render');
     await nextPaint();
 
-    // Quitte l'ecran d'accueil avant de dessiner (les vues doivent avoir une taille).
+    // Leave the home screen before drawing (the views need a size).
     showWorkspace();
 
     state.undoStack = [];
@@ -283,8 +283,8 @@ async function runAnalysis(options = {}) {
     initHexEditor();
     setCursorOffset(0, true);
 
-    // Nouveau fichier : le volet de gauche montre ce qui compte dans ce contexte
-    // (cartos d'un fichier seul ; cartos modifiees ou differences en comparaison).
+    // New file: the left panel shows what matters in this context
+    // (maps for a single file; modified maps or differences when comparing).
     if (!options.keepView) {
       const showMaps = state.isSingleMode || state.maps.length > 0;
       openSidePanel(showMaps ? 'side-maps' : 'side-blocks');
@@ -293,7 +293,7 @@ async function runAnalysis(options = {}) {
     if (state.maps.length > 0) {
       selectMap(0, false);
     } else if (!state.isSingleMode && state.blocks.length > 0) {
-      // Comparaison sans carto modifiee : on se place sur la premiere difference.
+      // Comparison without a modified map: go to the first difference.
       const blk = state.blocks[0];
       state.selectedBlockIdx = 0;
       renderBlocksTable();
@@ -316,15 +316,15 @@ async function runAnalysis(options = {}) {
 
     if (options.keepView) restoreView(options.keepView);
 
-    // Apres un echange, ce sont les memes fichiers : pas de nouvelle alerte ECU
-    // (le resume en rouge dans la barre du haut reste affiche).
+    // After a swap, these are the same files: no new ECU alert
+    // (the red summary in the top bar stays visible).
     if (ecuCmp?.mismatch && !options.keepView) {
-      // Ouvre l'onglet ECU (tableau F1 / F2) et previent par une fenetre.
+      // Open the ECU tab (F1 / F2 table) and warn with a dialog.
       openSidePanel('side-ecu');
       setStatus(`⚠ ECU mismatch between ${state.file1Name} and ${state.file2Name} — see the ECU panel`, 'error');
       showEcuMismatchDialog(ecuCmp);
     } else if (!options.keepView) {
-      // Premier fichier ouvert : guide de demarrage (une seule fois).
+      // First file opened: getting-started guide (only once).
       maybeStartTour();
     }
     addRecentFile(state.file1Path, state.file2Path);
@@ -339,7 +339,7 @@ async function runAnalysis(options = {}) {
   }
 }
 
-/** Photographie de la vue courante (position, carto, camera 3D...). */
+/** Snapshot of the current view (position, map, 3D camera...). */
 function captureView() {
   return {
     cursorOffset: state.cursorOffset,
@@ -357,10 +357,10 @@ function captureView() {
   };
 }
 
-/** Remet la vue photographiee par captureView apres un rechargement. */
+/** Restores the view captured by captureView after a reload. */
 function restoreView(v) {
   state.userPicked3DZMode = v.userPicked3DZMode;
-  // Meme cle de cadrage : la camera 3D n'est pas recadree.
+  // Same framing key: the 3D camera is not re-framed.
   state.view3dFitKey = v.view3dFitKey;
 
   state.selectedMapIdx = v.selectedMapOffset === null ? -1 : state.maps.findIndex((m) => m.offset === v.selectedMapOffset);
@@ -388,9 +388,9 @@ function restoreView(v) {
 }
 
 /**
- * Tuiles Maps / Diff / Match du volet Differences, avec une infobulle qui
- * explique chaque chiffre (Diff = nombre d'octets differents, affiche comme
- * une taille : 1 KB = 1024 octets ; le nombre exact est dans l'infobulle).
+ * Maps / Diff / Match tiles in the Differences panel, with a tooltip that
+ * explains each number (Diff = number of differing bytes, shown as a
+ * size: 1 KB = 1024 bytes; the exact number is in the tooltip).
  */
 function updateKpiTiles(summary) {
   const setTile = (id, text, tip) => {
@@ -500,7 +500,7 @@ document.getElementById('btn-export')?.addEventListener('click', async () => {
   if (!outPath) return;
 
   try {
-    // Le rapport compare File 1 au buffer de l'editeur (modifications comprises).
+    // The report compares File 1 with the editor buffer (edits included).
     await pushBufferToRust();
     await invoke('export_comparison_report', { outputPath: outPath });
     setStatus(`Report exported to ${outPath.split(/[\\/]/).pop()}`, 'ready');

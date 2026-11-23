@@ -1,4 +1,4 @@
-// Vue 2D (courbes File 1 / File 2), minimap, navigation entre differences.
+// 2D view (File 1 / File 2 curves), minimap, navigation between differences.
 
 import { state } from './state.js';
 import { fmtHex, setStatus } from './utils.js';
@@ -55,7 +55,7 @@ export function render2DMinimap() {
   for (const m of state.maps) {
     const x = (m.offset / totalLen) * w;
     const mw = Math.max(2, (m.length / totalLen) * w);
-    // Cartos potentielles en plus discret que les cartos detectees.
+    // Potential maps drawn more discreetly than detected maps.
     ctx.fillStyle = m.confidence === 'potential' ? 'rgba(251, 191, 36, 0.22)' : 'rgba(56, 189, 248, 0.45)';
     ctx.fillRect(x, 2, mw, h - 4);
   }
@@ -173,7 +173,7 @@ export function render2DView() {
   const toY = (v) => padY + plotH - ((v - minV) / (maxV - minV)) * plotH;
   const toX = (i) => (pts2.length > 1 ? (i / (pts2.length - 1)) * w : 0);
 
-  // Selection commune (Hex / 2D / 3D) : bande violette sous les courbes.
+  // Shared selection (Hex / 2D / 3D): violet band under the curves.
   const sel = selRange();
   if (sel && pts2.length) {
     const a = Math.max(sel[0], start);
@@ -249,7 +249,7 @@ document.getElementById('map2d-canvas')?.addEventListener('mousemove', (e) => {
   document.getElementById('info-2d-delta').textContent = v1 !== null && v2 !== null ? String(v2 - v1) : '0';
 });
 
-/** Offset (octet) sous la souris dans la courbe 2D. */
+/** Offset (byte) under the mouse in the 2D curve. */
 function offsetAt2DPointer(e) {
   const canvas = document.getElementById('map2d-canvas');
   const rect = canvas.getBoundingClientRect();
@@ -260,7 +260,7 @@ function offsetAt2DPointer(e) {
   return state.view2d.startOffset + idx * step;
 }
 
-// Clic = curseur ; glisser ou Maj+clic = selection (partagee avec Hex et 3D).
+// Click = cursor; drag or Shift+click = selection (shared with Hex and 3D).
 let drag2dAnchor = null;
 
 document.getElementById('map2d-canvas')?.addEventListener('mousedown', (e) => {
@@ -277,7 +277,7 @@ document.getElementById('map2d-canvas')?.addEventListener('mousedown', (e) => {
 
 document.getElementById('map2d-canvas')?.addEventListener('mousemove', (e) => {
   if (drag2dAnchor === null || !(e.buttons & 1)) return;
-  // Fin de la valeur survolee (8/16/32 bits) incluse dans la selection.
+  // End of the hovered value (8/16/32 bits) included in the selection.
   const off = offsetAt2DPointer(e);
   const end = off >= drag2dAnchor ? off + get2DStepBytes() - 1 : off;
   if (end === state.cursorOffset) return;
@@ -289,8 +289,8 @@ window.addEventListener('mouseup', () => {
   drag2dAnchor = null;
 });
 
-// Molette : defilement horizontal de la courbe (~1/8 de la fenetre par cran,
-// Maj = rapide) ; Ctrl+molette = zoom.
+// Wheel: horizontal scroll of the curve (~1/8 of the window per notch,
+// Shift = fast); Ctrl+wheel = zoom.
 function on2DWheel(e) {
   if (!state.activeBytes.length) return;
   e.preventDefault();
@@ -315,8 +315,8 @@ function on2DWheel(e) {
 document.getElementById('map2d-canvas')?.addEventListener('wheel', on2DWheel, { passive: false });
 document.getElementById('map2d-minimap-canvas')?.addEventListener('wheel', on2DWheel, { passive: false });
 
-// Synchronisation : la fenetre 2D suit le curseur s'il sort de l'ecran, et la
-// bande de selection est redessinee.
+// Sync: the 2D window follows the cursor if it leaves the screen, and the
+// selection band is redrawn.
 let sync2dRaf = null;
 window.addEventListener('hexregius:cursor', () => {
   if (sync2dRaf) return;
@@ -416,13 +416,13 @@ document.getElementById('btn-2d-big-fwd')?.addEventListener('click', () => {
   render2DMinimap();
 });
 
-// Navigation Diffs 2D (◀ Diff / Diff ▶)
+// 2D diff navigation (◀ Diff / Diff ▶)
 /**
- * Debut de la zone de differences suivante (direction > 0) ou precedente,
- * en partant de `from` et en faisant le tour du fichier. null si aucune.
- * On navigue de zone en zone (debut de chaque suite d'octets differents),
- * sinon chaque clic n'avancerait que d'un octet a l'interieur d'une zone.
- * Parcours direct des buffers : rien n'est stocke en memoire.
+ * Start of the next (direction > 0) or previous difference zone,
+ * starting from `from` and wrapping around the file. null if none.
+ * Navigation goes zone by zone (start of each run of differing bytes),
+ * otherwise each click would only move one byte inside a zone.
+ * Scans the buffers directly: nothing is kept in memory.
  */
 function findDiffRunStart(from, direction) {
   const maxLen = Math.max(state.baseBytes.length, state.activeBytes.length);
@@ -447,7 +447,7 @@ function jumpTo2DDiff(direction) {
   setCursorOffset(target, true);
   render2DView();
   render2DMinimap();
-  // La 3D suit aussi (grille complete si la difference est une cartographie).
+  // The 3D follows too (full grid if the difference is a map).
   const block = state.blocks.find((b) => target >= b.offset && target < b.offset + b.length);
   follow3DToDiff(target, block || null);
   setStatus(`2D jumped to diff ${fmtHex(target)}`, 'ready');
@@ -456,7 +456,7 @@ function jumpTo2DDiff(direction) {
 document.getElementById('btn-2d-prev-diff')?.addEventListener('click', () => jumpTo2DDiff(-1));
 document.getElementById('btn-2d-next-diff')?.addEventListener('click', () => jumpTo2DDiff(1));
 
-// Validation manuelle de #nav2d-offset
+// Manual validation of #nav2d-offset
 function applyNav2DOffsetInput() {
   const inp = document.getElementById('nav2d-offset');
   if (!inp || !state.activeBytes.length) return;

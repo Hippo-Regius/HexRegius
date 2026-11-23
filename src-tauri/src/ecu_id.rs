@@ -1,15 +1,15 @@
-//! Identification d'un dump ECU : type de calculateur, references HW / SW.
+//! ECU dump identification: ECU type, HW / SW references.
 //!
-//! Heuristiques basees sur les chaines ASCII presentes dans les flashs :
-//! - Bosch EDC17/MED17/MD1/MG1 : chaine d'ident `34/1/EDC17_C46/5/P643//C643X5LA///`,
-//!   numero logiciel `1037xxxxxx`, numero materiel `0281xxxxxx` / `0261xxxxxx`.
-//! - VAG : bloc `03L907309R ... 03L906018GN  9970  R4 2,0L EDC   CLCA`
-//!   (907 = materiel, 906 = logiciel + version, description moteur, code moteur).
-//! - PSA : references `96xxxxxx80` / `98xxxxxx80`, calibration `CB PSA_...`.
-//! - Renault : references `8201xxxxxx` et `23710xxxxR`.
+//! Heuristics based on the ASCII strings found in flash files:
+//! - Bosch EDC17/MED17/MD1/MG1: ident string `34/1/EDC17_C46/5/P643//C643X5LA///`,
+//!   software number `1037xxxxxx`, hardware number `0281xxxxxx` / `0261xxxxxx`.
+//! - VAG: block `03L907309R ... 03L906018GN  9970  R4 2,0L EDC   CLCA`
+//!   (907 = hardware, 906 = software + version, engine description, engine code).
+//! - PSA: references `96xxxxxx80` / `98xxxxxx80`, calibration `CB PSA_...`.
+//! - Renault: references `8201xxxxxx` and `23710xxxxR`.
 //!
-//! Rien n'est garanti : chaque champ indique l'offset ou il a ete trouve pour
-//! pouvoir le verifier dans l'editeur hex.
+//! Nothing is guaranteed: every field gives the offset where it was found so
+//! it can be checked in the hex editor.
 
 use regex::bytes::Regex;
 use serde::Serialize;
@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct EcuField {
-    /// "type", "hw", "sw" ou "info".
+    /// "type", "hw", "sw" or "info".
     pub kind: &'static str,
     pub label: String,
     pub value: String,
@@ -37,23 +37,23 @@ fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("invalid ECU regex")
 }
 
-// `(?-u)` : on travaille sur des octets bruts, pas sur de l'UTF-8.
-// Les gardes `(?:^|[^0-9])` / `(?:[^0-9]|$)` evitent de prendre un numero au
-// milieu d'une longue suite de chiffres.
+// `(?-u)`: we work on raw bytes, not on UTF-8.
+// The guards `(?:^|[^0-9])` / `(?:[^0-9]|$)` avoid picking a number from the
+// middle of a long run of digits.
 static BOSCH_IDENT: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"(?-u)[0-9]{2}/[0-9]/((?:EDC|MEDC|MED|MEVD|MD|MG|ME|DCU)[0-9A-Za-z_.]{1,14})/[0-9]{1,3}/([0-9A-Za-z_]{1,20})//([0-9A-Za-z_]{1,24})///",
     )
 });
-// Pas de garde apres le numero : il est souvent colle au projet, parfois
-// numerique (`10375598171100700I` = SW 1037559817 + projet 1100...).
-// `10SW017935` : format plus recent.
+// No guard after the number: it is often glued to the project, sometimes
+// numeric (`10375598171100700I` = SW 1037559817 + project 1100...).
+// `10SW017935`: newer format.
 static BOSCH_SW: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?-u)(?:^|[^0-9])(10(?:37|39)[0-9]{6}|10SW[0-9]{6})"));
 static BOSCH_HW: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?-u)(?:^|[^0-9])(02(?:81|61)[0-9]{6})(?:[^0-9]|$)"));
-// Reference logicielle VAG (906 = moteur, 927 = boite) suivie de la version
-// sur 4 caracteres, puis eventuellement description moteur et code moteur.
+// VAG software reference (906 = engine, 927 = gearbox) followed by the
+// 4-character version, then optionally the engine description and engine code.
 static VAG_SW_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"(?-u)([0-9][0-9A-Z]{2}9(?:06|27)[0-9]{3}[A-Z]{0,3}) {1,4}([0-9A-Z]{4})(?: +([A-Z0-9][ -~]{2,30}?) {2,}([A-Z]{3,4})?|[^0-9A-Z]|$)",
@@ -64,7 +64,7 @@ static VAG_HW: LazyLock<Regex> =
 static VAG_PART: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?-u)(?:^|[^0-9A-Z])([0-9][0-9A-Z]{2}9(?:06|07|27)[0-9]{3}[A-Z]{0,3})(?:[^0-9A-Z]|$)")
 });
-// Ford : 12A650 = calculateur, 12K532 = logiciel / calibration.
+// Ford: 12A650 = ECU, 12K532 = software / calibration.
 static FORD_PART: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?-u)([0-9A-Z]{4}-(12A650|12K532|14C204|12B684)-[A-Z]{1,3})"));
 static PSA_REF: LazyLock<Regex> =
@@ -83,10 +83,10 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_string()
 }
 
-/// Valeur la plus frequente (en cas d'egalite, celle trouvee en premier),
-/// avec l'offset de sa premiere occurrence, puis les autres valeurs distinctes.
+/// Most frequent value (on a tie, the one found first), with the offset of
+/// its first occurrence, then the other distinct values.
 fn ranked(values: Vec<(String, usize)>) -> Vec<(String, usize, usize)> {
-    let mut stats: HashMap<String, (usize, usize)> = HashMap::new(); // valeur -> (compte, 1er offset)
+    let mut stats: HashMap<String, (usize, usize)> = HashMap::new(); // value -> (count, 1st offset)
     for (v, off) in values {
         let e = stats.entry(v).or_insert((0, off));
         e.0 += 1;
@@ -117,7 +117,7 @@ pub fn identify_ecu(buf: &[u8]) -> EcuInfo {
             });
         };
 
-    // --- Type d'ECU -------------------------------------------------------
+    // --- ECU type -----------------------------------------------------------
     if let Some(c) = BOSCH_IDENT.captures(buf) {
         let (ecu, project, dataset) = (c.get(1).unwrap(), c.get(2).unwrap(), c.get(3).unwrap());
         let ecu_name = text(ecu.as_bytes()).replace('_', "");
@@ -149,7 +149,7 @@ pub fn identify_ecu(buf: &[u8]) -> EcuInfo {
         push(&mut info, "type", "ECU", name, m.start());
     }
 
-    // --- Bosch : HW 0281/0261, SW 1037/1039 ---------------------------------
+    // --- Bosch: HW 0281/0261, SW 1037/1039 ---------------------------------
     let bosch_hw = ranked(captures_at(&BOSCH_HW, buf, 1));
     if let Some((hw, _, off)) = bosch_hw.first() {
         info.hw = Some(hw.clone());
@@ -165,14 +165,14 @@ pub fn identify_ecu(buf: &[u8]) -> EcuInfo {
         }
     }
 
-    // --- VAG : 907 (HW), 906 (SW) + version, moteur ------------------------
+    // --- VAG: 907 (HW), 906 (SW) + version, engine --------------------------
     if let Some(c) = VAG_SW_BLOCK.captures(buf) {
         let part = c.get(1).unwrap();
         let ver = c.get(2).unwrap();
         let sw_part = text(part.as_bytes());
         let sw_ver = text(ver.as_bytes());
 
-        // La reference materiel est juste avant dans le meme bloc.
+        // The hardware reference sits just before, in the same block.
         let from = part.start().saturating_sub(256);
         if let Some(hw) = VAG_HW
             .captures(&buf[from..part.start()])
@@ -205,7 +205,7 @@ pub fn identify_ecu(buf: &[u8]) -> EcuInfo {
             );
         }
     }
-    // Autres references VAG presentes (versions precedentes, boite, etc.).
+    // Other VAG references present (previous versions, gearbox, etc.).
     let known: Vec<String> = info.fields.iter().map(|f| f.value.clone()).collect();
     for (p, _, off) in ranked(captures_at(&VAG_PART, buf, 1))
         .into_iter()
@@ -281,9 +281,9 @@ fn norm(v: &str) -> String {
         .to_uppercase()
 }
 
-/// Champs (ECU, HW, SW) trouves dans les deux fichiers mais differents.
-/// Meme regle que l'interface (main.js, compareEcu) : une valeur absente
-/// d'un cote n'est pas consideree comme une difference.
+/// Fields (ECU, HW, SW) found in both files but different.
+/// Same rule as the UI (main.js, compareEcu): a value missing on one
+/// side is not considered a difference.
 pub fn ecu_mismatches(a: &EcuInfo, b: &EcuInfo) -> Vec<(&'static str, String, String)> {
     [
         ("ECU", &a.ecu_type, &b.ecu_type),
@@ -402,8 +402,8 @@ mod tests {
         assert!(info.ecu_type.is_none() && info.hw.is_none() && info.sw.is_none());
     }
 
-    /// Verification manuelle sur de vrais dumps :
-    /// `HEXREGIUS_DUMP=chemin.bin cargo test real_dump -- --ignored --nocapture`
+    /// Manual check on real dumps:
+    /// `HEXREGIUS_DUMP=path.bin cargo test real_dump -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn real_dump() {

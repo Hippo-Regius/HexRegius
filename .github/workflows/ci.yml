@@ -1,6 +1,6 @@
-# Verifications automatiques a chaque push et pull request :
-# compilation du front, formatage + clippy + tests du moteur Rust.
-# Execute sous Windows (plateforme cible de l'app, aucune dependance systeme a installer).
+# Automatic checks on every push and pull request:
+# frontend build, formatting + clippy + tests of the Rust engine.
+# Runs on Windows (the app's target platform, no system dependency to install).
 name: CI
 
 on:

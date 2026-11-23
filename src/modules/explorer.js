@@ -1,4 +1,4 @@
-// Barre laterale : tableau des blocs de differences et cartes des cartographies.
+// Sidebar: difference blocks table and map cards.
 
 import { state } from './state.js';
 import { escapeHtml, fmtHex } from './utils.js';
@@ -50,20 +50,20 @@ export function renderBlocksTable() {
   });
 }
 
-// Confiance des cartographies (calculee par le moteur, voir engine.rs) :
-// "detected" = en-tete trouve ou surface bien lisse ; "potential" = forme devinee
-// ou surface irreguliere. Aucune n'est supprimee : le filtre choisit ce qu'on voit.
+// Map confidence (computed by the engine, see engine.rs):
+// "detected" = header found or very smooth surface; "potential" = guessed shape
+// or irregular surface. None are removed: the filter picks what is shown.
 const MAP_KIND_KEY = 'hexregius.mapKindFilter';
 let mapKindFilter = 'all';
 try {
   mapKindFilter = localStorage.getItem(MAP_KIND_KEY) || 'all';
 } catch {
-  /* stockage indisponible */
+  /* storage unavailable */
 }
 
 const mapKind = (m) => (m.confidence === 'potential' ? 'potential' : 'detected');
 
-/** Nombre de cartos detectees / potentielles. */
+/** Number of detected / potential maps. */
 export function countMapKinds() {
   const potential = state.maps.filter((m) => mapKind(m) === 'potential').length;
   return { detected: state.maps.length - potential, potential, all: state.maps.length };
@@ -88,7 +88,7 @@ function getFilteredMaps() {
 export function renderMapCards() {
   const container = document.getElementById('map-cards');
   const filtered = getFilteredMaps();
-  // En comparaison, le volet ne montre que les cartos modifiees entre File 1 et File 2.
+  // When comparing, the panel only shows maps modified between File 1 and File 2.
   const compare = !state.isSingleMode && state.activeBytes.length > 0;
   const title = compare ? 'Modified maps' : 'Detected maps';
   const titleEl = document.getElementById('maps-title');
@@ -140,7 +140,7 @@ export function renderMapCards() {
 document.getElementById('map-search')?.addEventListener('input', renderMapCards);
 document.getElementById('map-size-filter')?.addEventListener('change', renderMapCards);
 
-// Filtre All / Detected / Potential (memorise)
+// All / Detected / Potential filter (remembered)
 function syncMapKindButtons() {
   document.querySelectorAll('#map-kind-group .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.kind === mapKindFilter));
 }
@@ -150,7 +150,7 @@ document.querySelectorAll('#map-kind-group .seg-btn').forEach((btn) => {
     try {
       localStorage.setItem(MAP_KIND_KEY, mapKindFilter);
     } catch {
-      /* stockage indisponible */
+      /* storage unavailable */
     }
     syncMapKindButtons();
     renderMapCards();
@@ -158,7 +158,7 @@ document.querySelectorAll('#map-kind-group .seg-btn').forEach((btn) => {
 });
 syncMapKindButtons();
 
-/** Regle la 2D (LoHi / HiLo) et la 3D (format 16 bits) sur l'ordre des octets donne. */
+/** Sets the 2D (LoHi / HiLo) and the 3D (16-bit format) to the given byte order. */
 function applyMapEndianness(bigEndian) {
   const endian = bigEndian ? 'HiLo' : 'LoHi';
   state.view2d.endian = endian;
@@ -173,7 +173,7 @@ const METHOD_LABEL = {
   diff: 'Difference block with a map-like size',
 };
 
-/** Infobulle d'une carte : methode de detection, lissage, ordre des octets. */
+/** Card tooltip: detection method, smoothness, byte order. */
 function mapTooltip(m, score) {
   const lines = [METHOD_LABEL[m.method] || ''];
   if (score) lines.push(`Surface smoothness: ${score}`);
@@ -187,8 +187,8 @@ export function selectMap(idx, open3d = true) {
   state.selectedMapIdx = idx;
   renderMapCards();
 
-  // La 2D et la 3D adoptent l'ordre des octets detecte pour cette carto : une
-  // carto HiLo lue en LoHi apparaitrait deformee.
+  // The 2D and 3D adopt the byte order detected for this map: a HiLo map
+  // read as LoHi would look distorted.
   if (typeof m.big_endian === 'boolean') applyMapEndianness(m.big_endian);
 
   setCursorOffset(m.offset, true);

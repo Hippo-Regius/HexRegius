@@ -1,4 +1,4 @@
-// Ecran d'accueil (aucun fichier ouvert), fichiers recents et glisser-deposer.
+// Home screen (no file open), recent files and drag & drop.
 
 import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -6,7 +6,7 @@ import { escapeHtml, setStatus } from './utils.js';
 import { openFiles } from './files.js';
 
 /* global __APP_VERSION__ */
-// Numero de version (injecte par Vite depuis package.json)
+// Version number (injected by Vite from package.json)
 const versionEl = document.getElementById('app-version');
 if (versionEl) versionEl.textContent = `HexRegius v${__APP_VERSION__}`;
 document.querySelector('.brand')?.setAttribute('title', `HexRegius v${__APP_VERSION__}`);
@@ -17,12 +17,12 @@ const DUMP_FILTERS = [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', '
 
 const baseName = (p) => String(p).split(/[\\/]/).pop();
 
-/** Quitte l'ecran d'accueil et affiche l'espace de travail. */
+/** Leaves the home screen and shows the workspace. */
 export function showWorkspace() {
   document.body.classList.remove('no-file');
 }
 
-// --- Fichiers recents ----------------------------------------------------------
+// --- Recent files ----------------------------------------------------------------
 function readRecent() {
   try {
     const list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
@@ -32,7 +32,7 @@ function readRecent() {
   }
 }
 
-/** Memorise une ouverture (un fichier ou une paire comparee), la plus recente en tete. */
+/** Remembers an opening (one file or a compared pair), most recent first. */
 export function addRecentFile(path1, path2 = null) {
   if (!path1) return;
   const key = `${path1}|${path2 || ''}`.toLowerCase();
@@ -46,7 +46,7 @@ function writeRecent(list) {
     if (list.length) localStorage.setItem(RECENT_KEY, JSON.stringify(list));
     else localStorage.removeItem(RECENT_KEY);
   } catch {
-    /* stockage indisponible */
+    /* storage unavailable */
   }
   renderRecent();
 }
@@ -81,7 +81,7 @@ function renderRecent() {
       if (r) openFiles(r.path1, r.path2);
     });
   });
-  // Retire une entree de la liste (le fichier sur le disque n'est pas touche).
+  // Removes an entry from the list (the file on disk is not touched).
   list.querySelectorAll('.recent-remove').forEach((btn) => {
     btn.addEventListener('click', () => {
       const i = Number(btn.dataset.remove);
@@ -92,7 +92,7 @@ function renderRecent() {
 
 document.getElementById('btn-recent-clear')?.addEventListener('click', () => writeRecent([]));
 
-// --- Boutons de l'accueil --------------------------------------------------------
+// --- Home screen buttons ---------------------------------------------------------
 async function pickFile(title) {
   try {
     const selected = await open({ multiple: false, title, filters: DUMP_FILTERS });
@@ -115,7 +115,7 @@ document.getElementById('btn-welcome-compare')?.addEventListener('click', async 
   if (p2) openFiles(p1, p2);
 });
 
-// --- Glisser-deposer (evenement natif Tauri : donne les chemins des fichiers) ----
+// --- Drag & drop (native Tauri event: gives the file paths) ----------------------
 const overlay = document.getElementById('drop-overlay');
 getCurrentWebview()
   .onDragDropEvent((event) => {

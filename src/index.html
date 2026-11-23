@@ -10,7 +10,7 @@
   <body class="no-file">
     <div class="app-shell">
       <!-- ================================================================
-           BARRE DU HAUT : fichiers, identification ECU, enregistrer / exporter
+           TOP BAR: files, ECU identification, save / export
            ================================================================ -->
       <header class="topbar" data-tauri-drag-region>
         <div class="brand" data-tauri-drag-region>
@@ -65,7 +65,7 @@
           </button>
         </div>
 
-        <!-- Boutons de fenetre (la barre Windows est masquee) -->
+        <!-- Window buttons (the Windows title bar is hidden) -->
         <div class="win-controls">
           <button type="button" id="win-minimize" class="win-btn" title="Minimize"><i data-lucide="minus"></i></button>
           <button type="button" id="win-maximize" class="win-btn" title="Maximize">
@@ -77,7 +77,7 @@
       </header>
 
       <!-- ================================================================
-           ACCUEIL (aucun fichier ouvert)
+           HOME SCREEN (no file open)
            ================================================================ -->
       <section class="welcome" id="welcome">
         <div class="welcome-inner">
@@ -112,12 +112,12 @@
       </section>
 
       <!-- ================================================================
-           ESPACE DE TRAVAIL
+           WORKSPACE
            ================================================================ -->
-      <!-- Barre laterale (rail + volet) sur toute la hauteur, a gauche de la zone de travail -->
+      <!-- Sidebar (rail + panel) at full height, left of the work area -->
       <div class="main-area" id="main-area">
       <div class="workspace" id="workspace">
-        <!-- Rail d'icones : chaque bouton ouvre / ferme son volet -->
+        <!-- Icon rail: each button opens / closes its panel -->
         <nav class="rail" aria-label="Panels">
           <button type="button" class="side-tab-btn rail-btn" data-side="side-blocks" title="Differences">
             <i data-lucide="file-diff"></i>
@@ -148,7 +148,7 @@
           </button>
         </nav>
 
-        <!-- Volet lateral (un seul contenu a la fois) -->
+        <!-- Side panel (one content at a time) -->
         <aside id="pane-sidebar" class="drawer">
           <div id="side-blocks" class="side-pane">
             <div class="drawer-head">
@@ -269,12 +269,12 @@
             </div>
           </div>
         </aside>
-        <!-- Bord deplacable du volet lateral (largeur memorisee) -->
+        <!-- Draggable edge of the side panel (remembered width) -->
         <div class="drawer-resizer" id="drawer-resizer" title="Drag to resize the panel"></div>
 
-        <!-- Zone de travail : vues en haut, 2D en bas (dispositions "2D en bas" / "Complet") -->
+        <!-- Work area: views on top, 2D at the bottom ("2D at the bottom" / "Full" layouts) -->
         <div class="stage-column" id="stage-column">
-        <!-- Zone principale : onglets Hex / 2D / 3D + mode cote a cote -->
+        <!-- Main area: Hex / 2D / 3D tabs + side-by-side mode -->
         <main class="stage" id="stage">
           <div class="view-tabs">
             <div class="view-tab-group" role="tablist">
@@ -479,14 +479,14 @@
           </div>
         </main>
 
-        <!-- La vue 2D est deplacee ici quand elle s'affiche en bas, sur toute la largeur de la zone de travail -->
+        <!-- The 2D view is moved here when shown at the bottom, across the full width of the work area -->
         <div class="dock-bottom hidden" id="dock-bottom"></div>
         </div>
       </div>
       </div>
 
       <!-- ================================================================
-           BARRE D'ETAT : message, curseur, selection, inspecteur de donnees
+           STATUS BAR: message, cursor, selection, data inspector
            ================================================================ -->
       <footer class="statusbar">
         <div class="status-pill" id="status-pill" data-state="idle">
@@ -513,7 +513,7 @@
       </footer>
     </div>
 
-    <!-- Glisser-deposer : apparait quand un fichier survole la fenetre -->
+    <!-- Drag & drop: shows up when a file hovers over the window -->
     <div class="drop-overlay hidden" id="drop-overlay">
       <div class="drop-card">
         <i data-lucide="upload"></i>
@@ -522,7 +522,7 @@
       </div>
     </div>
 
-    <!-- Chargement d'un fichier : barre de progression (voir load-progress.js) -->
+    <!-- File loading: progress bar (see load-progress.js) -->
     <div class="load-overlay hidden" id="load-overlay" role="progressbar" aria-live="polite">
       <div class="load-card">
         <div class="load-head">

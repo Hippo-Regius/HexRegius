@@ -1,4 +1,4 @@
-// Identification ECU (type, HW, SW) et avertissement si File 1 / File 2 different.
+// ECU identification (type, HW, SW) and warning if File 1 / File 2 differ.
 
 import { message } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
@@ -46,9 +46,9 @@ function normEcu(v) {
 }
 
 /**
- * Compare l'identification des deux fichiers. Une ligne est "differente"
- * seulement si la valeur est trouvee des deux cotes et ne correspond pas
- * (une reference absente d'un cote n'est pas une preuve de difference).
+ * Compares the identification of both files. A row is "different" only
+ * if the value is found on both sides and doesn't match (a reference
+ * missing on one side is no proof of a difference).
  */
 function compareEcu(f1, f2) {
   if (!f1 || !f2) return { rows: [], mismatch: false };
@@ -124,7 +124,7 @@ export function renderEcuInfo(summary) {
     });
   });
 
-  // Resume dans la barre du haut : File 1 (reference), sinon File 2.
+  // Summary in the top bar: File 1 (reference), otherwise File 2.
   const main = f1.ecu_type || f1.hw || f1.sw ? f1 : f2 || f1;
   const found = main.ecu_type || main.hw || main.sw;
   chip?.classList.toggle('hidden', !found);

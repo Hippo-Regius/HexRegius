@@ -1,11 +1,11 @@
 /* ============================================================================
-   HexRegius — style "moderne colore"
-   Bleu nuit, degrades violet -> cyan, cartes arrondies, panneaux translucides.
-   Couleurs fixes : File 1 = cyan, File 2 = rose, modifie = ambre, alerte = rouge.
+   HexRegius — "modern colorful" style
+   Midnight blue, violet -> cyan gradients, rounded cards, translucent panels.
+   Fixed colors: File 1 = cyan, File 2 = pink, modified = amber, alert = red.
 
-   ATTENTION : la geometrie de l'editeur hex (lignes de 24 px, cellules de 19 px /
-   9 px) est utilisee par le defilement virtualise (HEX_ROW_HEIGHT dans state.js)
-   et par l'alignement des en-tetes : ne pas la modifier sans adapter le JS.
+   WARNING: the hex editor geometry (24 px rows, 19 px / 9 px cells) is used
+   by the virtualized scrolling (HEX_ROW_HEIGHT in state.js) and by the
+   header alignment: do not change it without updating the JS.
    ============================================================================ */
 
 :root {
@@ -93,7 +93,7 @@ select {
   display: none !important;
 }
 
-/* Couleurs utilitaires (utilisees aussi par le HTML genere en JS) */
+/* Utility colors (also used by the HTML generated in JS) */
 .cyan { color: var(--f1); }
 .pink, .coral { color: var(--pink); }
 .amber { color: var(--amber); }
@@ -118,7 +118,7 @@ select {
 }
 
 /* ============================================================================
-   BOUTONS & CHAMPS
+   BUTTONS & FIELDS
    ============================================================================ */
 .btn {
   display: inline-flex;
@@ -270,7 +270,7 @@ select.field option {
 }
 
 /* ============================================================================
-   BARRE DU HAUT
+   TOP BAR
    ============================================================================ */
 .topbar {
   display: flex;
@@ -290,7 +290,7 @@ select.field option {
   gap: 10px;
   flex-shrink: 0;
 }
-/* Logo HexRegius (src/assets) : version claire pour l'interface sombre */
+/* HexRegius logo (src/assets): light version for the dark UI */
 .brand-mark {
   height: 38px;
   width: auto;
@@ -364,10 +364,10 @@ select.field option {
   align-items: center;
   gap: 8px;
   height: 32px;
-  /* F1 et F2 ont toujours la meme largeur, quelle que soit la longueur du nom
-     (nom coupe avec "…", nom complet au survol). */
+  /* F1 and F2 always have the same width, whatever the name length
+     (name cut with "…", full name on hover). */
   width: clamp(150px, 16vw, 250px);
-  /* Retrecit (F1 et F2 a parts egales) quand le bandeau manque de place. */
+  /* Shrinks (F1 and F2 equally) when the top bar runs out of space. */
   flex-shrink: 1;
   min-width: 118px;
   padding: 0 12px 0 4px;
@@ -455,19 +455,19 @@ select.field option {
   flex-shrink: 0;
 }
 
-/* Barre de titre integree : la poignee de deplacement ne doit pas selectionner de texte */
+/* Built-in title bar: the drag handle must not select text */
 .topbar {
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* Boutons de fenetre : dans le coin haut droit, taille standard Windows (46 x 32) */
+/* Window buttons: in the top right corner, standard Windows size (46 x 32) */
 .win-controls {
   display: flex;
   align-self: flex-start;
   height: 32px;
   margin-right: -16px;
-  /* Toujours a l'extremite droite, meme sur l'accueil (bandeau presque vide) */
+  /* Always at the far right, even on the home screen (almost empty top bar) */
   margin-left: auto;
   flex-shrink: 0;
 }
@@ -507,8 +507,8 @@ body.win-maximized .win-ico-restore {
   display: block;
 }
 
-/* Resume ECU en segments : type | HW | SW. Seul le type se raccourcit ("…") ;
-   les references HW / SW restent entieres. Le contenu ne deborde jamais du cadre. */
+/* ECU summary in segments: type | HW | SW. Only the type gets shortened ("…");
+   the HW / SW references stay whole. The content never overflows the frame. */
 .ecu-chip {
   display: inline-flex;
   align-items: center;
@@ -578,7 +578,7 @@ body.win-maximized .win-ico-restore {
 }
 
 /* ============================================================================
-   ACCUEIL
+   HOME SCREEN
    ============================================================================ */
 .welcome {
   flex: 1;
@@ -821,7 +821,7 @@ body.no-file .topbar-right {
   flex-shrink: 0;
 }
 
-/* Glisser-deposer */
+/* Drag & drop */
 .drop-overlay {
   position: fixed;
   inset: 0;
@@ -855,7 +855,7 @@ body.no-file .topbar-right {
   color: var(--text-muted);
 }
 
-/* Chargement d'un fichier : carte centree avec barre de progression */
+/* File loading: centered card with a progress bar */
 .load-overlay {
   position: fixed;
   inset: 0;
@@ -914,9 +914,9 @@ body.no-file .topbar-right {
 }
 
 /* ============================================================================
-   ESPACE DE TRAVAIL : rail + volet + scene
+   WORKSPACE: rail + panel + scene
    ============================================================================ */
-/* Espace de travail + 2D en bas (dispositions "2D en bas" / "Complet") */
+/* Workspace + 2D at the bottom ("2D at the bottom" / "Full" layouts) */
 .main-area {
   flex: 1;
   min-height: 0;
@@ -928,8 +928,8 @@ body.no-file .topbar-right {
   display: flex;
   min-height: 0;
 }
-/* Colonne de travail (a droite de la barre laterale) : vues en haut, 2D en bas.
-   La barre laterale garde toute la hauteur, comme dans les IDE. */
+/* Work column (right of the sidebar): views on top, 2D at the bottom.
+   The sidebar keeps the full height, as in IDEs. */
 .stage-column {
   flex: 1;
   min-width: 0;
@@ -939,7 +939,7 @@ body.no-file .topbar-right {
 }
 .stage-column.is-docked > .stage,
 .stage-column.is-docked > .dock-bottom {
-  flex: 0 0 auto; /* hauteurs donnees par Split.js (flex-basis) */
+  flex: 0 0 auto; /* heights set by Split.js (flex-basis) */
 }
 .dock-bottom {
   display: flex;
@@ -950,8 +950,8 @@ body.no-file .topbar-right {
   flex: 1 1 auto;
   min-height: 0;
 }
-/* En bas, la courbe se reduit en premier : la barre d'outils et la navigation
-   (◀ Diff / Diff ▶) restent toujours visibles. */
+/* At the bottom, the curve shrinks first: the toolbar and the navigation
+   (◀ Diff / Diff ▶) always stay visible. */
 .dock-bottom .canvas-2d-wrap {
   min-height: 40px;
 }
@@ -991,12 +991,12 @@ body.no-file .topbar-right {
   font-size: 9.5px;
   font-weight: 600;
 }
-/* Bouton du guide, en bas du rail */
+/* Guide button, at the bottom of the rail */
 .rail-help {
   margin-top: auto;
 }
 
-/* Guide de demarrage : zone mise en avant + bulle */
+/* Getting-started guide: highlighted zone + bubble */
 .tour {
   position: fixed;
   inset: 0;
@@ -1092,7 +1092,7 @@ body.no-file .topbar-right {
   display: none;
 }
 
-/* Volet lateral */
+/* Side panel */
 .drawer {
   width: 0;
   flex-shrink: 0;
@@ -1105,7 +1105,7 @@ body.no-file .topbar-right {
   width: var(--drawer-w, 330px);
   border-right-color: var(--border);
 }
-/* Pendant le redimensionnement : pas d'animation, curseur fixe partout. */
+/* While resizing: no animation, fixed cursor everywhere. */
 .workspace.resizing .drawer {
   transition: none;
 }
@@ -1238,7 +1238,7 @@ body.no-file .topbar-right {
   font-size: 15px;
 }
 
-/* Tableau des blocs */
+/* Blocks table */
 .table-wrap {
   flex: 1;
   overflow: auto;
@@ -1297,7 +1297,7 @@ body.no-file .topbar-right {
   line-height: 1.5;
 }
 
-/* Cartes (cartographies, signets, ECU) */
+/* Cards (maps, bookmarks, ECU) */
 .map-cards {
   flex: 1;
   overflow-y: auto;
@@ -1306,8 +1306,8 @@ body.no-file .topbar-right {
   gap: 7px;
   padding: 4px 12px 14px;
 }
-/* Sans ca, les elements en overflow:hidden (titres ECU) sont ecrases a 0 px
-   quand la liste depasse la hauteur du volet. */
+/* Without this, overflow:hidden elements (ECU titles) get squashed to 0 px
+   when the list is taller than the panel. */
 .map-cards > * {
   flex-shrink: 0;
 }
@@ -1489,9 +1489,9 @@ body.no-file .topbar-right {
 }
 
 /* ============================================================================
-   SCENE : onglets de vues + vues
+   SCENE: view tabs + views
    ============================================================================ */
-/* Bord deplacable du volet lateral */
+/* Draggable edge of the side panel */
 .drawer-resizer {
   width: 6px;
   margin-left: -3px;
@@ -1615,7 +1615,7 @@ body.no-file .topbar-right {
   height: 80px;
   background: var(--grad);
 }
-/* Bordure entre le haut et la 2D en bas */
+/* Border between the top and the 2D at the bottom */
 .gutter.gutter-vertical {
   cursor: row-resize;
   position: relative;
@@ -1638,7 +1638,7 @@ body.no-file .topbar-right {
   background: var(--grad);
 }
 
-/* Selecteur de disposition (a droite des onglets) */
+/* Layout selector (right of the tabs) */
 .layout-picker {
   display: inline-flex;
   padding: 3px;
@@ -1727,7 +1727,7 @@ body.no-file .topbar-right {
   color: #fff;
 }
 
-/* Popovers (menus ⚙) */
+/* Popovers (⚙ menus) */
 .popover-anchor {
   position: relative;
 }
@@ -1801,7 +1801,7 @@ body.no-file .topbar-right {
 }
 
 /* ============================================================================
-   EDITEUR HEX — geometrie conservee (voir l'avertissement en haut du fichier)
+   HEX EDITOR — geometry preserved (see the warning at the top of the file)
    ============================================================================ */
 .hex-col-header {
   flex-shrink: 0;
@@ -1942,7 +1942,7 @@ body.no-file .topbar-right {
   cursor: pointer;
 }
 
-/* Differences : File 1 = cyan, File 2 = rose */
+/* Differences: File 1 = cyan, File 2 = pink */
 .hb.diff-f1 {
   background: rgba(56, 189, 248, 0.2);
   color: #a5e8ff;
@@ -1961,7 +1961,7 @@ body.no-file .topbar-right {
   font-weight: 700;
 }
 
-/* Octets modifies = ambre */
+/* Modified bytes = amber */
 .hb.edited {
   background: rgba(251, 191, 36, 0.24);
   color: #fde68a;
@@ -1985,7 +1985,7 @@ body.no-file .topbar-right {
   color: #fde68a;
 }
 
-/* Curseur */
+/* Cursor */
 .hb.cursor,
 .hb.cursor-mirror,
 .ascii-cell.cursor,
@@ -2001,7 +2001,7 @@ body.no-file .topbar-right {
 }
 
 /* ============================================================================
-   VUE 2D
+   2D VIEW
    ============================================================================ */
 .minimap-wrap {
   position: relative;
@@ -2075,7 +2075,7 @@ body.no-file .topbar-right {
 }
 
 /* ============================================================================
-   VUE 3D
+   3D VIEW
    ============================================================================ */
 .canvas-wrap {
   flex: 1;
@@ -2123,7 +2123,7 @@ body.no-file .topbar-right {
   border-radius: 99px;
   background: linear-gradient(90deg, #1d4ed8, #06b6d4, #22c55e, #eab308, #ef4444);
 }
-/* Legende compacte : quelle surface correspond a quel fichier */
+/* Compact legend: which surface belongs to which file */
 .map3d-files {
   position: absolute;
   left: 10px;
@@ -2189,7 +2189,7 @@ body.no-file .topbar-right {
 }
 
 /* ============================================================================
-   BARRE D'ETAT
+   STATUS BAR
    ============================================================================ */
 .statusbar {
   display: flex;
@@ -2279,7 +2279,7 @@ body.no-file .data-inspector {
   font-weight: 600;
 }
 
-/* Fenetres etroites : on cache les infos secondaires */
+/* Narrow windows: hide secondary info */
 @media (max-width: 1350px) {
   .data-inspector .insp:nth-child(n + 4) {
     display: none;
@@ -2287,8 +2287,8 @@ body.no-file .data-inspector {
   .rail-label {
     display: none;
   }
-  /* Barre du haut : Save / Report en icone seule (infobulle au survol),
-     resume ECU plus court, pour laisser la place aux deux fichiers. */
+  /* Top bar: Save / Report as icon only (tooltip on hover), shorter
+     ECU summary, to leave room for both files. */
   .topbar-right .btn span {
     display: none;
   }
@@ -2312,7 +2312,7 @@ body.no-file .data-inspector {
   }
 }
 
-/* Cartographies : detectees (sures) / potentielles (forme devinee, surface irreguliere) */
+/* Maps: detected (reliable) / potential (guessed shape, irregular surface) */
 .map-kind-group {
   display: flex;
   width: 100%;

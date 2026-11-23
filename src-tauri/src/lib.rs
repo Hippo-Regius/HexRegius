@@ -8,18 +8,18 @@ use tauri::ipc::{InvokeBody, Response};
 use tauri::{AppHandle, Emitter, State};
 
 // ---------------------------------------------------------------------------
-// Commandes utilisees par l'interface (main.js).
+// Commands used by the UI (main.js).
 //
-// L'interface est la source de verite des modifications (edition, annuler,
-// retablir, remplacer, remplir). Le Rust ne fait que charger, analyser,
-// enregistrer et exporter ; il recoit le buffer edite via cmd_sync_target_buffer.
+// The UI is the source of truth for edits (edit, undo, redo, replace,
+// fill). Rust only loads, analyzes, saves and exports; it receives the
+// edited buffer through cmd_sync_target_buffer.
 // ---------------------------------------------------------------------------
 
 fn lock_err<T>(_: T) -> String {
     "State lock poisoned".to_string()
 }
 
-/// Renvoie un buffer deja charge dans AppState (evite de relire le disque).
+/// Returns a buffer already loaded in AppState (avoids reading the disk again).
 #[tauri::command]
 fn cmd_get_loaded_buffer(which: String, state: State<'_, AppState>) -> Result<Response, String> {
     let buf = state.0.lock().map_err(lock_err)?;
@@ -34,9 +34,9 @@ fn cmd_get_loaded_buffer(which: String, state: State<'_, AppState>) -> Result<Re
     Ok(Response::new(data))
 }
 
-/// Charge un ou deux fichiers et les analyse.
-// Asynchrone et sans verrou pendant la lecture / l'analyse : l'interface et
-// les autres commandes ne sont jamais bloquees.
+/// Loads one or two files and analyzes them.
+// Async and lock-free while reading / analyzing: the UI and the other
+// commands are never blocked.
 #[tauri::command]
 async fn cmd_load_binaries(
     file1_path: String,
@@ -44,7 +44,7 @@ async fn cmd_load_binaries(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<CompareSummary, String> {
-    // Etapes envoyees a la barre de chargement de l'interface (load-progress.js).
+    // Stages sent to the UI loading bar (load-progress.js).
     let _ = app.emit("load-progress", "read");
     let files = LoadedFiles::read(&file1_path, file2_path.as_deref())?;
     let _ = app.emit("load-progress", "analyze");
@@ -53,15 +53,15 @@ async fn cmd_load_binaries(
     Ok(summary)
 }
 
-/// Re-analyse le buffer edite (envoye juste avant par cmd_sync_target_buffer).
+/// Re-analyzes the edited buffer (sent just before through cmd_sync_target_buffer).
 #[tauri::command]
 async fn cmd_reanalyze_buffer(state: State<'_, AppState>) -> Result<CompareSummary, String> {
     let (f1, target, single) = state.0.lock().map_err(lock_err)?.analysis_input()?;
     Ok(analyze_buffers(&f1, &target, single))
 }
 
-/// Recoit le buffer edite de l'interface (corps binaire brut, sans JSON) et
-/// remplace la copie Rust. Appele avant chaque sauvegarde / re-analyse / export.
+/// Receives the edited buffer from the UI (raw binary body, no JSON) and
+/// replaces the Rust copy. Called before every save / re-analysis / export.
 #[tauri::command]
 fn cmd_sync_target_buffer(
     request: tauri::ipc::Request<'_>,
@@ -83,8 +83,8 @@ fn cmd_save_edited_file(
     buf.save_edited_file(&save_path)
 }
 
-/// Exporte un rapport texte de comparaison des buffers charges (File 1 vs
-/// File 2 tel qu'il est dans l'editeur, modifications comprises).
+/// Exports a text comparison report of the loaded buffers (File 1 vs
+/// File 2 as it is in the editor, edits included).
 #[tauri::command]
 async fn export_comparison_report(
     output_path: String,
@@ -113,7 +113,7 @@ async fn export_comparison_report(
             .unwrap_or_else(|| p.to_string())
     };
 
-    // Le Fichier 2 compare est le buffer de l'editeur : on le signale s'il a ete modifie.
+    // The compared File 2 is the editor buffer: flag it if it was modified.
     let file2_label = if !edited {
         name_of(&file2_path)
     } else if !saved_path.is_empty() && target_matches_disk(&saved_path, &target) {
@@ -204,8 +204,8 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
         .plugin(tauri_plugin_dialog::init())
-        // Titre de la fenetre avec le numero de version (celui de package.json,
-        // repris par tauri.conf.json) : "HexRegius v0.2.0".
+        // Window title with the version number (the one from package.json,
+        // picked up by tauri.conf.json): "HexRegius v0.2.0".
         .setup(|app| {
             use tauri::Manager;
             if let Some(win) = app.get_webview_window("main") {

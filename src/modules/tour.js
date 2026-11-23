@@ -1,6 +1,6 @@
-// Guide de demarrage : 3 bulles d'aide a la premiere ouverture d'un fichier
-// (la liste, les vues, modifier / enregistrer). Affiche une seule fois ; le
-// bouton "?" du rail le rejoue.
+// Getting-started guide: help bubbles on the first file opened
+// (panels, list, views, edit / save, report). Shown only once; the
+// rail's Guide button replays it.
 
 import { state } from './state.js';
 
@@ -63,14 +63,14 @@ function markDone() {
   try {
     localStorage.setItem(TOUR_KEY, '1');
   } catch {
-    /* stockage indisponible */
+    /* storage unavailable */
   }
 }
 
-/** Lance le guide s'il n'a jamais ete vu. */
+/** Starts the guide if it has never been seen. */
 export function maybeStartTour() {
   if (isDone()) return;
-  // Laisse la disposition se mettre en place avant de mesurer les elements.
+  // Let the layout settle before measuring the elements.
   setTimeout(startTour, 450);
 }
 
@@ -123,7 +123,7 @@ function renderStep() {
   root.querySelector('.tour-text').innerHTML = step.text();
   root.querySelector('.tour-next').textContent = stepIdx === STEPS.length - 1 ? 'Got it' : 'Next';
   place(target);
-  // Le volet lateral peut encore s'animer : on remesure une fois stabilise.
+  // The side panel may still be animating: measure again once it settles.
   const shown = stepIdx;
   setTimeout(() => {
     if (stepIdx === shown) place(target);
@@ -131,7 +131,7 @@ function renderStep() {
   root.querySelector('.tour-next').focus();
 }
 
-/** Encadre la cible et place la bulle a cote (droite, dessous, gauche ou dessus). */
+/** Frames the target and places the bubble next to it (right, below, left or above). */
 function place(target) {
   const pad = 6;
   const r = target.getBoundingClientRect();

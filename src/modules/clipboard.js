@@ -1,4 +1,4 @@
-// Copier / coller dans l'editeur hex.
+// Copy / paste in the hex editor.
 
 import { state } from './state.js';
 import { fmtBytes, fmtHex, latin1Bytes, setStatus } from './utils.js';
@@ -7,11 +7,11 @@ import { writeBytesBatch } from './edits.js';
 import { render2DView } from './view2d.js';
 
 // ============================================================================
-// COPIER / COLLER (Ctrl+C / Ctrl+V dans l'editeur hex)
-// - colonne HEX   : copie "AA BB CC", colle des octets hex ("AABB", "AA BB", "0xAA,0xBB")
-// - colonne ASCII : copie le texte (non imprimables -> '.'), colle du texte Latin-1
-// Le collage ecrase les octets a partir du debut de la selection (ou du curseur) :
-// la taille du fichier ne change jamais. Un seul pas d'annulation.
+// COPY / PASTE (Ctrl+C / Ctrl+V in the hex editor)
+// - HEX column   : copies "AA BB CC", pastes hex bytes ("AABB", "AA BB", "0xAA,0xBB")
+// - ASCII column : copies the text (non-printable -> '.'), pastes Latin-1 text
+// Pasting overwrites the bytes from the start of the selection (or the cursor):
+// the file size never changes. A single undo step.
 // ============================================================================
 const MAX_COPY_BYTES = 4 * 1024 * 1024;
 
@@ -88,7 +88,7 @@ let pendingClipboardOp = null;
 export function armClipboardFallback(op) {
   pendingClipboardOp = op;
   setTimeout(async () => {
-    if (pendingClipboardOp !== op) return; // l'evenement natif a ete traite
+    if (pendingClipboardOp !== op) return; // the native event was handled
     pendingClipboardOp = null;
     try {
       if (op === 'copy') {

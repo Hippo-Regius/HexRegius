@@ -1,16 +1,16 @@
-// Modification des octets (point d'entree unique), annuler / retablir.
+// Byte edits (single entry point), undo / redo.
 
 import { state } from './state.js';
 import { setCursorOffset } from './hex-view.js';
 import { render2DView } from './view2d.js';
 import { schedule3DRefresh } from './view3d.js';
 
-/** Octet modifie par rapport a la version chargee / enregistree ? */
+/** Byte modified compared to the loaded / saved version? */
 export function isEditedAt(off) {
   return off < state.activeBytes.length && state.activeBytes[off] !== state.originalActiveBytes[off];
 }
 
-/** Octet different entre File 1 et File 2 (mode comparaison) ? */
+/** Byte that differs between File 1 and File 2 (compare mode)? */
 export function isDiffAt(off) {
   const len1 = state.baseBytes.length;
   const len2 = state.activeBytes.length;
@@ -19,9 +19,9 @@ export function isDiffAt(off) {
 }
 
 /**
- * Point d'entree unique pour modifier un octet (edition, annuler, retablir,
- * remplacer, remplir, coller). Tient state.editedCount a jour.
- * Renvoie true si l'octet a change.
+ * Single entry point to modify a byte (edit, undo, redo, replace, fill,
+ * paste). Keeps state.editedCount up to date.
+ * Returns true if the byte changed.
  */
 export function writeByte(off, val) {
   const old = state.activeBytes[off];
@@ -32,7 +32,7 @@ export function writeByte(off, val) {
   return true;
 }
 
-/** Ecrit une suite d'octets en un seul pas d'annulation. Renvoie le lot. */
+/** Writes a run of bytes as a single undo step. Returns the batch. */
 export function writeBytesBatch(startOff, values) {
   const batch = [];
   for (let j = 0; j < values.length; j++) {

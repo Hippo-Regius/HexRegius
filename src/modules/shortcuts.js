@@ -1,4 +1,4 @@
-// Raccourcis clavier globaux (Ctrl+F, Ctrl+G, Ctrl+S, Ctrl+Z, Ctrl+Y).
+// Global keyboard shortcuts (Ctrl+F, Ctrl+G, Ctrl+S, Ctrl+Z, Ctrl+Y).
 
 import { state } from './state.js';
 import { isTextInput } from './utils.js';
@@ -10,7 +10,7 @@ window.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
 
   if (key === 'z' || key === 'y') {
-    // Dans un champ texte, on laisse l'annulation native du champ.
+    // In a text field, leave the field's native undo.
     if (isTextInput(e.target) || !state.activeBytes.length) return;
     e.preventDefault();
     if (key === 'y' || e.shiftKey) redoEdit();

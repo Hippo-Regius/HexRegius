@@ -3,81 +3,81 @@
 </p>
 
 <p align="center">
-  Éditeur hexadécimal et outil de comparaison pour fichiers ECU.<br>
-  Ouvrez un dump, repérez les cartographies, comparez avec l'original et modifiez directement.
+  Hex editor and comparison tool for ECU files.<br>
+  Open a dump, find the maps, compare against the original and edit in place.
 </p>
 
 ---
 
-## Présentation
+## Overview
 
-HexRegius est une application de bureau pensée pour le travail sur les calculateurs moteur. Elle réunit dans une seule fenêtre ce qu'on fait d'habitude avec plusieurs outils : lecture hexadécimale, recherche de cartographies, comparaison ORI / MOD et visualisation des données en 2D et en 3D.
+HexRegius is a desktop application built for engine ECU work. It brings together in one window what usually takes several tools: hex viewing, map finding, ORI / MOD comparison, and 2D and 3D data visualization.
 
-L'analyse tourne en Rust : un dump de plusieurs mégaoctets s'ouvre en quelques instants.
+The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 
-## Fonctionnalités
+## Features
 
-**Analyse d'un fichier**
-- Détection des cartographies avec en-tête (format Bosch Kennfeld, 16 bits LoHi ou HiLo)
-- Recherche des cartographies sans en-tête, classées en *detected* ou *potential* selon la régularité de la surface
-- Identification du calculateur : type d'ECU, références matériel et logiciel (Bosch EDC17 / MED17 / MD1 / MG1, VAG, PSA, Renault), avec l'offset de chaque information pour la vérifier dans l'éditeur
+**Single-file analysis**
+- Detection of maps with a header (Bosch Kennfeld format, 16-bit LoHi or HiLo)
+- Search for maps without a header, ranked as *detected* or *potential* depending on how regular the surface is
+- ECU identification: ECU type, hardware and software references (Bosch EDC17 / MED17 / MD1 / MG1, VAG, PSA, Renault), with the offset of each value so you can check it in the editor
 
-**Comparaison de deux fichiers**
-- Liste des zones modifiées, avec le nombre d'octets différents et le taux de similarité
-- Navigation d'une différence à l'autre
-- Cartographies modifiées affichées en F1, F2, superposition F1 + F2, écart absolu ou écart en %
-- Alerte si les deux fichiers ne viennent pas du même calculateur
-- Export d'un rapport de comparaison au format texte
+**Comparing two files**
+- List of modified zones, with the number of differing bytes and the similarity rate
+- Jump from one difference to the next
+- Modified maps shown as F1, F2, F1 + F2 overlay, absolute difference or difference in %
+- Warning when the two files don't come from the same ECU
+- Comparison report export as a text file
 
-**Édition**
-- Éditeur hexadécimal et ASCII, adapté aux gros fichiers
-- Rechercher, remplacer, remplir une zone
-- Annuler / rétablir sans limite pendant la session
-- Signets enregistrés par fichier
-- Inspecteur de valeurs au curseur (8, 16 et 32 bits, LoHi et HiLo, binaire, ASCII)
-- Ré-analyse du fichier après modification
+**Editing**
+- Hex and ASCII editor, built for large files
+- Find, replace, fill a range
+- Unlimited undo / redo during the session
+- Bookmarks saved per file
+- Value inspector at the cursor (8, 16 and 32 bits, LoHi and HiLo, binary, ASCII)
+- Re-analysis of the file after editing
 
-**Visualisation**
-- Vue 2D de tout le fichier, avec minimap pour s'y déplacer
-- Vue 3D des cartographies : échelle verticale, maillage, valeurs affichées sur chaque point
-- Plusieurs dispositions : onglets, côte à côte, 2D en bas, vue complète
+**Visualization**
+- 2D view of the whole file, with a minimap to move around
+- 3D map view: vertical scale, mesh grid, value shown on every point
+- Several layouts: tabs, side by side, 2D at the bottom, full view
 
-> HexRegius ne recalcule pas les checksums. Les fichiers modifiés doivent passer par votre outil de flash, qui s'en charge avant l'écriture.
+> HexRegius does not recalculate checksums. Edited files must go through your flashing tool, which takes care of it before writing.
 
 ## Installation
 
-Téléchargez l'installateur Windows de la dernière version dans l'onglet [Releases](../../releases), puis lancez-le.
+Download the Windows installer of the latest version from the [Releases](../../releases) tab, then run it.
 
-## Prise en main
+## Getting started
 
-1. **File 1** : ouvrez le fichier à analyser, ou le fichier d'origine si vous comparez.
-2. **File 2** (facultatif) : ouvrez le fichier modifié, puis cliquez sur **Compare Files**.
-3. Choisissez une cartographie ou une différence dans le volet de gauche : l'éditeur hex, la vue 2D et la vue 3D se placent dessus.
+1. **File 1**: open the file to analyze, or the original file if you are comparing.
+2. **File 2** (optional): open the modified file, then click **Compare Files**.
+3. Pick a map or a difference in the left panel: the hex editor, the 2D view and the 3D view all jump to it.
 
-Vous pouvez aussi glisser-déposer un ou deux fichiers dans la fenêtre. Un guide rapide s'affiche à la première ouverture ; il reste accessible depuis le bouton d'aide.
+You can also drag and drop one or two files into the window. A quick guide shows up the first time you open a file; you can replay it from the Guide button.
 
-### Raccourcis clavier
+### Keyboard shortcuts
 
-| Raccourci | Action |
+| Shortcut | Action |
 |---|---|
-| `Ctrl + F` | Rechercher, remplacer, remplir |
-| `Ctrl + G` | Aller à un offset |
-| `Ctrl + Z` | Annuler |
-| `Ctrl + Y` | Rétablir |
-| `Ctrl + S` | Enregistrer le fichier modifié |
+| `Ctrl + F` | Find, replace, fill |
+| `Ctrl + G` | Go to an offset |
+| `Ctrl + Z` | Undo |
+| `Ctrl + Y` | Redo |
+| `Ctrl + S` | Save the edited file |
 
-## Compiler depuis les sources
+## Building from source
 
-Prérequis : [Node.js](https://nodejs.org/) (LTS), [Rust](https://www.rust-lang.org/tools/install) et les [dépendances de Tauri](https://tauri.app/start/prerequisites/) pour votre système.
+Requirements: [Node.js](https://nodejs.org/) (LTS), [Rust](https://www.rust-lang.org/tools/install) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
 
 ```bash
 npm install
-npm run tauri dev     # lancer en développement
-npm run installer     # générer l'installateur
+npm run tauri dev     # run in development mode
+npm run installer     # build the installer
 ```
 
-L'installateur est créé dans `src-tauri/target/release/bundle/`.
+The installer is created in `src-tauri/target/release/bundle/`.
 
-## Technologies
+## Built with
 
 [Tauri 2](https://tauri.app/) · Rust · JavaScript · [Three.js](https://threejs.org/) · [Vite](https://vite.dev/)

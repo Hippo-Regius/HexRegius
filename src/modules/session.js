@@ -1,4 +1,4 @@
-// Synchronisation avec le buffer Rust et protection des modifications non enregistrees.
+// Sync with the Rust buffer and protection of unsaved edits.
 
 import { invoke } from '@tauri-apps/api/core';
 import { ask } from '@tauri-apps/plugin-dialog';
@@ -6,11 +6,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { state } from './state.js';
 
 // ----------------------------------------------------------------------------
-// Synchronisation avec le buffer Rust.
-// L'interface (state.activeBytes) est la seule source de verite : edition,
-// annuler/retablir, remplacer et remplir se font uniquement ici. Le buffer
-// complet est envoye au Rust juste avant les operations qui le lisent
-// (sauvegarde, re-analyse, export).
+// Sync with the Rust buffer.
+// The UI (state.activeBytes) is the single source of truth: edit, undo/redo,
+// replace and fill only happen here. The full buffer is sent to Rust right
+// before the operations that read it
+// (save, re-analysis, export).
 // ----------------------------------------------------------------------------
 export async function pushBufferToRust() {
   if (!state.activeBytes.length) return;
@@ -29,7 +29,7 @@ export async function confirmDiscardEdits() {
   }
 }
 
-// Fermeture de la fenetre : meme confirmation que lors d'un changement de fichier.
+// Closing the window: same confirmation as when switching files.
 getCurrentWindow()
   .onCloseRequested(async (event) => {
     if (!(await confirmDiscardEdits())) event.preventDefault();

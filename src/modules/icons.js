@@ -1,4 +1,4 @@
-// Icones Lucide (remplace les <i data-lucide> par des SVG). Importe en premier.
+// Lucide icons (replaces <i data-lucide> with SVGs). Imported first.
 
 import { createIcons, icons } from 'lucide';
 

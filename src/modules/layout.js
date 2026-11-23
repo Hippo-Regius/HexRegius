@@ -1,13 +1,13 @@
-// Disposition de l'espace de travail :
-// - rail d'icones a gauche : chaque bouton ouvre / ferme son volet (un seul a la fois) ;
-// - 4 dispositions au choix (selecteur a droite des onglets) :
-//     tabs   : une vue a la fois (onglets Hex / 2D / 3D) ;
-//     side   : Hex + 2D ou Hex + 3D cote a cote ;
-//     bottom : Hex ou 3D en haut, 2D en bas sur toute la largeur de la fenetre ;
-//     full   : Hex + 3D en haut, 2D en bas sur toute la largeur ;
-//   les bordures entre zones se deplacent a la souris (Split.js) ;
-// - petits menus ⚙ (popovers) des barres d'outils 2D / 3D.
-// La disposition choisie est memorisee d'une session a l'autre.
+// Workspace layout:
+// - icon rail on the left: each button opens / closes its panel (one at a time);
+// - 4 layouts to choose from (selector to the right of the tabs):
+//     tabs   : one view at a time (Hex / 2D / 3D tabs);
+//     side   : Hex + 2D or Hex + 3D side by side;
+//     bottom : Hex or 3D on top, 2D at the bottom across the full window width;
+//     full   : Hex + 3D on top, 2D at the bottom across the full width;
+//   the borders between zones can be dragged with the mouse (Split.js);
+// - small ⚙ menus (popovers) in the 2D / 3D toolbars.
+// The chosen layout is remembered from one session to the next.
 
 import Split from 'split.js';
 import { state } from './state.js';
@@ -19,24 +19,24 @@ const VIEW_IDS = ['pane-hex', 'pane-2d', 'pane-3d'];
 const MODES = ['tabs', 'side', 'bottom', 'full'];
 const LAYOUT_KEY = 'hexregius.layout';
 
-// Version de la disposition par defaut : quand elle change, les dispositions
-// memorisees reprennent une fois la nouvelle disposition par defaut.
+// Default layout version: when it changes, saved layouts switch once to the
+// new default layout.
 const LAYOUT_VERSION = 2;
 
 const layout = {
   v: LAYOUT_VERSION,
-  // Par defaut : Hex en haut, courbe 2D en bas, liste a gauche (la 3D s'ouvre
-  // quand on choisit une carto).
+  // Default: Hex on top, 2D curve at the bottom, list on the left (the 3D opens
+  // when a map is chosen).
   mode: 'bottom',
-  view: 'pane-hex', // onglet actif (dispositions tabs / side)
-  secondary: 'pane-2d', // vue a cote du Hex (disposition side)
-  topView: 'pane-hex', // vue du haut (disposition bottom) : Hex ou 3D
+  view: 'pane-hex', // active tab (tabs / side layouts)
+  secondary: 'pane-2d', // view next to Hex (side layout)
+  topView: 'pane-hex', // top view (bottom layout): Hex or 3D
   drawerOpen: true,
-  side: 'side-maps', // contenu du volet lateral
-  sizesSide: [55, 45], // largeurs Hex | 2D-3D (side)
-  sizesFull: [55, 45], // largeurs Hex | 3D (full)
-  sizesDock: [66, 34], // hauteurs haut | 2D en bas (bottom / full)
-  drawerWidth: 330, // largeur du volet lateral (bord deplacable)
+  side: 'side-maps', // side panel content
+  sizesSide: [55, 45], // widths Hex | 2D-3D (side)
+  sizesFull: [55, 45], // widths Hex | 3D (full)
+  sizesDock: [66, 34], // heights top | 2D at the bottom (bottom / full)
+  drawerWidth: 330, // side panel width (draggable edge)
 };
 
 const DRAWER_MIN = 260;
@@ -44,19 +44,19 @@ const DRAWER_MAX = 560;
 
 try {
   const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}');
-  // Ancien format : { split: true, splitSizes } -> disposition "side".
+  // Old format: { split: true, splitSizes } -> "side" layout.
   if (saved.split && !saved.mode) saved.mode = 'side';
   if (Array.isArray(saved.splitSizes) && !saved.sizesSide) saved.sizesSide = saved.splitSizes;
   delete saved.split;
   delete saved.splitSizes;
   if (saved.v !== LAYOUT_VERSION) {
-    // Ancienne disposition par defaut : on garde les tailles, pas la disposition.
+    // Old default layout: keep the sizes, not the layout.
     for (const k of ['mode', 'view', 'topView', 'drawerOpen', 'side']) delete saved[k];
     saved.v = LAYOUT_VERSION;
   }
   Object.assign(layout, saved);
 } catch {
-  /* disposition par defaut */
+  /* default layout */
 }
 if (!MODES.includes(layout.mode)) layout.mode = 'bottom';
 if (!VIEW_IDS.includes(layout.view)) layout.view = 'pane-hex';
@@ -67,12 +67,12 @@ function saveLayout() {
   try {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
   } catch {
-    /* stockage indisponible : la disposition ne sera simplement pas memorisee */
+    /* storage unavailable: the layout simply won't be remembered */
   }
 }
 
-let hSplit = null; // bordure entre les deux vues du haut
-let vSplit = null; // bordure entre le haut et la 2D en bas
+let hSplit = null; // border between the two top views
+let vSplit = null; // border between the top and the 2D at the bottom
 let resizeRaf = null;
 
 function notifyCanvasResize() {
@@ -87,7 +87,7 @@ function notifyCanvasResize() {
 
 const is2DDocked = () => layout.mode === 'bottom' || layout.mode === 'full';
 
-/** Vues visibles selon la disposition. */
+/** Views visible for the current layout. */
 function visibleViews() {
   switch (layout.mode) {
     case 'side':
@@ -109,7 +109,7 @@ function makeSplit(selectors, sizes, direction, minSize, onSizes) {
       direction,
       gutterSize: 8,
       snapOffset: 0,
-      // flex-basis au lieu de width / height : les zones sont des elements flex.
+      // flex-basis instead of width / height: the zones are flex items.
       elementStyle: (dim, size, gutterSize) => ({ 'flex-basis': `calc(${size}% - ${gutterSize}px)` }),
       gutterStyle: (dim, gutterSize) => ({ 'flex-basis': `${gutterSize}px` }),
       onDrag: notifyCanvasResize,
@@ -125,7 +125,7 @@ function makeSplit(selectors, sizes, direction, minSize, onSizes) {
   }
 }
 
-/** Applique la disposition courante (vues, volet, onglets, bordures, boucle 3D). */
+/** Applies the current layout (views, panel, tabs, borders, 3D loop). */
 export function rebuildFluidSplit() {
   hSplit?.destroy();
   vSplit?.destroy();
@@ -134,7 +134,7 @@ export function rebuildFluidSplit() {
   const shown = visibleViews();
   VIEW_IDS.forEach((id) => document.getElementById(id)?.classList.toggle('hidden-pane', !shown.includes(id)));
 
-  // La vue 2D change de place : dans la rangee du haut, ou en bas sur toute la largeur.
+  // The 2D view moves: into the top row, or at the bottom across the full width.
   const views = document.getElementById('split-root');
   const dock = document.getElementById('dock-bottom');
   const pane2d = document.getElementById('pane-2d');
@@ -147,20 +147,20 @@ export function rebuildFluidSplit() {
   dock?.classList.toggle('hidden', !docked);
   document.getElementById('stage-column')?.classList.toggle('is-docked', docked);
 
-  // Bordure entre les deux vues du haut (side / full).
+  // Border between the two top views (side / full).
   const top = shown.filter((id) => !(docked && id === 'pane-2d'));
   views?.classList.toggle('is-split', top.length === 2);
   if (top.length === 2) {
     const key = layout.mode === 'full' ? 'sizesFull' : 'sizesSide';
     hSplit = makeSplit(top.map((id) => `#${id}`), layout[key], 'horizontal', 280, (sz) => (layout[key] = sz));
   }
-  // Bordure entre le haut et la 2D en bas (bottom / full). La 2D occupe toute la
-  // largeur de la zone de travail ; la barre laterale garde toute la hauteur.
+  // Border between the top and the 2D at the bottom (bottom / full). The 2D spans
+  // the full width of the work area; the sidebar keeps the full height.
   if (docked) {
     vSplit = makeSplit(['#stage', '#dock-bottom'], layout.sizesDock, 'vertical', [220, 230], (sz) => (layout.sizesDock = sz));
   }
 
-  // Onglets et selecteur de disposition
+  // Tabs and layout selector
   document.querySelector('.view-tab-group')?.classList.toggle('hidden', layout.mode === 'full');
   const activeTab = layout.mode === 'bottom' ? layout.topView : layout.view;
   document.querySelectorAll('.view-tab').forEach((tab) => {
@@ -171,7 +171,7 @@ export function rebuildFluidSplit() {
   });
   document.querySelectorAll('.layout-btn').forEach((b) => b.classList.toggle('active', b.dataset.layout === layout.mode));
 
-  // Volet lateral (largeur memorisee, bord deplacable visible quand il est ouvert)
+  // Side panel (remembered width, draggable edge visible when it is open)
   applyDrawerWidth();
   document.getElementById('pane-sidebar')?.classList.toggle('open', layout.drawerOpen);
   document.getElementById('drawer-resizer')?.classList.toggle('hidden', !layout.drawerOpen);
@@ -180,7 +180,7 @@ export function rebuildFluidSplit() {
     b.classList.toggle('active', layout.drawerOpen && b.dataset.side === layout.side);
   });
 
-  // Boucle de rendu 3D : uniquement quand la vue 3D est affichee.
+  // 3D render loop: only while the 3D view is visible.
   if (shown.includes('pane-3d')) {
     start3DLoop();
     if (state.has3d) setTimeout(render3DMap, 60);
@@ -192,7 +192,7 @@ export function rebuildFluidSplit() {
   notifyCanvasResize();
 }
 
-/** Change de disposition ('tabs' | 'side' | 'bottom' | 'full'). */
+/** Switches layout ('tabs' | 'side' | 'bottom' | 'full'). */
 export function setLayoutMode(mode) {
   if (!MODES.includes(mode)) return;
   layout.mode = mode;
@@ -201,12 +201,12 @@ export function setLayoutMode(mode) {
   rebuildFluidSplit();
 }
 
-/** Affiche une vue (onglet), selon la disposition courante. */
+/** Shows a view (tab), according to the current layout. */
 export function showView(viewId) {
   if (!VIEW_IDS.includes(viewId)) return;
-  if (layout.mode === 'full') return; // tout est deja visible
+  if (layout.mode === 'full') return; // everything is already visible
   if (layout.mode === 'bottom') {
-    if (viewId === 'pane-2d') return; // la 2D est toujours en bas
+    if (viewId === 'pane-2d') return; // the 2D is always at the bottom
     layout.topView = viewId;
   } else {
     layout.view = viewId;
@@ -216,9 +216,9 @@ export function showView(viewId) {
 }
 
 /**
- * Compatibilite avec le reste du code :
- * - 'pane-sidebar' ouvre le volet lateral ;
- * - 'pane-hex' / 'pane-2d' / 'pane-3d' affichent la vue si elle n'est pas deja visible.
+ * Compatibility with the rest of the code:
+ * - 'pane-sidebar' opens the side panel;
+ * - 'pane-hex' / 'pane-2d' / 'pane-3d' show the view if it is not already visible.
  */
 export function ensurePaneVisible(paneId) {
   if (paneId === 'pane-sidebar') {
@@ -232,14 +232,14 @@ export function ensurePaneVisible(paneId) {
   showView(paneId);
 }
 
-/** Ouvre le volet lateral sur un contenu precis (ex. 'side-ecu'). */
+/** Opens the side panel on a given content (e.g. 'side-ecu'). */
 export function openSidePanel(sideId) {
   layout.side = sideId;
   layout.drawerOpen = true;
   rebuildFluidSplit();
 }
 
-/** Bouton du rail : ouvre ce contenu, ou referme le volet s'il est deja affiche. */
+/** Rail button: opens this content, or closes the panel if it is already shown. */
 export function toggleSidePanel(sideId) {
   if (layout.drawerOpen && layout.side === sideId) layout.drawerOpen = false;
   else {
@@ -261,7 +261,7 @@ document.querySelectorAll('.layout-btn').forEach((btn) => {
   btn.addEventListener('click', () => setLayoutMode(btn.dataset.layout));
 });
 
-// --- Largeur du volet lateral (bord deplacable, comme dans VS Code) -------------
+// --- Side panel width (draggable edge, as in VS Code) ---------------------------
 function applyDrawerWidth() {
   layout.drawerWidth = Math.max(DRAWER_MIN, Math.min(DRAWER_MAX, Number(layout.drawerWidth) || 330));
   document.getElementById('workspace')?.style.setProperty('--drawer-w', `${layout.drawerWidth}px`);
@@ -293,7 +293,7 @@ resizer?.addEventListener('mousedown', (e) => {
   window.addEventListener('mouseup', onUp);
 });
 
-// Double-clic sur le bord : largeur par defaut.
+// Double-click on the edge: default width.
 resizer?.addEventListener('dblclick', () => {
   layout.drawerWidth = 330;
   applyDrawerWidth();
@@ -301,7 +301,7 @@ resizer?.addEventListener('dblclick', () => {
   notifyCanvasResize();
 });
 
-// Le volet qui s'ouvre / se ferme ou la fenetre qui change de taille : on redessine.
+// The panel opening / closing or the window being resized: redraw.
 if (typeof ResizeObserver !== 'undefined') {
   const observer = new ResizeObserver(() => notifyCanvasResize());
   ['split-root', 'dock-bottom'].forEach((id) => {
@@ -310,14 +310,14 @@ if (typeof ResizeObserver !== 'undefined') {
   });
 }
 
-// Compteurs du rail : caches quand ils valent 0 (moins de bruit visuel).
+// Rail counters: hidden when they are 0 (less visual noise).
 document.querySelectorAll('.rail-btn .badge').forEach((badge) => {
   const sync = () => badge.toggleAttribute('data-zero', badge.textContent.trim() === '0');
   sync();
   new MutationObserver(sync).observe(badge, { childList: true, characterData: true, subtree: true });
 });
 
-// --- Popovers (menus ⚙) -------------------------------------------------------
+// --- Popovers (⚙ menus) -------------------------------------------------------
 function closePopovers(except = null) {
   document.querySelectorAll('.popover').forEach((p) => {
     if (p !== except) p.classList.add('hidden');

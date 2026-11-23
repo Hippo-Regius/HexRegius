@@ -1,16 +1,16 @@
-// Point d'entree de l'interface HexRegius.
+// Entry point of the HexRegius UI.
 //
-// Chaque module enregistre ses propres gestionnaires d'evenements a l'import.
-// L'ordre ci-dessous reprend l'ordre de l'ancien main.js monolithique.
+// Each module registers its own event handlers when imported.
+// The order below follows the order of the old monolithic main.js.
 //
-//   state.js        etat global          hex-view.js   editeur hex (affichage, curseur, selection)
-//   utils.js        formatage            edits.js      modification des octets, annuler / retablir
-//   session.js      sync Rust, fermeture clipboard.js  copier / coller
-//   layout.js       panneaux, onglets    hex-tools.js  aller a, rechercher, remplacer, remplir
-//   shortcuts.js    raccourcis globaux   view2d.js     vue 2D, minimap, navigation des diffs
-//   files.js        charger / enregistrer view3d.js    vue 3D des cartographies
-//   ecu.js          identification ECU   explorer.js   blocs et cartographies (barre laterale)
-//   bookmarks.js    signets              home.js       accueil, fichiers recents, glisser-deposer
+//   state.js        global state          hex-view.js   hex editor (display, cursor, selection)
+//   utils.js        formatting            edits.js      byte edits, undo / redo
+//   session.js      Rust sync, closing    clipboard.js  copy / paste
+//   layout.js       panels, tabs          hex-tools.js  go to, find, replace, fill
+//   shortcuts.js    global shortcuts      view2d.js     2D view, minimap, diff navigation
+//   files.js        load / save           view3d.js     3D map view
+//   ecu.js          ECU identification    explorer.js   blocks and maps (sidebar)
+//   bookmarks.js    bookmarks             home.js       home screen, recent files, drag & drop
 
 import './modules/icons.js';
 import './modules/session.js';

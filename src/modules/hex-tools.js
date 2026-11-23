@@ -1,4 +1,4 @@
-// Outils de l'editeur hex : aller a, rechercher / remplacer, remplir.
+// Hex editor tools: go to, find / replace, fill.
 
 import { state } from './state.js';
 import { toggleSidePanel } from './layout.js';
@@ -17,15 +17,15 @@ function jumpToInputOffset() {
   }
 }
 
-/** Lit un offset tape dans la base choisie ; le prefixe 0x force toujours l'hexadecimal. */
+/** Reads an offset typed in the chosen base; the 0x prefix always forces hexadecimal. */
 function parseOffset(raw, radix) {
   const t = String(raw).trim();
   if (/^0x/i.test(t)) return parseInt(t.slice(2), 16);
   return radix === 'dec' ? parseInt(t, 10) : parseInt(t, 16);
 }
 
-// Selecteur Hex / Dec : base d'affichage des offsets (colonne d'adresses,
-// indicateur, champ "Go to offset"). Le choix est memorise.
+// Hex / Dec selector: offset display base (address column, indicator,
+// "Go to offset" field). The choice is remembered.
 const RADIX_KEY = 'hexregius.offsetRadix';
 const radixSelect = document.getElementById('hex-goto-radix');
 const gotoInput = document.getElementById('hex-goto-input');
@@ -36,7 +36,7 @@ function applyOffsetRadix(radix, convertInput) {
   if (radixSelect) radixSelect.value = state.offsetRadix;
   if (gotoInput) {
     gotoInput.placeholder = state.offsetRadix === 'dec' ? 'Go to offset (dec)...' : 'Go to offset (hex)...';
-    // Une valeur deja tapee est convertie dans la nouvelle base.
+    // A value already typed is converted to the new base.
     const typed = gotoInput.value.trim();
     if (convertInput && typed && prev !== state.offsetRadix) {
       const v = parseOffset(typed, prev);
@@ -46,7 +46,7 @@ function applyOffsetRadix(radix, convertInput) {
   try {
     localStorage.setItem(RADIX_KEY, state.offsetRadix);
   } catch {
-    /* stockage indisponible */
+    /* storage unavailable */
   }
   refreshOffsetRadix();
 }
@@ -152,8 +152,8 @@ function runFind() {
   }
 }
 
-// La recherche parcourt tout le fichier : on attend une courte pause dans la
-// frappe au lieu de relancer un scan complet a chaque caractere.
+// The search scans the whole file: wait for a short pause in typing
+// instead of running a full scan on every character.
 let findDebounceTimer = null;
 document.getElementById('hex-find-input')?.addEventListener('input', () => {
   clearTimeout(findDebounceTimer);
@@ -194,8 +194,8 @@ document.getElementById('btn-hex-replace')?.addEventListener('click', () => {
   const idx = state.findMatchIdx >= 0 ? state.findMatchIdx : 0;
   const startOff = state.findMatches[idx];
 
-  // Les resultats peuvent etre perimes (octet modifie, annuler/retablir depuis la
-  // recherche) : on verifie que le motif est toujours present avant de remplacer.
+  // Results may be stale (byte modified, undo/redo since the search):
+  // check that the pattern is still there before replacing.
   const stillMatches =
     startOff + findPat.length <= state.activeBytes.length &&
     findPat.every((b, j) => state.activeBytes[startOff + j] === b);
@@ -274,8 +274,8 @@ document.getElementById('btn-hex-fill')?.addEventListener('click', () => {
     setStatus('Fill: invalid offset or byte value (hex expected)', 'error');
     return;
   }
-  // Une valeur > 0xFF etait tronquee dans l'affichage mais refusee par le Rust :
-  // l'ecran et le fichier enregistre ne correspondaient plus.
+  // A value > 0xFF used to be truncated on screen but rejected by Rust:
+  // the screen and the saved file no longer matched.
   if (byteVal < 0 || byteVal > 0xff) {
     setStatus('Fill: byte value must be between 00 and FF', 'error');
     return;

@@ -1,4 +1,4 @@
-// Etat global de l'interface et constantes de l'editeur hex.
+// Global UI state and hex editor constants.
 
 export const BYTES_PER_ROW = 16;
 export const HEX_ROW_HEIGHT = 24;
@@ -13,11 +13,11 @@ export const state = {
   baseBytes: new Uint8Array(0),
   activeBytes: new Uint8Array(0),
   originalActiveBytes: new Uint8Array(0),
-  // Nombre d'octets differents de originalActiveBytes (maintenu par writeByte).
-  // Les octets modifies / differents ne sont plus stockes dans des Set : on
-  // compare directement les buffers (aucune memoire en plus, meme si tout differe).
+  // Number of bytes that differ from originalActiveBytes (kept up to date by writeByte).
+  // Modified / differing bytes are no longer stored in Sets: the buffers are
+  // compared directly (no extra memory, even if everything differs).
   editedCount: 0,
-  // Debut de la selection hex (null = pas de selection). Fin = cursorOffset.
+  // Start of the hex selection (null = no selection). End = cursorOffset.
   selAnchor: null,
   undoStack: [],
   redoStack: [],
@@ -55,15 +55,15 @@ export const state = {
     label: '',
   },
 
-  // Auparavant creees au fil de l'eau dans le code : declarees ici pour que
-  // tout l'etat de l'interface soit visible au meme endroit.
-  offsetRadix: 'hex', // base d'affichage des offsets dans l'editeur hex : 'hex' ou 'dec'
-  analyzing: false, // analyse en cours (boutons de chargement desactives)
-  copySource: 'f2', // fichier copie par Ctrl+C en mode comparaison ('f1' ou 'f2')
-  bookmarkKeys: null, // cles de stockage des signets du fichier charge
-  has3d: false, // une surface 3D a deja ete construite
-  userPicked3DZMode: false, // l'utilisateur a choisi lui-meme le mode Z de la 3D
-  view3dFitKey: null, // dimensions de la derniere surface cadree par la camera
-  refresh3dTimer: null, // rafraichissement 3D differe apres une edition
-  zScaleTimer: null, // rafraichissement 3D differe pendant le reglage de hauteur
+  // Previously created on the fly throughout the code: declared here so that
+  // the whole UI state is visible in one place.
+  offsetRadix: 'hex', // offset display base in the hex editor: 'hex' or 'dec'
+  analyzing: false, // analysis in progress (load buttons disabled)
+  copySource: 'f2', // file copied by Ctrl+C in compare mode ('f1' or 'f2')
+  bookmarkKeys: null, // storage keys of the loaded file's bookmarks
+  has3d: false, // a 3D surface has already been built
+  userPicked3DZMode: false, // the user picked the 3D Z mode themselves
+  view3dFitKey: null, // dimensions of the last surface framed by the camera
+  refresh3dTimer: null, // delayed 3D refresh after an edit
+  zScaleTimer: null, // delayed 3D refresh while adjusting the height
 };

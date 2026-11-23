@@ -1,14 +1,14 @@
-// Signets, enregistres par fichier dans le stockage local.
+// Bookmarks, saved per file in local storage.
 
 import { state } from './state.js';
 import { escapeHtml, fmtHex, setStatus } from './utils.js';
 import { setCursorOffset } from './hex-view.js';
 
-// --- Signets enregistres par fichier (stockage local de l'app) ---------------
-// Chaque liste est enregistree sous deux cles : le chemin du Fichier 1 (garde
-// les signets apres enregistrement des modifications au meme endroit) et une
-// empreinte du contenu charge (garde les signets si le fichier est deplace /
-// renomme). Au chargement, on prend la premiere cle trouvee.
+// --- Bookmarks saved per file (app local storage) ----------------------------
+// Each list is saved under two keys: the File 1 path (keeps the bookmarks
+// after saving the edits to the same place) and a fingerprint of the loaded
+// content (keeps the bookmarks if the file is moved / renamed). On load,
+// the first key found wins.
 const BOOKMARK_PREFIX = 'hexregius.bookmarks.';
 const BOOKMARK_MAX_FILES = 300;
 
@@ -60,7 +60,7 @@ function saveBookmarks() {
   }
 }
 
-/** Garde au plus BOOKMARK_MAX_FILES listes (les plus anciennes sont oubliees). */
+/** Keeps at most BOOKMARK_MAX_FILES lists (the oldest are forgotten). */
 function pruneOldBookmarks() {
   const entries = [];
   for (let i = 0; i < localStorage.length; i++) {
@@ -70,7 +70,7 @@ function pruneOldBookmarks() {
     try {
       updated = JSON.parse(localStorage.getItem(key))?.updated || 0;
     } catch {
-      /* entree illisible : supprimee en premier */
+      /* unreadable entry: removed first */
     }
     entries.push({ key, updated });
   }
