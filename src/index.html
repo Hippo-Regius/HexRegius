@@ -182,7 +182,7 @@
           <div id="side-maps" class="side-pane">
             <div class="drawer-head"><h3 id="maps-title">Detected maps</h3></div>
             <div class="drawer-tools">
-              <input type="text" id="map-search" class="field" placeholder="Filter: offset, 16x16..." />
+              <input type="text" id="map-search" class="field" placeholder="Filter: name, offset, 16x16..." />
               <div class="seg-group map-kind-group" id="map-kind-group" title="Detected = header found or smooth surface · Potential = guessed shape or irregular surface">
                 <button type="button" class="seg-btn active" data-kind="all">All <span id="map-count-all">0</span></button>
                 <button type="button" class="seg-btn" data-kind="detected">Detected <span id="map-count-detected">0</span></button>
@@ -448,6 +448,34 @@
                 </div>
 
                 <div class="toolbar-spacer"></div>
+
+                <div class="popover-anchor">
+                  <button type="button" id="btn-map-define" class="btn btn-soft" data-popover-toggle="pop-mapdef" disabled title="Name this map and set its factor and unit (real values instead of raw)">
+                    <i data-lucide="tag"></i><span id="map-define-label">Define</span>
+                  </button>
+                  <div class="popover popover-wide hidden" id="pop-mapdef">
+                    <div class="popover-title">Map definition <span class="muted" id="mapdef-offset"></span></div>
+                    <div class="mapdef-grid">
+                      <label for="mapdef-name">Name</label>
+                      <input type="text" id="mapdef-name" class="field" maxlength="80" placeholder="e.g. Torque limiter" />
+                      <label for="mapdef-preset">Preset</label>
+                      <select id="mapdef-preset" class="field"></select>
+                      <label for="mapdef-factor">Factor</label>
+                      <input type="text" id="mapdef-factor" class="field" value="1" />
+                      <label for="mapdef-add">Offset</label>
+                      <input type="text" id="mapdef-add" class="field" value="0" />
+                      <label for="mapdef-unit">Unit</label>
+                      <input type="text" id="mapdef-unit" class="field" maxlength="16" placeholder="Nm, mg/st, °…" />
+                      <label for="mapdef-dec">Decimals</label>
+                      <input type="number" id="mapdef-dec" class="field" min="0" max="6" value="0" />
+                    </div>
+                    <p class="drawer-hint">Real value = raw × factor + offset. Presets are common Bosch scalings: check them against known values of your file.</p>
+                    <div class="mapdef-actions">
+                      <button type="button" id="btn-mapdef-clear" class="btn btn-ghost">Reset</button>
+                      <button type="button" id="btn-mapdef-save" class="btn btn-gradient">Save</button>
+                    </div>
+                  </div>
+                </div>
 
                 <button type="button" id="btn-reset-3d" class="btn btn-soft btn-icon only-3d" title="Reset camera"><i data-lucide="rotate-ccw"></i></button>
                 <div class="popover-anchor only-3d">

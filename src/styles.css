@@ -2455,3 +2455,38 @@ body.no-file .data-inspector {
 .map-table-status strong {
   color: var(--text);
 }
+
+/* Map definition popover (name, factor, unit; see map-defs.js) */
+.popover.popover-wide {
+  width: 300px;
+}
+.mapdef-grid {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  align-items: center;
+  gap: 8px 10px;
+  font-size: 12px;
+}
+.mapdef-grid label {
+  color: var(--text-muted);
+}
+.mapdef-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+#map-define-label {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-card .map-name {
+  color: var(--text);
+  font-weight: 700;
+}
+.mt-title {
+  padding: 6px 12px 0;
+  font-size: 12px;
+  font-weight: 700;
+}

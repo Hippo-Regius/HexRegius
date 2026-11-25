@@ -21,8 +21,13 @@ function fnv1a32(bytes) {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
+/** Storage keys of a file: by path, then by content fingerprint (also used by map-defs.js). */
+export function fileStorageKeys(prefix, path, bytes) {
+  return [`${prefix}path:${String(path || '').toLowerCase()}`, `${prefix}hash:${bytes.length}:${fnv1a32(bytes)}`];
+}
+
 function bookmarkKeysFor(path, bytes) {
-  return [`${BOOKMARK_PREFIX}path:${String(path || '').toLowerCase()}`, `${BOOKMARK_PREFIX}hash:${bytes.length}:${fnv1a32(bytes)}`];
+  return fileStorageKeys(BOOKMARK_PREFIX, path, bytes);
 }
 
 export function loadBookmarksForFile(path, bytes) {

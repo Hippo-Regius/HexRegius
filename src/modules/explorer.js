@@ -6,6 +6,7 @@ import { ensurePaneVisible } from './layout.js';
 import { setCursorOffset } from './hex-view.js';
 import { render2DMinimap, render2DView } from './view2d.js';
 import { follow3DToDiff, render3DMap } from './view3d.js';
+import { defTitle, getMapDef } from './map-defs.js';
 
 export function renderBlocksTable() {
   const tbody = document.getElementById('blocks-tbody');
@@ -81,7 +82,8 @@ function getFilteredMaps() {
       if (!q) return true;
       const offStr = fmtHex(m.offset).toLowerCase();
       const dimStr = `${m.rows}x${m.cols}`;
-      return offStr.includes(q) || dimStr.includes(q) || (m.label || '').toLowerCase().includes(q);
+      const name = defTitle(getMapDef(m.offset)).toLowerCase();
+      return offStr.includes(q) || dimStr.includes(q) || name.includes(q) || (m.label || '').toLowerCase().includes(q);
     });
 }
 
@@ -115,6 +117,8 @@ export function renderMapCards() {
       const isAct = m._origIdx === state.selectedMapIdx;
       const kind = mapKind(m);
       const score = Number.isFinite(m.map_score) && m.map_score > 0 ? `${Math.round(m.map_score)}%` : '';
+      const def = getMapDef(m.offset);
+      const kindLabel = m.label || (kind === 'potential' ? 'Potential map' : 'Detected map');
       return `<div class="map-card ${kind} ${isAct ? 'active' : ''}" data-map-idx="${m._origIdx}">
         <div class="map-card-top">
           <span class="cyan">${fmtHex(m.offset)}</span>
@@ -122,7 +126,7 @@ export function renderMapCards() {
         </div>
         <div class="map-card-sub">
           <span class="map-kind ${kind}" title="${mapTooltip(m, score)}">
-            ${escapeHtml(m.label || (kind === 'potential' ? 'Potential map' : 'Detected map'))}${score ? ` · ${score}` : ''}
+            ${def ? `<span class="map-name">${escapeHtml(defTitle(def))}</span>` : `${escapeHtml(kindLabel)}${score ? ` · ${score}` : ''}`}
           </span>
           <span>${compare && m.changed_bytes ? `<span class="pink" title="Bytes changed between File 1 and File 2${m.max_diff_pct ? ` — max ${m.max_diff_pct}%` : ''}">Δ ${m.changed_bytes} B</span> · ` : ''}${m.length} B</span>
         </div>

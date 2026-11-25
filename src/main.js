@@ -12,6 +12,7 @@
 //   ecu.js          ECU identification    explorer.js   blocks and maps (sidebar)
 //   bookmarks.js    bookmarks             home.js       home screen, recent files, drag & drop
 //   map-table.js    map values as an editable table ("Table" mode of the 3D pane)
+//   map-defs.js     map names, factor / offset / unit (saved per file)
 
 import './modules/icons.js';
 import './modules/session.js';
@@ -29,6 +30,7 @@ import './modules/hex-tools.js';
 import './modules/view2d.js';
 import './modules/view3d.js';
 import './modules/map-table.js';
+import './modules/map-defs.js';
 import './modules/home.js';
 
 rebuildFluidSplit();

@@ -7,14 +7,16 @@
 //   or the keyboard (arrows, Shift+arrows, Ctrl+A);
 // - operations on the selection: + %, + value, = value, × factor, smoothing,
 //   +/- keys to step by 1. Each operation is a single undo step (Ctrl+Z).
-// Values are raw (no factor): a percentage works the same on raw values.
+// Values are shown and edited as real values when the zone has a definition
+// (factor / offset / unit, see map-defs.js), raw values otherwise.
 
 import { state } from './state.js';
-import { fmtHex, isTextInput, setStatus } from './utils.js';
+import { escapeHtml, fmtHex, isTextInput, setStatus } from './utils.js';
 import { renderHexViewport, setCursorOffset } from './hex-view.js';
 import { isEditedAt, writeBytesAt } from './edits.js';
 import { readSampleValue, render2DView } from './view2d.js';
 import { render3DMap, start3DLoop, stop3DLoop } from './view3d.js';
+import { defTitle, fmtPhys, getMapDef, toPhys, toRaw } from './map-defs.js';
 
 const VIEW_KEY = 'hexregius.mapView';
 const MAX_ROWS = 256;
@@ -195,19 +197,22 @@ export function renderMapTable() {
   }
   const signed = !!signedEl?.checked;
   const show = showEl?.value || 'f2';
+  const def = getMapDef(g.base);
 
   const n = g.rows * g.cols;
-  const cur = new Array(n);
+  const cur = new Array(n); // raw values (what is written)
   const orig = new Array(n);
-  const shown = new Array(n);
+  const shown = new Array(n); // real values (or Δ %)
   let min = Infinity;
   let max = -Infinity;
   for (let i = 0; i < n; i++) {
     cur[i] = valueAt(state.activeBytes, g, i, signed);
     orig[i] = compare ? valueAt(state.baseBytes, g, i, signed) : cur[i];
-    if (show === 'f1') shown[i] = orig[i];
-    else if (show === 'pct') shown[i] = orig[i] ? ((cur[i] - orig[i]) / Math.abs(orig[i])) * 100 : 0;
-    else shown[i] = cur[i];
+    const pCur = cur[i] === null ? null : toPhys(cur[i], def);
+    const pOrig = orig[i] === null ? null : toPhys(orig[i], def);
+    if (show === 'f1') shown[i] = pOrig;
+    else if (show === 'pct') shown[i] = pOrig ? ((pCur - pOrig) / Math.abs(pOrig)) * 100 : 0;
+    else shown[i] = pCur;
     if (shown[i] !== null && Number.isFinite(shown[i])) {
       if (shown[i] < min) min = shown[i];
       if (shown[i] > max) max = shown[i];
@@ -220,7 +225,9 @@ export function renderMapTable() {
   const colAxis = mapShape ? readAxis(g, g.map.col_axis, g.cols) : null;
   const rowAxis = mapShape ? readAxis(g, g.map.row_axis, g.rows) : null;
 
-  const parts = ['<table class="mt"><thead><tr><th class="mt-corner" title="Select all (Ctrl+A)">', colAxis || rowAxis ? 'Y \\ X' : '#', '</th>'];
+  const parts = [];
+  if (def) parts.push(`<div class="mt-title">${escapeHtml(defTitle(def))}</div>`);
+  parts.push('<table class="mt"><thead><tr><th class="mt-corner" title="Select all (Ctrl+A)">', colAxis || rowAxis ? 'Y \\ X' : '#', '</th>');
   for (let c = 0; c < g.cols; c++) {
     parts.push(`<th class="mt-col${colAxis ? ' axis' : ''}" data-col="${c}">${colAxis ? colAxis[c] : c}</th>`);
   }
@@ -236,7 +243,7 @@ export function renderMapTable() {
       if (edited) cls += ' ed';
       if (compare && cur[i] !== orig[i]) cls += ' df';
       const v = shown[i];
-      const text = v === null ? '—' : show === 'pct' ? fmtPct(v) : String(v);
+      const text = v === null ? '—' : show === 'pct' ? fmtPct(v) : fmtPhys(v, def);
       // background-color only: the selection layer (background-image, see CSS) stays visible.
       const bg = v === null ? '' : ` style="background-color:${heatColor((v - min) / span)}"`;
       parts.push(`<td class="${cls.trim()}" data-i="${i}"${bg}>${text}</td>`);
@@ -249,6 +256,7 @@ export function renderMapTable() {
   grid.cur = cur;
   grid.orig = orig;
   grid.signed = signed;
+  grid.def = def;
   paintSelection();
 }
 
@@ -309,13 +317,15 @@ function updateStatus() {
   let mx = -Infinity;
   let sum = 0;
   for (const i of idx) {
-    const v = g.cur[i] ?? 0;
+    const v = toPhys(g.cur[i] ?? 0, g.def);
     mn = Math.min(mn, v);
     mx = Math.max(mx, v);
     sum += v;
   }
   const s = selRect();
-  statusEl.innerHTML = `<span>${head}</span><span>Selection <strong>${s.r1 - s.r0 + 1}×${s.c1 - s.c0 + 1}</strong> (${idx.length})</span><span>min <strong>${mn}</strong> · max <strong>${mx}</strong> · avg <strong>${(sum / idx.length).toFixed(1)}</strong></span>`;
+  const unit = g.def?.unit ? ` ${escapeHtml(g.def.unit)}` : '';
+  const avgDef = { ...(g.def || {}), decimals: (g.def?.decimals ?? 0) + 1 };
+  statusEl.innerHTML = `<span>${head}</span><span>Selection <strong>${s.r1 - s.r0 + 1}×${s.c1 - s.c0 + 1}</strong> (${idx.length})</span><span>min <strong>${fmtPhys(mn, g.def)}</strong> · max <strong>${fmtPhys(mx, g.def)}</strong> · avg <strong>${fmtPhys(sum / idx.length, avgDef)}</strong>${unit}</span>`;
 }
 
 function setSelection(a, f, moveCursor = true) {
@@ -337,7 +347,6 @@ function cellPos(el) {
 // ---------------------------------------------------------------------------
 // Operations
 // ---------------------------------------------------------------------------
-
 
 /** Applies `compute(current value, index)` to the selected cells as one undo step. */
 function applyToSelection(compute, label) {
@@ -366,7 +375,7 @@ function applyToSelection(compute, label) {
   if (!batch.length) setStatus(`Table: no value changed (${cells} cell${cells > 1 ? 's' : ''})`, 'idle');
   else
     setStatus(
-      `Table: ${label} on ${cells} cell${cells > 1 ? 's' : ''}${clamped ? ` — ${clamped} clamped to ${lo}…${hi}` : ''}`,
+      `Table: ${label} on ${cells} cell${cells > 1 ? 's' : ''}${clamped ? ` — ${clamped} clamped to ${fmtPhys(toPhys(lo, g.def), g.def)}…${fmtPhys(toPhys(hi, g.def), g.def)}` : ''}`,
       'ready'
     );
 }
@@ -385,12 +394,15 @@ function applyOperation() {
     return;
   }
   const op = opEl?.value || 'pct';
-  const compute = {
+  const onReal = {
     pct: (v) => v * (1 + p / 100),
     add: (v) => v + p,
     set: () => p,
     mul: (v) => v * p,
   }[op];
+  // The operation works on real values (what the user reads), then back to raw.
+  const def = grid?.def;
+  const compute = (raw) => toRaw(onReal(toPhys(raw, def)), def);
   const signedP = p > 0 ? `+${p}` : String(p);
   const label = { pct: `${signedP} %`, add: signedP, set: `= ${p}`, mul: `× ${p}` }[op];
   applyToSelection(compute, label);

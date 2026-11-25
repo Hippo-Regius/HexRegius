@@ -9,6 +9,7 @@ import { selRange, setCursorOffset } from './hex-view.js';
 import { isEditedAt } from './edits.js';
 import { readSampleValue } from './view2d.js';
 import { isTableMode, renderMapTable } from './map-table.js';
+import { defTitle, fmtPhys, getMapDef, refreshDefineButton, toPhys } from './map-defs.js';
 
 let scene3d, camera3d, renderer3d, controls3d, mesh3d;
 let group3d = null;
@@ -68,10 +69,13 @@ function isChecked3D(id, fallback) {
   return el ? el.checked : fallback;
 }
 
+/** Definition (factor / unit) of the zone being drawn, see map-defs.js. */
+let def3d = null;
+
 function fmt3DValue(v, mode) {
   if (mode === 'diff_pct') return `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
-  if (mode === 'diff_abs') return `${v >= 0 ? '+' : ''}${Math.round(v)}`;
-  return String(Math.round(v));
+  if (mode === 'diff_abs') return `${v >= 0 ? '+' : ''}${fmtPhys(v, def3d)}`;
+  return fmtPhys(v, def3d);
 }
 
 function disposeObject3D(obj) {
@@ -390,18 +394,23 @@ function showTooltip3D(pick, clientX, clientY) {
   const off = baseOff + i * step;
   const a = v1[i];
   const b = v2[i];
-  const delta = b - a;
-  const pct = a !== 0 ? (delta / a) * 100 : 0;
   const hex = (v) => '0x' + Math.round(v).toString(16).toUpperCase().padStart(step * 2, '0');
+  // Real values (definition), raw in hex.
+  const pa = toPhys(a, def3d);
+  const pb = toPhys(b, def3d);
+  const delta = pb - pa;
+  const pct = pa !== 0 ? (delta / Math.abs(pa)) * 100 : 0;
+  const unit = def3d?.unit ? ` ${def3d.unit}` : '';
+  const val = (p) => `${fmtPhys(p, def3d)}${unit}`;
 
   const lines = [`<span class="cyan">${fmtHex(off)}</span> • R${pick.r} C${pick.c}`];
   if (state.isSingleMode) {
-    lines.push(`Val ${Math.round(b)} (${hex(b)})`);
-    if (a !== b) lines.push(`<span class="amber">Orig ${Math.round(a)} (${hex(a)})</span>`);
+    lines.push(`Val ${val(pb)} (${hex(b)})`);
+    if (a !== b) lines.push(`<span class="amber">Orig ${val(pa)} (${hex(a)})</span>`);
   } else {
-    lines.push(`F1 ${Math.round(a)} (${hex(a)})`);
-    lines.push(`<span class="amber">F2 ${Math.round(b)} (${hex(b)})</span>`);
-    lines.push(`Δ ${delta >= 0 ? '+' : ''}${Math.round(delta)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`);
+    lines.push(`F1 ${val(pa)} (${hex(a)})`);
+    lines.push(`<span class="amber">F2 ${val(pb)} (${hex(b)})</span>`);
+    lines.push(`Δ ${delta >= 0 ? '+' : ''}${fmtPhys(delta, def3d)}${unit} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`);
   }
   if (marks[i] === 2) lines.push('<span class="amber">edited</span>');
   tip.innerHTML = lines.join('<br>');
@@ -552,6 +561,7 @@ function init3DScene() {
 }
 
 export function render3DMap() {
+  refreshDefineButton();
   // Table mode: same zone, shown as an editable grid (map-table.js).
   if (isTableMode()) {
     state.has3d = true;
@@ -626,17 +636,21 @@ export function render3DMap() {
     else if (!state.isSingleMode && a !== b) marks[i] = 1;
   }
 
+  // Heights in real values when the zone has a definition (raw kept for the tooltip).
+  def3d = getMapDef(baseOff);
+  const p1 = def3d ? v1.map((v) => toPhys(v, def3d)) : v1;
+  const p2 = def3d ? v2.map((v) => toPhys(v, def3d)) : v2;
   const z = new Float64Array(n);
   let zGhost = null;
   for (let i = 0; i < n; i++) {
-    const a = v1[i];
-    const b = v2[i];
+    const a = p1[i];
+    const b = p2[i];
     if (zMode === 'file1') z[i] = a;
     else if (zMode === 'diff_abs') z[i] = b - a;
     else if (zMode === 'diff_pct') z[i] = a !== 0 ? ((b - a) / a) * 100 : 0;
     else z[i] = b;
   }
-  if (zMode === 'both') zGhost = v1;
+  if (zMode === 'both') zGhost = p1;
 
   let minZ = Infinity;
   let maxZ = -Infinity;
@@ -756,6 +770,7 @@ export function render3DMap() {
     const diffCount = marks.reduce((acc, m) => acc + (m === 1 ? 1 : 0), 0);
     const editCount = marks.reduce((acc, m) => acc + (m === 2 ? 1 : 0), 0);
     let text = `${state.view3d.label || fmtHex(baseOff)} • ${rows}×${cols}`;
+    if (def3d) text = `${defTitle(def3d)} • ${text}`;
     if (diffCount) text += ` • ${diffCount} diff`;
     if (editCount) text += ` • ${editCount} edited`;
     badge.textContent = text;

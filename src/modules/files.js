@@ -17,6 +17,7 @@ function mapSummary() {
   return `${k.detected} map(s) detected, ${k.potential} potential`;
 }
 import { loadBookmarksForFile } from './bookmarks.js';
+import { loadMapDefsForFile } from './map-defs.js';
 import { hexScroller, initHexEditor, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { updateEditBadges } from './edits.js';
 import { render2DMinimap, render2DView } from './view2d.js';
@@ -277,6 +278,7 @@ async function runAnalysis(options = {}) {
 
     enableLoadedControls(true);
     loadBookmarksForFile(state.file1Path, f1Bytes);
+    loadMapDefsForFile(state.file1Path, f1Bytes);
     const ecuCmp = renderEcuInfo(summary);
     renderBlocksTable();
     renderMapCards();
@@ -434,6 +436,7 @@ function enableLoadedControls(enabled) {
     'btn-sync-cursor-to-2d',
     'btn-sync-cursor-to-3d',
     'btn-inspect-cursor-3d',
+    'btn-map-define',
     'btn-add-bookmark',
     'btn-hex-fill',
   ].forEach((id) => {
