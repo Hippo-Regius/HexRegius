@@ -34,6 +34,12 @@ export const PRESETS = [
   { id: 'rpm', label: 'Engine speed — rpm (×1)', factor: 1, add: 0, unit: 'rpm', decimals: 0 },
 ];
 
+/**
+ * Display of a float zone without a definition: values as they are, with
+ * 3 decimals (integers are shown rounded otherwise).
+ */
+export const FLOAT_DISPLAY = Object.freeze({ name: '', factor: 1, add: 0, unit: '', decimals: 3 });
+
 let defs = {};
 let storageKeys = null;
 

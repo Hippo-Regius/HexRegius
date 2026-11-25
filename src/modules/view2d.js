@@ -20,12 +20,18 @@ export function readSampleValue(buf, offset, width, endian) {
     const dv = new DataView(buf.buffer, buf.byteOffset + offset, 4);
     return dv.getUint32(0, le);
   }
+  if (width === 'float') {
+    if (offset + 3 >= buf.length) return null;
+    const v = new DataView(buf.buffer, buf.byteOffset + offset, 4).getFloat32(0, le);
+    // NaN / infinite: not a usable value (code or padding read as float).
+    return Number.isFinite(v) ? v : null;
+  }
   return buf[offset];
 }
 
 function get2DStepBytes() {
   if (state.view2d.width === '16-bit') return 2;
-  if (state.view2d.width === '32-bit') return 4;
+  if (state.view2d.width === '32-bit' || state.view2d.width === 'float') return 4;
   return 1;
 }
 

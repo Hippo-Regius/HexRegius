@@ -5,11 +5,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { state } from './state.js';
-import { fmtHex, setStatus } from './utils.js';
+import { currentFormat, fmtHex, setStatus } from './utils.js';
 import { isOffsetSelected, selRange, setCursorOffset } from './hex-view.js';
 import { isEditedAt } from './edits.js';
 import { readSampleValue } from './view2d.js';
-import { axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys } from './map-defs.js';
+import { FLOAT_DISPLAY, axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys } from './map-defs.js';
 import { zoneAxes } from './map-table.js';
 
 let scene3d, camera3d, renderer3d, controls3d, mesh3d;
@@ -393,7 +393,8 @@ function showTooltip3D(pick, clientX, clientY) {
   const off = baseOff + i * step;
   const a = v1[i];
   const b = v2[i];
-  const hex = (v) => '0x' + Math.round(v).toString(16).toUpperCase().padStart(step * 2, '0');
+  // Raw value in hex (not for float zones: the hex of a float says nothing).
+  const hex = (v) => (cell3d.float ? '' : ` (0x${Math.round(v).toString(16).toUpperCase().padStart(step * 2, '0')})`);
   // Real values (definition), raw in hex.
   const pa = toPhys(a, def3d);
   const pb = toPhys(b, def3d);
@@ -411,11 +412,11 @@ function showTooltip3D(pick, clientX, clientY) {
     lines.push(`<span class="muted">${at.join(' · ')}</span>`);
   }
   if (state.isSingleMode) {
-    lines.push(`Val ${val(pb)} (${hex(b)})`);
-    if (a !== b) lines.push(`<span class="amber">Orig ${val(pa)} (${hex(a)})</span>`);
+    lines.push(`Val ${val(pb)}${hex(b)}`);
+    if (a !== b) lines.push(`<span class="amber">Orig ${val(pa)}${hex(a)}</span>`);
   } else {
-    lines.push(`F1 ${val(pa)} (${hex(a)})`);
-    lines.push(`<span class="amber">F2 ${val(pb)} (${hex(b)})</span>`);
+    lines.push(`F1 ${val(pa)}${hex(a)}`);
+    lines.push(`<span class="amber">F2 ${val(pb)}${hex(b)}</span>`);
     lines.push(`Δ ${delta >= 0 ? '+' : ''}${fmtPhys(delta, def3d)}${unit} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`);
   }
   if (marks[i] === 2) lines.push('<span class="amber">edited</span>');
@@ -580,7 +581,7 @@ export function draw3DMap() {
   empty?.classList.add('hidden');
   clear3DGroup();
 
-  const fmt = document.getElementById('bit-mode')?.value || '16-bit LoHi';
+  const fmt = currentFormat();
   const zModeEl = document.getElementById('z-mode');
   if (zModeEl && !state.userPicked3DZMode) {
     if (state.isSingleMode) {
@@ -594,9 +595,7 @@ export function draw3DMap() {
   }
   const zMode = zModeEl?.value || (state.isSingleMode ? 'file2' : 'both');
   const requestedCols = Math.max(2, Math.min(128, Number(document.getElementById('cols-input')?.value) || 16));
-  const step = fmt.startsWith('16-bit') ? 2 : 1;
-  const endian = fmt.includes('HiLo') ? 'HiLo' : 'LoHi';
-  const sampleWidth = step === 2 ? '16-bit' : '8-bit';
+  const { step, endian, width: sampleWidth } = fmt;
 
   const baseOff = state.view3d.offset;
   const availSamples = Math.max(0, Math.floor((state.activeBytes.length - baseOff) / step));
@@ -637,7 +636,7 @@ export function draw3DMap() {
   }
 
   // Heights in real values when the zone has a definition (raw kept for the tooltip).
-  def3d = getMapDef(baseOff);
+  def3d = getMapDef(baseOff) || (fmt.float ? FLOAT_DISPLAY : null);
   const p1 = def3d ? v1.map((v) => toPhys(v, def3d)) : v1;
   const p2 = def3d ? v2.map((v) => toPhys(v, def3d)) : v2;
   const z = new Float64Array(n);
@@ -757,7 +756,7 @@ export function draw3DMap() {
   const axes = zoneAxes();
   addAxes3D({ rows, cols, cell, W, D, H, minZ, maxZ, zMode, axes });
 
-  cell3d = { rows, cols, step, baseOff, v1, v2, z, marks, zMode, cell, W, D, H, minZ, maxZ, axes };
+  cell3d = { rows, cols, step, baseOff, v1, v2, z, marks, zMode, cell, W, D, H, minZ, maxZ, axes, float: fmt.float };
   state.has3d = true;
 
   const fitKey = `${rows}x${cols}x${heightScale}`;
@@ -771,7 +770,7 @@ export function draw3DMap() {
     const diffCount = marks.reduce((acc, m) => acc + (m === 1 ? 1 : 0), 0);
     const editCount = marks.reduce((acc, m) => acc + (m === 2 ? 1 : 0), 0);
     let text = `${state.view3d.label || fmtHex(baseOff)} • ${rows}×${cols}`;
-    if (def3d) text = `${defTitle(def3d)} • ${text}`;
+    if (def3d && def3d !== FLOAT_DISPLAY) text = `${defTitle(def3d)} • ${text}`;
     if (diffCount) text += ` • ${diffCount} diff`;
     if (editCount) text += ` • ${editCount} edited`;
     badge.textContent = text;

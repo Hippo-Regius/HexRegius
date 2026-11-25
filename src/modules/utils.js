@@ -66,3 +66,21 @@ export function fmtBytes(n) {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
+
+/**
+ * Value format of the 3D / table "Format" list ("8-bit", "16-bit LoHi",
+ * "32-bit HiLo", "float LoHi"...): width for readSampleValue, bytes per
+ * value, bits, byte order, and whether it is a 32-bit IEEE float.
+ */
+export function parseFormat(value = '16-bit LoHi') {
+  const endian = String(value).includes('HiLo') ? 'HiLo' : 'LoHi';
+  if (value.startsWith('float')) return { width: 'float', step: 4, bits: 32, endian, float: true };
+  if (value.startsWith('32-bit')) return { width: '32-bit', step: 4, bits: 32, endian, float: false };
+  if (value.startsWith('16-bit')) return { width: '16-bit', step: 2, bits: 16, endian, float: false };
+  return { width: '8-bit', step: 1, bits: 8, endian, float: false };
+}
+
+/** Format chosen in the 3D / table toolbar. */
+export function currentFormat() {
+  return parseFormat(document.getElementById('bit-mode')?.value || '16-bit LoHi');
+}

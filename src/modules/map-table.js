@@ -19,13 +19,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
-import { escapeHtml, fmtHex, isTextInput, setStatus } from './utils.js';
+import { currentFormat, escapeHtml, fmtHex, isTextInput, setStatus } from './utils.js';
 import { renderHexViewport, selRange, setCursorOffset, setRectSelection } from './hex-view.js';
 import { isEditedAt, writeBytesAt } from './edits.js';
 import { readSampleValue, render2DView } from './view2d.js';
 import { render3DMap, start3DLoop, stop3DLoop } from './view3d.js';
 import { showContextMenu } from './context-menu.js';
-import { axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys, toRaw } from './map-defs.js';
+import { FLOAT_DISPLAY, axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys, toRaw } from './map-defs.js';
 
 const VIEW_KEY = 'hexregius.mapView';
 const MAX_ROWS = 256;
@@ -105,10 +105,7 @@ function zoneMap() {
 /** Zone geometry: same computation as the 3D view. */
 function computeGrid() {
   if (!state.activeBytes.length) return null;
-  const fmt = document.getElementById('bit-mode')?.value || '16-bit LoHi';
-  const step = fmt.startsWith('16-bit') ? 2 : 1;
-  const endian = fmt.includes('HiLo') ? 'HiLo' : 'LoHi';
-  const width = step === 2 ? '16-bit' : '8-bit';
+  const { step, endian, width, bits, float } = currentFormat();
   const base = state.view3d.offset;
   const avail = Math.max(0, Math.floor((state.activeBytes.length - base) / step));
   const total = Math.min(Math.floor(state.view3d.length / step), avail);
@@ -116,7 +113,7 @@ function computeGrid() {
   const requestedCols = Math.max(2, Math.min(128, Number(document.getElementById('cols-input')?.value) || 16));
   const cols = Math.max(2, Math.min(requestedCols, Math.floor(total / 2)));
   const rows = Math.max(2, Math.min(MAX_ROWS, Math.floor(total / cols)));
-  return { base, step, endian, width, bits: step * 8, cols, rows, map: zoneMap() };
+  return { base, step, endian, width, bits, float, cols, rows, map: zoneMap() };
 }
 
 function toSigned(raw, bits) {
@@ -127,30 +124,34 @@ function toSigned(raw, bits) {
 function valueAt(buf, g, i, signed) {
   const raw = readSampleValue(buf, g.base + i * g.step, g.width, g.endian);
   if (raw === null) return null;
-  return signed ? toSigned(raw, g.bits) : raw;
+  return signed && !g.float ? toSigned(raw, g.bits) : raw;
 }
 
 function valueRange(g, signed) {
+  if (g.float) return [-3.4028234663852886e38, 3.4028234663852886e38];
   const full = 2 ** g.bits;
   return signed ? [-full / 2, full / 2 - 1] : [0, full - 1];
 }
 
 /** Bytes of a value at the cell's offset, in the zone's byte order. */
 function encodeValue(g, i, val) {
-  const raw = val < 0 ? val + 2 ** g.bits : val;
   const off = g.base + i * g.step;
-  if (g.step === 1) return [{ off, val: raw & 0xff }];
-  const lo = raw & 0xff;
-  const hi = (raw >> 8) & 0xff;
-  return g.endian === 'LoHi'
-    ? [
-        { off, val: lo },
-        { off: off + 1, val: hi },
-      ]
-    : [
-        { off, val: hi },
-        { off: off + 1, val: lo },
-      ];
+  const bytes = new Uint8Array(g.step);
+  const dv = new DataView(bytes.buffer);
+  const le = g.endian === 'LoHi';
+  if (g.float) dv.setFloat32(0, val, le);
+  else {
+    const raw = val < 0 ? val + 2 ** g.bits : val;
+    if (g.step === 4) dv.setUint32(0, raw, le);
+    else if (g.step === 2) dv.setUint16(0, raw, le);
+    else bytes[0] = raw & 0xff;
+  }
+  return Array.from(bytes, (b, k) => ({ off: off + k, val: b }));
+}
+
+/** New value of a cell: whole numbers, except for float zones. */
+function cellValue(g, v) {
+  return g.float ? v : Math.round(v);
 }
 
 /** Axis breakpoints from the map header, or null. */
@@ -242,9 +243,11 @@ export function renderMapTable() {
     anchor = focus = lin = null;
     if (signedEl) signedEl.checked = !!g.map?.signed;
   }
-  const signed = !!signedEl?.checked;
+  if (signedEl) signedEl.disabled = !!g.float;
+  const signed = !!signedEl?.checked && !g.float;
   const show = showEl?.value || 'f2';
-  const def = getMapDef(g.base);
+  const realDef = getMapDef(g.base);
+  const def = realDef || (g.float ? FLOAT_DISPLAY : null);
 
   const n = g.rows * g.cols;
   const cur = new Array(n); // raw values (what is written)
@@ -278,7 +281,7 @@ export function renderMapTable() {
   const axisTip = (raw, axisDef) => (axisDef ? ` title="raw ${raw}"` : '');
 
   const parts = [];
-  if (def) parts.push(`<div class="mt-title">${escapeHtml(defTitle(def))}</div>`);
+  if (realDef) parts.push(`<div class="mt-title">${escapeHtml(defTitle(realDef))}</div>`);
   const corner = colAxis || rowAxis ? `${escapeHtml(axisLabel(def?.y, 'Y'))} \\ ${escapeHtml(axisLabel(def?.x, 'X'))}` : '#';
   const cornerTip = [def?.y?.name && `Y: ${def.y.name}`, def?.x?.name && `X: ${def.x.name}`, 'Select all (Ctrl+A)'].filter(Boolean).join(' · ');
   parts.push(`<table class="mt"><thead><tr><th class="mt-corner" title="${escapeHtml(cornerTip)}">${corner}</th>`);
@@ -372,7 +375,7 @@ function syncButtons() {
 function updateStatus() {
   if (!statusEl || !grid) return;
   const g = grid;
-  let head = `${fmtHex(g.base)} · ${g.rows}×${g.cols} · ${g.bits}-bit${g.step === 2 ? ` ${g.endian}` : ''}${grid.signed ? ' signed' : ''}`;
+  let head = `${fmtHex(g.base)} · ${g.rows}×${g.cols} · ${g.float ? 'float' : `${g.bits}-bit`}${g.step > 1 ? ` ${g.endian}` : ''}${grid.signed ? ' signed' : ''}`;
   if (reference) {
     const fits = reference.rows === g.rows && reference.cols === g.cols;
     head += ` · <span class="${fits ? 'cyan' : 'muted'}" title="Reference map (right-click to change)">Ref ${escapeHtml(reference.label)}${fits ? '' : ` (${reference.rows}×${reference.cols}: other size)`}</span>`;
@@ -489,7 +492,7 @@ function applyToSelection(compute, label) {
   for (const i of idx) {
     const v = g.cur[i];
     if (v === null) continue;
-    let nv = Math.round(compute(v, i));
+    let nv = cellValue(g, compute(v, i));
     if (!Number.isFinite(nv)) continue;
     if (nv < lo || nv > hi) {
       clamped++;
@@ -645,7 +648,7 @@ function pasteCells() {
     for (let c = s.c0; c <= c1; c++) {
       const v = fill ? clip.values[0] : clip.values[(r - s.r0) * clip.cols + (c - s.c0)];
       if (v === null) continue;
-      let nv = Math.round(toRaw(v, g.def));
+      let nv = cellValue(g, toRaw(v, g.def));
       if (!Number.isFinite(nv)) continue;
       if (nv < lo || nv > hi) {
         clamped++;
@@ -880,7 +883,7 @@ function buildCsv() {
   const cell = (text) => (/[";,\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
 
   const what = { pct: 'Δ % vs F1', f1: 'F1', refv: `Reference: ${reference?.label}`, refpct: `Δ % vs ${reference?.label}` }[g.show] || '';
-  const corner = [g.def ? defTitle(g.def) : 'Raw values', what, fmtHex(g.base)].filter(Boolean).join(' · ');
+  const corner = [g.def && g.def !== FLOAT_DISPLAY ? defTitle(g.def) : 'Raw values', what, fmtHex(g.base)].filter(Boolean).join(' · ');
   const lines = [];
   const head = [cell(corner)];
   for (let c = 0; c < g.cols; c++) head.push(num(g.colText ? g.colText[c] : String(c)));

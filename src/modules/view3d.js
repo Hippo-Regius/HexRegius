@@ -3,7 +3,7 @@
 // 3D is drawn while its pane is visible: Three.js stays out of the main bundle.
 
 import { state } from './state.js';
-import { fmtHex, setStatus } from './utils.js';
+import { currentFormat, fmtHex, setStatus } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
 import { isTableMode, renderMapTable } from './map-table.js';
 import { refreshDefineButton } from './map-defs.js';
@@ -79,8 +79,7 @@ export function schedule3DRefresh() {
  * (same layout as the "Cursor" button). `prefix` is used for the badge label.
  */
 function show3DWindowAt(offset, prefix) {
-  const fmt = document.getElementById('bit-mode')?.value || '16-bit LoHi';
-  const step = fmt.startsWith('16-bit') ? 2 : 1;
+  const { step } = currentFormat();
   const targetCols = Math.max(2, Math.min(128, Number(document.getElementById('cols-input')?.value) || 16));
   const availSamples = Math.max(0, Math.floor((state.activeBytes.length - offset) / step));
   const desiredSamples = Math.min(256, availSamples);
