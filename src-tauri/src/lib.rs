@@ -199,6 +199,21 @@ fn target_matches_disk(path: &str, target: &[u8]) -> bool {
     std::fs::read(path).map(|d| d == target).unwrap_or(false)
 }
 
+/// Writes a map exported from the table (CSV text built by map-table.js) to
+/// the path chosen in the save dialog. Only .csv files.
+#[tauri::command]
+fn cmd_export_map_csv(output_path: String, contents: String) -> Result<(), String> {
+    let is_csv = Path::new(&output_path)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    if !is_csv {
+        return Err("The export file must have the .csv extension".to_string());
+    }
+    // UTF-8 BOM: Excel then reads the units (°, λ...) correctly.
+    std::fs::write(&output_path, format!("\u{FEFF}{contents}"))
+        .map_err(|e| format!("Cannot export map to {}: {}", output_path, e))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -220,7 +235,8 @@ pub fn run() {
             cmd_reanalyze_buffer,
             cmd_sync_target_buffer,
             cmd_save_edited_file,
-            export_comparison_report
+            export_comparison_report,
+            cmd_export_map_csv
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

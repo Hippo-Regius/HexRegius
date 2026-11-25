@@ -52,6 +52,7 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 **Editing**
 - Map table: the selected map as a grid of values with its axes and a heat map; select cells (click, drag, Shift, row / column headers) and apply + %, + value, = value, × factor or smoothing, or step with the + / − keys
 - Map definitions: name a map and set its factor, offset and unit (with common Bosch presets) to read and edit real values (Nm, mg/st, bar…) in the table and the 3D view; saved per file
+- CSV export of the map table (axes and values as shown), ready to open in Excel
 - Hex and ASCII editor, built for large files
 - Find, replace, fill a range
 - Unlimited undo / redo during the session

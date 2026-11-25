@@ -5,11 +5,14 @@
 // - axes read from the map header when the engine found one;
 // - selection with the mouse (click, drag, Shift+click, row / column headers)
 //   or the keyboard (arrows, Shift+arrows, Ctrl+A);
+// - CSV export of the table (axes + values as shown, for Excel);
 // - operations on the selection: + %, + value, = value, × factor, smoothing,
 //   +/- keys to step by 1. Each operation is a single undo step (Ctrl+Z).
 // Values are shown and edited as real values when the zone has a definition
 // (factor / offset / unit, see map-defs.js), raw values otherwise.
 
+import { invoke } from '@tauri-apps/api/core';
+import { save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { escapeHtml, fmtHex, isTextInput, setStatus } from './utils.js';
 import { renderHexViewport, setCursorOffset } from './hex-view.js';
@@ -257,6 +260,10 @@ export function renderMapTable() {
   grid.orig = orig;
   grid.signed = signed;
   grid.def = def;
+  grid.shown = shown;
+  grid.show = show;
+  grid.colAxis = colAxis;
+  grid.rowAxis = rowAxis;
   paintSelection();
 }
 
@@ -302,6 +309,8 @@ function syncButtons() {
   const n = selectedIndexes().length;
   if (applyBtn) applyBtn.disabled = n === 0;
   if (smoothBtn) smoothBtn.disabled = n < 2;
+  const csvBtn = document.getElementById('btn-tbl-csv');
+  if (csvBtn) csvBtn.disabled = !grid;
 }
 
 function updateStatus() {
@@ -549,5 +558,62 @@ window.addEventListener('hexregius:cursor', () => {
   anchor = focus = pos;
   paintSelection();
 });
+
+// ---------------------------------------------------------------------------
+// CSV export
+// ---------------------------------------------------------------------------
+
+/**
+ * Table as CSV, as Excel expects it for the user's language: "," decimal
+ * -> ";" separator (French...), "." decimal -> "," separator (English).
+ * Corner cell: name, unit and offset; first row / column: the axes.
+ */
+function buildCsv() {
+  const g = grid;
+  const commaDecimal = (1.5).toLocaleString().includes(',');
+  const sep = commaDecimal ? ';' : ',';
+  const num = (text) => (commaDecimal ? text.replace('.', ',') : text);
+  const cell = (text) => (/[";,\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
+
+  const what = g.show === 'pct' ? 'Δ % vs F1' : g.show === 'f1' ? 'F1' : '';
+  const corner = [g.def ? defTitle(g.def) : 'Raw values', what, fmtHex(g.base)].filter(Boolean).join(' · ');
+  const lines = [];
+  const head = [cell(corner)];
+  for (let c = 0; c < g.cols; c++) head.push(num(String(g.colAxis ? g.colAxis[c] : c)));
+  lines.push(head.join(sep));
+  for (let r = 0; r < g.rows; r++) {
+    const row = [num(String(g.rowAxis ? g.rowAxis[r] : r))];
+    for (let c = 0; c < g.cols; c++) {
+      const v = g.shown[r * g.cols + c];
+      if (v === null || !Number.isFinite(v)) row.push('');
+      else row.push(num(g.show === 'pct' ? v.toFixed(1) : fmtPhys(v, g.def)));
+    }
+    lines.push(row.join(sep));
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+
+async function exportCsv() {
+  if (!grid) return;
+  const name = (grid.def?.name || 'map').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') || 'map';
+  const defaultPath = `${name}_${fmtHex(grid.base).slice(2)}_${grid.rows}x${grid.cols}.csv`;
+  let outPath;
+  try {
+    outPath = await save({ defaultPath, filters: [{ name: 'CSV (Excel)', extensions: ['csv'] }] });
+  } catch (err) {
+    setStatus(`Export failed: ${err}`, 'error');
+    return;
+  }
+  if (!outPath) return;
+  if (!/\.csv$/i.test(outPath)) outPath += '.csv';
+  try {
+    await invoke('cmd_export_map_csv', { outputPath: outPath, contents: buildCsv() });
+    setStatus(`Map exported to ${outPath.split(/[\/]/).pop()}`, 'ready');
+  } catch (err) {
+    setStatus(`Export failed: ${err}`, 'error');
+  }
+}
+
+document.getElementById('btn-tbl-csv')?.addEventListener('click', exportCsv);
 
 applyViewClasses();
