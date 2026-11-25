@@ -22,6 +22,7 @@ import { renderHexViewport, selRange, setCursorOffset, setRectSelection } from '
 import { isEditedAt, writeBytesAt } from './edits.js';
 import { readSampleValue, render2DView } from './view2d.js';
 import { render3DMap, start3DLoop, stop3DLoop } from './view3d.js';
+import { showContextMenu } from './context-menu.js';
 import { axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys, toRaw } from './map-defs.js';
 
 const VIEW_KEY = 'hexregius.mapView';
@@ -683,6 +684,45 @@ tableEl?.addEventListener('mousedown', (e) => {
     const r0 = e.shiftKey && anchor ? anchor.r : r;
     setSelection({ r: r0, c: 0 }, { r, c: last.c });
   }
+});
+
+// Right-click: menu with the table operations (on the selection; a click
+// outside the selection first selects that cell).
+tableEl?.addEventListener('contextmenu', (e) => {
+  if (!grid) return;
+  e.preventDefault();
+  const td = e.target.closest('td[data-i]');
+  if (td) {
+    const pos = cellPos(td);
+    if (!selectedIndexes().includes(pos.r * grid.cols + pos.c)) setSelection(pos, pos);
+  }
+  scrollEl?.focus();
+  const n = selectedIndexes().length;
+  // Operation with a typed value: picks it in the toolbar and focuses the field.
+  const askValue = (op) => () => {
+    if (opEl) opEl.value = op;
+    if (valEl) {
+      valEl.focus();
+      valEl.select();
+    }
+    setStatus('Table: type the value, then Enter', 'idle');
+  };
+  showContextMenu(e.clientX, e.clientY, [
+    { label: 'Copy', hint: 'Ctrl+C', action: copyCells, disabled: !selBlock() },
+    { label: clip ? `Paste (${clip.rows}×${clip.cols})` : 'Paste', hint: 'Ctrl+V', action: pasteCells, disabled: !clip || (!n && !focus) },
+    '-',
+    { label: '+1', hint: '+', action: () => applyToSelection((v) => v + 1, '+1'), disabled: !n },
+    { label: '−1', hint: '−', action: () => applyToSelection((v) => v - 1, '−1'), disabled: !n },
+    { label: 'Increase by %…', action: askValue('pct'), disabled: !n },
+    { label: 'Add a value…', action: askValue('add'), disabled: !n },
+    { label: 'Set to a value…', action: askValue('set'), disabled: !n },
+    { label: 'Multiply by…', action: askValue('mul'), disabled: !n },
+    { label: 'Smooth', action: smoothSelection, disabled: n < 2 },
+    '-',
+    { label: 'Select all', hint: 'Ctrl+A', action: () => setSelection({ r: 0, c: 0 }, { r: grid.rows - 1, c: grid.cols - 1 }) },
+    { label: 'Define map…', action: () => document.getElementById('btn-map-define')?.click() },
+    { label: 'Export CSV…', action: exportCsv },
+  ]);
 });
 
 tableEl?.addEventListener('mouseover', (e) => {

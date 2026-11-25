@@ -2510,3 +2510,50 @@ body.no-file .data-inspector {
   font-size: 12px;
   font-weight: 700;
 }
+
+/* Right-click menu (context-menu.js) */
+.ctx-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 210px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: #121933;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  animation: rise 0.12s ease-out;
+}
+.ctx-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: 12px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.ctx-item:hover:not([disabled]),
+.ctx-item:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+.ctx-item[disabled] {
+  color: var(--text-faint);
+  cursor: default;
+}
+.ctx-hint {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
