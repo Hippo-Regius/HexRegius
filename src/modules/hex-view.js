@@ -143,7 +143,7 @@ export function renderHexViewport() {
   viewport.style.transform = `translateY(${startRow * HEX_ROW_HEIGHT}px)`;
 
   const sel = selRange();
-  const inSel = (off) => sel !== null && off >= sel[0] && off <= sel[1];
+  const inSel = (off) => isOffsetSelected(off, sel);
 
   let html = '';
   for (let r = startRow; r < endRow; r++) {
@@ -339,6 +339,33 @@ export function selRange() {
   return [Math.min(state.selAnchor, state.cursorOffset), Math.max(state.selAnchor, state.cursorOffset)];
 }
 
+/**
+ * Is the byte selected? Usually: inside selRange(). When the selection comes
+ * from a rectangle in the map table (state.selRect, still matching the
+ * current anchor / cursor), only the bytes of the cells inside the rectangle.
+ */
+export function isOffsetSelected(off, sel = selRange()) {
+  if (!sel || off < sel[0] || off > sel[1]) return false;
+  const r = state.selRect;
+  if (!r || r.anchor !== state.selAnchor || r.cursor !== state.cursorOffset) return true;
+  if (off < r.base) return false;
+  const i = Math.floor((off - r.base) / r.step);
+  const row = Math.floor(i / r.cols);
+  const col = i % r.cols;
+  return row >= r.r0 && row <= r.r1 && col >= r.c0 && col <= r.c1;
+}
+
+/**
+ * Selects the range [anchor, cursor] for a rectangle of map table cells
+ * (rect: { base, step, cols, r0, r1, c0, c1 }), shared with the hex, 2D and 3D.
+ */
+export function setRectSelection(anchor, cursor, rect) {
+  if (!state.activeBytes.length) return;
+  state.selRect = { ...rect, anchor, cursor };
+  state.selAnchor = anchor;
+  moveCursor(cursor, true);
+}
+
 export function updateSelectionInfo() {
   const info = document.getElementById('hex-selection-info');
   const sel = selRange();
@@ -368,6 +395,10 @@ export function setCursorOffset(offset, scrollIntoView = false, extendSelection 
   } else {
     state.selAnchor = null;
   }
+  moveCursor(clamped, scrollIntoView);
+}
+
+function moveCursor(clamped, scrollIntoView) {
   state.cursorOffset = clamped;
   state.nibbleBuffer = '';
   updateSelectionInfo();

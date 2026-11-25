@@ -5,7 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { state } from './state.js';
 import { fmtHex, setStatus } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
-import { selRange, setCursorOffset } from './hex-view.js';
+import { isOffsetSelected, selRange, setCursorOffset } from './hex-view.js';
 import { isEditedAt } from './edits.js';
 import { readSampleValue } from './view2d.js';
 import { isTableMode, renderMapTable } from './map-table.js';
@@ -332,7 +332,7 @@ function updateSelection3D() {
     const pts = [];
     for (let i = 0; i < rows * cols; i++) {
       const a = baseOff + i * step;
-      if (a + step - 1 >= sel[0] && a <= sel[1]) pts.push(...pos(i, 0.3));
+      if (isOffsetSelected(a, sel) || (step > 1 && isOffsetSelected(a + step - 1, sel))) pts.push(...pos(i, 0.3));
     }
     if (pts.length) {
       const g = new THREE.BufferGeometry();

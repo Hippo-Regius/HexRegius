@@ -19,6 +19,9 @@ export const state = {
   editedCount: 0,
   // Start of the hex selection (null = no selection). End = cursorOffset.
   selAnchor: null,
+  // Rectangle of map table cells inside that selection (see isOffsetSelected);
+  // ignored as soon as the anchor or the cursor moves.
+  selRect: null,
   undoStack: [],
   redoStack: [],
 

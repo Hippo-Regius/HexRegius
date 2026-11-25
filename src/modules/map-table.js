@@ -4,7 +4,8 @@
 // - same zone, format (8 / 16-bit, LoHi / HiLo) and column count as the 3D;
 // - axes read from the map header when the engine found one;
 // - selection with the mouse (click, drag, Shift+click, row / column headers)
-//   or the keyboard (arrows, Shift+arrows, Ctrl+A);
+//   or the keyboard (arrows, Shift+arrows, Ctrl+A), shared both ways with the
+//   hex, 2D and 3D selection (a table rectangle selects exactly its cells);
 // - CSV export of the table (axes + values as shown, for Excel);
 // - operations on the selection: + %, + value, = value, × factor, smoothing,
 //   +/- keys to step by 1. Each operation is a single undo step (Ctrl+Z).
@@ -15,7 +16,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { escapeHtml, fmtHex, isTextInput, setStatus } from './utils.js';
-import { renderHexViewport, setCursorOffset } from './hex-view.js';
+import { renderHexViewport, selRange, setCursorOffset, setRectSelection } from './hex-view.js';
 import { isEditedAt, writeBytesAt } from './edits.js';
 import { readSampleValue, render2DView } from './view2d.js';
 import { render3DMap, start3DLoop, stop3DLoop } from './view3d.js';
@@ -43,9 +44,13 @@ const smoothBtn = document.getElementById('btn-tbl-smooth');
 
 /** Current grid (null = nothing to show). */
 let grid = null;
-/** Selection: anchor and focus cells ({ r, c }). */
+/** Selection: anchor and focus cells ({ r, c }) of a rectangle... */
 let anchor = null;
 let focus = null;
+/** ...or a run of cells [first, last] selected in the hex, 2D or 3D. */
+let lin = null;
+/** The table itself is updating the shared selection. */
+let sharing = false;
 let dragging = false;
 /** Cell elements, index = r * cols + c. */
 let cellEls = [];
@@ -195,7 +200,7 @@ export function renderMapTable() {
   const zoneKey = `${g.base}:${state.view3d.length}:${g.cols}:${g.rows}:${g.step}`;
   if (zoneKey !== lastZoneKey) {
     lastZoneKey = zoneKey;
-    anchor = focus = null;
+    anchor = focus = lin = null;
     if (signedEl) signedEl.checked = !!g.map?.signed;
   }
   const signed = !!signedEl?.checked;
@@ -264,7 +269,7 @@ export function renderMapTable() {
   grid.show = show;
   grid.colAxis = colAxis;
   grid.rowAxis = rowAxis;
-  paintSelection();
+  pullSelection();
 }
 
 // ---------------------------------------------------------------------------
@@ -282,24 +287,26 @@ function selRect() {
 }
 
 function selectedIndexes() {
-  const s = selRect();
-  if (!s || !grid) return [];
+  if (!grid) return [];
   const out = [];
+  if (lin) {
+    for (let i = lin[0]; i <= lin[1]; i++) out.push(i);
+    return out;
+  }
+  const s = selRect();
+  if (!s) return [];
   for (let r = s.r0; r <= s.r1; r++) for (let c = s.c0; c <= s.c1; c++) out.push(r * grid.cols + c);
   return out;
 }
 
 function paintSelection() {
-  const s = selRect();
   const g = grid;
   if (!g) return;
+  const selected = new Set(selectedIndexes());
   for (const el of cellEls) {
     const i = Number(el.dataset.i);
-    const r = Math.floor(i / g.cols);
-    const c = i % g.cols;
-    const inSel = !!s && r >= s.r0 && r <= s.r1 && c >= s.c0 && c <= s.c1;
-    el.classList.toggle('sel', inSel);
-    el.classList.toggle('focus', !!focus && r === focus.r && c === focus.c);
+    el.classList.toggle('sel', selected.has(i));
+    el.classList.toggle('focus', !!focus && i === focus.r * g.cols + focus.c);
   }
   updateStatus();
   syncButtons();
@@ -332,20 +339,81 @@ function updateStatus() {
     sum += v;
   }
   const s = selRect();
+  const dims = lin || !s ? `${idx.length} cell${idx.length > 1 ? 's' : ''}` : `<strong>${s.r1 - s.r0 + 1}×${s.c1 - s.c0 + 1}</strong> (${idx.length})`;
   const unit = g.def?.unit ? ` ${escapeHtml(g.def.unit)}` : '';
   const avgDef = { ...(g.def || {}), decimals: (g.def?.decimals ?? 0) + 1 };
-  statusEl.innerHTML = `<span>${head}</span><span>Selection <strong>${s.r1 - s.r0 + 1}×${s.c1 - s.c0 + 1}</strong> (${idx.length})</span><span>min <strong>${fmtPhys(mn, g.def)}</strong> · max <strong>${fmtPhys(mx, g.def)}</strong> · avg <strong>${fmtPhys(sum / idx.length, avgDef)}</strong>${unit}</span>`;
+  statusEl.innerHTML = `<span>${head}</span><span>Selection ${dims}</span><span>min <strong>${fmtPhys(mn, g.def)}</strong> · max <strong>${fmtPhys(mx, g.def)}</strong> · avg <strong>${fmtPhys(sum / idx.length, avgDef)}</strong>${unit}</span>`;
 }
 
-function setSelection(a, f, moveCursor = true) {
+/** Table selection (rectangle anchor -> focus), shared with the hex / 2D / 3D. */
+function setSelection(a, f) {
+  lin = null;
   anchor = a;
   focus = f;
   paintSelection();
-  if (focus && grid) {
-    const el = cellEls[focus.r * grid.cols + focus.c];
-    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    if (moveCursor) setCursorOffset(grid.base + (focus.r * grid.cols + focus.c) * grid.step, true);
+  if (!focus || !grid) return;
+  cellEls[focus.r * grid.cols + focus.c]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  shareSelection();
+}
+
+/**
+ * Sends the rectangle to the shared selection: one cell = the cursor only;
+ * several = the range from the first to the last cell, limited to the
+ * rectangle's cells (state.selRect, see isOffsetSelected).
+ */
+function shareSelection() {
+  const g = grid;
+  const s = selRect();
+  if (!g || !s) return;
+  const cellOff = (r, c) => g.base + (r * g.cols + c) * g.step;
+  sharing = true;
+  try {
+    if (s.r0 === s.r1 && s.c0 === s.c1) setCursorOffset(cellOff(s.r0, s.c0), true);
+    else setRectSelection(cellOff(s.r0, s.c0), cellOff(s.r1, s.c1) + g.step - 1, { base: g.base, step: g.step, cols: g.cols, ...s });
+  } finally {
+    sharing = false;
   }
+}
+
+/**
+ * Shows the shared selection (made in the hex, 2D or 3D, or by the table
+ * itself) in the table: a table rectangle, a run of cells, or the cursor cell.
+ */
+function pullSelection() {
+  const g = grid;
+  if (!g) return;
+  const n = g.rows * g.cols;
+  const sel = selRange();
+  const cellOf = (off) => Math.floor((off - g.base) / g.step);
+  const cursorI = cellOf(state.cursorOffset);
+  const cursorPos = state.cursorOffset >= g.base && cursorI < n ? { r: Math.floor(cursorI / g.cols), c: cursorI % g.cols } : null;
+  const r = state.selRect;
+
+  if (sel && r && r.anchor === state.selAnchor && r.cursor === state.cursorOffset && r.base === g.base && r.step === g.step && r.cols === g.cols) {
+    // Table rectangle: keep the anchor / focus order if it is the same one.
+    const cur = selRect();
+    const same = !lin && cur && cur.r0 === r.r0 && cur.r1 === r.r1 && cur.c0 === r.c0 && cur.c1 === r.c1;
+    if (!same) {
+      lin = null;
+      anchor = { r: r.r0, c: r.c0 };
+      focus = { r: r.r1, c: r.c1 };
+    }
+  } else if (sel) {
+    const i0 = Math.max(0, cellOf(Math.max(sel[0], g.base)));
+    const i1 = Math.min(n - 1, cellOf(sel[1]));
+    if (sel[1] < g.base || i0 > i1) {
+      lin = null;
+      anchor = focus = null;
+    } else {
+      lin = [i0, i1];
+      anchor = null;
+      focus = cursorPos;
+    }
+  } else {
+    lin = null;
+    anchor = focus = cursorPos;
+  }
+  paintSelection();
 }
 
 function cellPos(el) {
@@ -482,7 +550,7 @@ tableEl?.addEventListener('mousedown', (e) => {
   }
   if (!th) return;
   const last = { r: grid.rows - 1, c: grid.cols - 1 };
-  if (th.classList.contains('mt-corner')) setSelection({ r: 0, c: 0 }, last, false);
+  if (th.classList.contains('mt-corner')) setSelection({ r: 0, c: 0 }, last);
   else if (th.dataset.col !== undefined) {
     const c = Number(th.dataset.col);
     const c0 = e.shiftKey && anchor ? anchor.c : c;
@@ -513,7 +581,7 @@ scrollEl?.addEventListener('keydown', (e) => {
 
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
     e.preventDefault();
-    setSelection({ r: 0, c: 0 }, { r: g.rows - 1, c: g.cols - 1 }, false);
+    setSelection({ r: 0, c: 0 }, { r: g.rows - 1, c: g.cols - 1 });
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -547,16 +615,10 @@ scrollEl?.addEventListener('keydown', (e) => {
   }
 });
 
-// Hex cursor moved elsewhere (hex editor, 2D): show its cell in the table.
+// Selection / cursor changed in the hex, 2D or 3D: show it in the table.
 window.addEventListener('hexregius:cursor', () => {
-  if (!isTableMode() || !grid || dragging) return;
-  const i = Math.floor((state.cursorOffset - grid.base) / grid.step);
-  if (i < 0 || i >= grid.rows * grid.cols) return;
-  const pos = { r: Math.floor(i / grid.cols), c: i % grid.cols };
-  if (focus && focus.r === pos.r && focus.c === pos.c) return;
-  if (selectedIndexes().length > 1 && document.activeElement === scrollEl) return;
-  anchor = focus = pos;
-  paintSelection();
+  if (sharing || dragging || !isTableMode() || !grid) return;
+  pullSelection();
 });
 
 // ---------------------------------------------------------------------------
