@@ -22,5 +22,8 @@ export default defineConfig({
     target: process.env.TAURI_ENV_PLATFORM == 'windows' ? 'chrome105' : 'safari13',
     minify: !process.env.TAURI_ENV_DEBUG ? 'esbuild' : false,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    // The 3D scene chunk (view3d-scene.js, loaded on demand) is mostly
+    // Three.js itself (~570 kB): it can't be split further.
+    chunkSizeWarningLimit: 600,
   },
 });
