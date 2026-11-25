@@ -753,7 +753,9 @@ export function draw3DMap() {
     }
   }
 
-  const axes = zoneAxes();
+  // Axes only when they fit the surface drawn (a 1-row A2L curve is drawn on 2 rows).
+  const za = zoneAxes();
+  const axes = { col: za?.col?.length === cols ? za.col : null, row: za?.row?.length === rows ? za.row : null };
   addAxes3D({ rows, cols, cell, W, D, H, minZ, maxZ, zMode, axes });
 
   cell3d = { rows, cols, step, baseOff, v1, v2, z, marks, zMode, cell, W, D, H, minZ, maxZ, axes, float: fmt.float };

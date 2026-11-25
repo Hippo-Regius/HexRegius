@@ -1,0 +1,281 @@
+// A2L panel: maps described by the ECU's A2L (ASAP2 / "DAMOS") file.
+//
+// - Import: Rust reads the A2L (a2l.rs) and places its maps in the loaded
+//   file (base address detected, or typed by the user);
+// - the panel lists them (search by name / description / offset); a click
+//   opens the map with its format, size, scaling and axes;
+// - the A2L's scaling is used wherever a map has no definition of the user
+//   (getMapDef in map-defs.js), and its axes in the table / 3D;
+// - the A2L path (and base) is remembered per file and re-imported when the
+//   file is opened again; projects keep it too.
+
+import { invoke } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
+import { state } from './state.js';
+import { escapeHtml, fmtHex, setStatus } from './utils.js';
+import { fileStorageKeys } from './bookmarks.js';
+import { pushBufferToRust } from './session.js';
+import { ensurePaneVisible } from './layout.js';
+import { setCursorOffset } from './hex-view.js';
+import { render2DView } from './view2d.js';
+import { render3DMap } from './view3d.js';
+import { renderMapCards } from './explorer.js';
+
+const PREFIX = 'hexregius.a2l.';
+const MAX_SHOWN = 400;
+
+/** Import of the loaded file: { path, base, baseDetected, entries, byOffset } or null. */
+let a2l = null;
+let storageKeys = null;
+
+const listEl = document.getElementById('a2l-list');
+const searchEl = document.getElementById('a2l-search');
+const baseEl = document.getElementById('a2l-base');
+const nameOf = (p) => String(p).split(/[\\/]/).pop();
+
+// ---------------------------------------------------------------------------
+// Lookups used by the other views
+// ---------------------------------------------------------------------------
+
+/** A2L map whose values start at `offset` (maps / curves first), or null. */
+export function a2lEntryAt(offset) {
+  return a2l?.byOffset.get(offset) || null;
+}
+
+const axisDef = (ax) =>
+  ax ? { name: ax.name === 'NO_INPUT_QUANTITY' ? '' : ax.name, factor: ax.scaling.factor || 1, add: ax.scaling.add, unit: ax.scaling.unit, decimals: ax.scaling.decimals } : null;
+
+/** Definition (name, scaling, axes scaling) given by the A2L at `offset`, or null. */
+export function a2lDefAt(offset) {
+  const e = a2lEntryAt(offset);
+  if (!e) return null;
+  const d = { name: e.name, factor: e.scaling.factor || 1, add: e.scaling.add, unit: e.scaling.unit, decimals: e.scaling.decimals, fromA2l: true };
+  const x = axisDef(e.col_axis);
+  const y = axisDef(e.row_axis);
+  if (x) d.x = x;
+  if (y) d.y = y;
+  return d;
+}
+
+/** A2L path and base of the loaded file (for projects), or null. */
+export function a2lSource() {
+  return a2l ? { path: a2l.path, base: a2l.baseDetected ? null : a2l.base } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Import
+// ---------------------------------------------------------------------------
+
+function remember() {
+  if (!storageKeys) return;
+  try {
+    const value = a2l ? JSON.stringify({ updated: Date.now(), ...a2lSource() }) : null;
+    for (const key of storageKeys) {
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+    }
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function refreshViews() {
+  renderA2lList();
+  renderMapCards();
+  render3DMap();
+}
+
+/**
+ * Imports `path` for the loaded file. base: number (address of offset 0) or
+ * null (detected). quiet: no status message on success (automatic reload).
+ */
+export async function importA2l(path, base = null, quiet = false) {
+  if (!state.activeBytes.length) return false;
+  if (!quiet) setStatus(`Reading ${nameOf(path)}…`, 'busy');
+  try {
+    await pushBufferToRust();
+    const r = await invoke('cmd_import_a2l', { path, base });
+    const byOffset = new Map();
+    // Maps and curves win over values / blocks at the same offset.
+    const rank = { MAP: 0, CURVE: 1, VAL_BLK: 2, VALUE: 3 };
+    for (const e of r.entries) {
+      const prev = byOffset.get(e.offset);
+      if (!prev || rank[e.kind] < rank[prev.kind]) byOffset.set(e.offset, e);
+    }
+    a2l = { path, base: r.base, baseDetected: r.base_detected, entries: r.entries, byOffset };
+    remember();
+    refreshViews();
+    if (!quiet || !r.entries.length) {
+      const maps = r.entries.filter((e) => e.kind === 'MAP').length;
+      setStatus(
+        `A2L ${nameOf(path)}: ${r.entries.length} item(s) placed (${maps} map(s)), base ${fmtHex(r.base, 8)}${r.base_detected ? ' (detected)' : ''}` +
+          (r.skipped ? ` — ${r.skipped} skipped (outside the file or unsupported)` : ''),
+        r.entries.length ? 'ready' : 'error'
+      );
+    }
+    return true;
+  } catch (err) {
+    setStatus(`A2L not imported: ${err}`, 'error');
+    return false;
+  }
+}
+
+/** File opened: forgets the previous A2L, re-imports the one remembered for this file. */
+export function loadA2lForFile(path, bytes) {
+  a2l = null;
+  storageKeys = fileStorageKeys(PREFIX, path, bytes);
+  renderA2lList();
+  let saved = null;
+  try {
+    for (const key of storageKeys) {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        saved = JSON.parse(raw);
+        break;
+      }
+    }
+  } catch {
+    /* unreadable entry */
+  }
+  if (saved?.path) importA2l(saved.path, Number.isFinite(saved.base) ? saved.base : null, true);
+}
+
+function clearA2l() {
+  a2l = null;
+  remember();
+  refreshViews();
+  setStatus('A2L removed for this file', 'idle');
+}
+
+// ---------------------------------------------------------------------------
+// Opening an item
+// ---------------------------------------------------------------------------
+
+function formatValue(e) {
+  if (e.format === '8-bit') return '8-bit';
+  return `${e.format} ${e.big_endian ? 'HiLo' : 'LoHi'}`;
+}
+
+function openEntry(e) {
+  const fmtEl = document.getElementById('bit-mode');
+  if (fmtEl) fmtEl.value = formatValue(e);
+  setCursorOffset(e.offset, true);
+  state.view2d.startOffset = Math.max(0, e.offset - 16);
+  render2DView();
+  if (e.kind === 'VALUE') {
+    ensurePaneVisible('pane-hex');
+    setStatus(`${e.name} at ${fmtHex(e.offset)}${e.description ? ` — ${e.description}` : ''}`, 'ready');
+    return;
+  }
+  const step = { '8-bit': 1, '16-bit': 2 }[e.format] || 4;
+  state.view3d = {
+    offset: e.offset,
+    length: e.cols * e.rows * step,
+    cols: e.cols,
+    rows: e.rows,
+    label: `${e.name} • ${e.rows}×${e.cols}`,
+  };
+  const colsEl = document.getElementById('cols-input');
+  if (colsEl) colsEl.value = String(e.cols);
+  ensurePaneVisible('pane-3d');
+  render3DMap();
+  setStatus(`${e.name} (${e.rows}×${e.cols}) at ${fmtHex(e.offset)}${e.description ? ` — ${e.description}` : ''}`, 'ready');
+}
+
+// ---------------------------------------------------------------------------
+// Panel
+// ---------------------------------------------------------------------------
+
+function renderA2lList() {
+  const count = document.getElementById('a2l-count');
+  if (count) count.textContent = a2l ? String(a2l.entries.length) : '0';
+  document.getElementById('btn-a2l-clear')?.classList.toggle('hidden', !a2l);
+  document.getElementById('a2l-base-row')?.classList.toggle('hidden', !a2l);
+  searchEl?.classList.toggle('hidden', !a2l);
+  const src = document.getElementById('a2l-source');
+  if (src) src.textContent = a2l ? nameOf(a2l.path) : '';
+  if (baseEl && a2l && document.activeElement !== baseEl) baseEl.value = fmtHex(a2l.base, 8);
+  if (!listEl) return;
+
+  if (!a2l) {
+    listEl.innerHTML = `<div class="empty-state compact"><span class="empty-sub">${
+      state.activeBytes.length
+        ? 'Import the A2L file of this ECU / software to get the names, scalings and axes of its maps.'
+        : 'Open a dump first, then import its A2L file.'
+    }</span></div>`;
+    return;
+  }
+  const q = (searchEl?.value || '').trim().toLowerCase();
+  const hits = q
+    ? a2l.entries.filter(
+        (e) => e.name.toLowerCase().includes(q) || e.description.toLowerCase().includes(q) || fmtHex(e.offset).toLowerCase().includes(q)
+      )
+    : a2l.entries;
+  if (!hits.length) {
+    listEl.innerHTML = `<div class="empty-state compact"><span class="empty-sub">No A2L item matches.</span></div>`;
+    return;
+  }
+  const shown = hits.slice(0, MAX_SHOWN);
+  listEl.innerHTML =
+    shown
+      .map((e, k) => {
+        const dims = e.kind === 'VALUE' ? 'value' : `${e.rows}×${e.cols}`;
+        const unit = e.scaling.unit ? ` · ${escapeHtml(e.scaling.unit)}` : '';
+        return `<div class="map-card" data-k="${k}" title="${escapeHtml(e.description)}">
+        <div class="map-card-top"><span class="map-name">${escapeHtml(e.name)}</span><span class="amber">${dims}</span></div>
+        <div class="map-card-sub"><span class="muted">${escapeHtml(e.description || e.kind)}</span><span><span class="cyan">${fmtHex(e.offset)}</span>${unit}</span></div>
+      </div>`;
+      })
+      .join('') +
+    (hits.length > MAX_SHOWN
+      ? `<div class="empty-state compact"><span class="empty-sub">${hits.length - MAX_SHOWN} more: refine the search.</span></div>`
+      : '');
+  listEl.querySelectorAll('.map-card[data-k]').forEach((card) => {
+    card.addEventListener('click', () => {
+      listEl.querySelectorAll('.map-card.active').forEach((c) => c.classList.remove('active'));
+      card.classList.add('active');
+      openEntry(shown[Number(card.dataset.k)]);
+    });
+  });
+}
+
+document.getElementById('btn-a2l-import')?.addEventListener('click', async () => {
+  if (!state.activeBytes.length) return;
+  try {
+    const path = await open({
+      multiple: false,
+      title: 'A2L file of this ECU / software',
+      filters: [
+        { name: 'A2L (ASAP2)', extensions: ['a2l', 'A2L'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    });
+    if (typeof path === 'string') await importA2l(path);
+  } catch (err) {
+    setStatus(`Dialog error: ${err}`, 'error');
+  }
+});
+
+document.getElementById('btn-a2l-clear')?.addEventListener('click', clearA2l);
+searchEl?.addEventListener('input', renderA2lList);
+
+function applyBase() {
+  if (!a2l) return;
+  const t = (baseEl?.value || '').trim();
+  const base = /^0x[0-9a-f]+$/i.test(t) ? parseInt(t, 16) : /^\d+$/.test(t) ? Number(t) : NaN;
+  if (!Number.isSafeInteger(base) || base < 0) {
+    setStatus('A2L base: type an address such as 0x80000000', 'error');
+    baseEl?.focus();
+    return;
+  }
+  importA2l(a2l.path, base);
+}
+document.getElementById('btn-a2l-base')?.addEventListener('click', applyBase);
+baseEl?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    applyBase();
+  }
+});
+
+renderA2lList();

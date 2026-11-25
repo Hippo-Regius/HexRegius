@@ -1,3 +1,4 @@
+mod a2l;
 mod ecu_id;
 mod engine;
 mod maps;
@@ -286,6 +287,36 @@ fn cmd_write_project(path: String, contents: String) -> Result<(), String> {
     engine::write_file_safely(Path::new(&path), contents.as_bytes())
 }
 
+/// Largest A2L file read.
+const MAX_A2L_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Imports an A2L (ASAP2) file: its maps placed in the edited buffer.
+/// `base`: address of file offset 0 (None = detected).
+#[tauri::command]
+async fn cmd_import_a2l(
+    path: String,
+    base: Option<u64>,
+    state: State<'_, AppState>,
+) -> Result<a2l::A2lImport, String> {
+    let size = std::fs::metadata(&path)
+        .map_err(|e| format!("Cannot read {}: {}", path, e))?
+        .len();
+    if size > MAX_A2L_BYTES {
+        return Err(format!("{} is too large for an A2L file", path));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {}: {}", path, e))?;
+    // A2L files are often Latin-1: invalid UTF-8 bytes only touch descriptions.
+    let text = String::from_utf8_lossy(&bytes);
+    let buf = {
+        let b = state.0.lock().map_err(lock_err)?;
+        if !b.loaded {
+            return Err("Open the dump first, then import its A2L".to_string());
+        }
+        b.target_bytes.clone()
+    };
+    a2l::import(&text, &buf, base)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -311,7 +342,8 @@ pub fn run() {
             cmd_export_map_csv,
             cmd_apply_diff,
             cmd_read_project,
-            cmd_write_project
+            cmd_write_project,
+            cmd_import_a2l
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -142,6 +142,11 @@
             <span class="rail-label">Maps</span>
             <span class="badge" id="filtered-map-count">0</span>
           </button>
+          <button type="button" class="side-tab-btn rail-btn" data-side="side-a2l" title="A2L (ASAP2 / DAMOS) maps">
+            <i data-lucide="book-open"></i>
+            <span class="rail-label">A2L</span>
+            <span class="badge" id="a2l-count">0</span>
+          </button>
           <button type="button" class="side-tab-btn rail-btn" data-side="side-ecu" title="ECU identification">
             <i data-lucide="cpu"></i>
             <span class="rail-label">ECU</span>
@@ -217,6 +222,25 @@
                 <span class="empty-sub">No maps detected yet. Load a dump to scan it for maps.</span>
               </div>
             </div>
+          </div>
+
+          <div id="side-a2l" class="side-pane">
+            <div class="drawer-head"><h3>A2L maps</h3><span class="muted" id="a2l-source"></span></div>
+            <div class="drawer-tools">
+              <div class="drawer-tools-row">
+                <button type="button" id="btn-a2l-import" class="btn btn-soft" disabled title="Import the A2L (ASAP2) file of this ECU / software: names, scalings and axes of its maps">
+                  <i data-lucide="upload"></i><span>Import A2L…</span>
+                </button>
+                <button type="button" id="btn-a2l-clear" class="btn btn-ghost hidden" title="Forget the A2L of this file">Remove</button>
+              </div>
+              <div class="drawer-tools-row hidden" id="a2l-base-row">
+                <label for="a2l-base" class="toolbar-label" title="ECU address of the first byte of the file">Base</label>
+                <input type="text" id="a2l-base" class="field" title="ECU address of the first byte of the file (detected). Change it if the maps look shifted." />
+                <button type="button" id="btn-a2l-base" class="btn btn-soft">Apply</button>
+              </div>
+              <input type="text" id="a2l-search" class="field hidden" placeholder="Search: name, description, offset…" />
+            </div>
+            <div class="map-cards" id="a2l-list"></div>
           </div>
 
           <div id="side-ecu" class="side-pane">

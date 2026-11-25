@@ -16,6 +16,7 @@
 //   apply-diff.js   "Apply to…": File 1 -> File 2 changes applied to another file
 //   context-menu.js right-click menu
 //   project.js      projects (.hxr): files, definitions, bookmarks, unsaved edits
+//   a2l.js          A2L (ASAP2 / DAMOS) import: map names, scalings, axes
 
 import './modules/icons.js';
 import './modules/session.js';
@@ -36,6 +37,7 @@ import './modules/map-table.js';
 import './modules/map-defs.js';
 import './modules/apply-diff.js';
 import './modules/project.js';
+import './modules/a2l.js';
 import './modules/home.js';
 
 rebuildFluidSplit();

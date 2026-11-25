@@ -3,8 +3,8 @@
 //
 // A project is JSON holding the paths of File 1 / File 2 (with their size and
 // fingerprint, to detect a changed file), the map definitions, the
-// bookmarks, the unsaved edits (runs of bytes) and the view (map shown,
-// format, columns, 3D / table). The dumps themselves are not copied.
+// bookmarks, the unsaved edits (runs of bytes), the A2L file and the view
+// (map shown, format, columns, 3D / table). The dumps themselves are not copied.
 
 import { invoke } from '@tauri-apps/api/core';
 import { ask, message, open, save } from '@tauri-apps/plugin-dialog';
@@ -19,6 +19,7 @@ import { render3DMap } from './view3d.js';
 import { isTableMode, setMapView } from './map-table.js';
 import { openFiles } from './files.js';
 import { showContextMenu } from './context-menu.js';
+import { a2lSource, importA2l } from './a2l.js';
 
 const FORMAT = 'hexregius-project';
 const VERSION = 1;
@@ -61,6 +62,7 @@ function buildProject() {
     mapDefs: exportMapDefs(),
     bookmarks: state.bookmarks.map((b) => ({ offset: b.offset, label: b.label })),
     edits: editRuns(),
+    a2l: a2lSource(),
     view: {
       cursor: state.cursorOffset,
       view3d: { ...state.view3d },
@@ -159,6 +161,7 @@ export async function openProject(path = null) {
 
     importMapDefs(p.mapDefs);
     importBookmarks(p.bookmarks);
+    if (p.a2l?.path) await importA2l(p.a2l.path, Number.isFinite(p.a2l.base) ? p.a2l.base : null, true);
 
     let edited = 0;
     const runs = Array.isArray(p.edits) ? p.edits : [];

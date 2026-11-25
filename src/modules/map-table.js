@@ -19,7 +19,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
-import { currentFormat, escapeHtml, fmtHex, isTextInput, setStatus } from './utils.js';
+import { currentFormat, escapeHtml, fmtHex, isTextInput, parseFormat, setStatus } from './utils.js';
+import { a2lEntryAt } from './a2l.js';
 import { renderHexViewport, selRange, setCursorOffset, setRectSelection } from './hex-view.js';
 import { isEditedAt, writeBytesAt } from './edits.js';
 import { readSampleValue, render2DView } from './view2d.js';
@@ -110,6 +111,11 @@ function computeGrid() {
   const avail = Math.max(0, Math.floor((state.activeBytes.length - base) / step));
   const total = Math.min(Math.floor(state.view3d.length / step), avail);
   if (total < 4) return null;
+  // A2L map shown exactly: its own size (curves have a single row).
+  const e = a2lEntryAt(base);
+  if (e && e.cols * e.rows === total && parseFormat(e.format).step === step) {
+    return { base, step, endian, width, bits, float, cols: e.cols, rows: Math.min(MAX_ROWS, e.rows), map: zoneMap(), a2l: e };
+  }
   const requestedCols = Math.max(2, Math.min(128, Number(document.getElementById('cols-input')?.value) || 16));
   const cols = Math.max(2, Math.min(requestedCols, Math.floor(total / 2)));
   const rows = Math.max(2, Math.min(MAX_ROWS, Math.floor(total / cols)));
@@ -173,6 +179,10 @@ function readAxis(g, axisOff, count) {
 
 /** Raw axes { col, row } of a grid (null: no axis). Only with the map's own shape. */
 function axesOf(g) {
+  if (g.a2l) {
+    const ok = (ax, n) => (ax && ax.raw.length === n ? ax.raw : null);
+    return { col: ok(g.a2l.col_axis, g.cols), row: ok(g.a2l.row_axis, g.rows) };
+  }
   const mapShape = g.map && g.map.cols === g.cols && g.map.rows === g.rows;
   return {
     col: mapShape ? readAxis(g, g.map.col_axis, g.cols) : null,
@@ -241,7 +251,7 @@ export function renderMapTable() {
   if (zoneKey !== lastZoneKey) {
     lastZoneKey = zoneKey;
     anchor = focus = lin = null;
-    if (signedEl) signedEl.checked = !!g.map?.signed;
+    if (signedEl) signedEl.checked = !!(g.a2l ? g.a2l.signed : g.map?.signed);
   }
   if (signedEl) signedEl.disabled = !!g.float;
   const signed = !!signedEl?.checked && !g.float;

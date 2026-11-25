@@ -11,6 +11,7 @@ import { fileStorageKeys } from './bookmarks.js';
 import { renderMapCards } from './explorer.js';
 import { render3DMap } from './view3d.js';
 import { zoneAxes } from './map-table.js';
+import { a2lDefAt } from './a2l.js';
 
 const DEFS_PREFIX = 'hexregius.mapdefs.';
 const DEFS_MAX_FILES = 300;
@@ -137,9 +138,10 @@ function pruneOldDefs() {
 // Conversions
 // ---------------------------------------------------------------------------
 
-/** Definition of the zone starting at `offset`, or null. */
+/** Definition of the zone starting at `offset` (the user's, else the A2L's), or null. */
 export function getMapDef(offset) {
-  return defs[String(offset)] || null;
+  // The user's definition wins over the A2L's.
+  return defs[String(offset)] || a2lDefAt(offset);
 }
 
 export function toPhys(raw, def) {
