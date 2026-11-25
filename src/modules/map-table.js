@@ -22,7 +22,7 @@ import { renderHexViewport, selRange, setCursorOffset, setRectSelection } from '
 import { isEditedAt, writeBytesAt } from './edits.js';
 import { readSampleValue, render2DView } from './view2d.js';
 import { render3DMap, start3DLoop, stop3DLoop } from './view3d.js';
-import { defTitle, fmtPhys, getMapDef, toPhys, toRaw } from './map-defs.js';
+import { axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys, toRaw } from './map-defs.js';
 
 const VIEW_KEY = 'hexregius.mapView';
 const MAX_ROWS = 256;
@@ -167,6 +167,21 @@ function readAxis(g, axisOff, count) {
   return increasing(signed) ? signed : raw;
 }
 
+/** Raw axes { col, row } of a grid (null: no axis). Only with the map's own shape. */
+function axesOf(g) {
+  const mapShape = g.map && g.map.cols === g.cols && g.map.rows === g.rows;
+  return {
+    col: mapShape ? readAxis(g, g.map.col_axis, g.cols) : null,
+    row: mapShape ? readAxis(g, g.map.row_axis, g.rows) : null,
+  };
+}
+
+/** Raw axes of the zone shown in the 3D pane / table (see axesOf), or null. */
+export function zoneAxes() {
+  const g = computeGrid();
+  return g ? axesOf(g) : null;
+}
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
@@ -230,20 +245,24 @@ export function renderMapTable() {
   }
   const span = max - min || 1;
 
-  // Axes only apply when the grid has the map's own shape.
-  const mapShape = g.map && g.map.cols === g.cols && g.map.rows === g.rows;
-  const colAxis = mapShape ? readAxis(g, g.map.col_axis, g.cols) : null;
-  const rowAxis = mapShape ? readAxis(g, g.map.row_axis, g.rows) : null;
+  // Axes only apply when the grid has the map's own shape; real values when
+  // the definition gives them a scaling (raw value in the tooltip).
+  const { col: colAxis, row: rowAxis } = axesOf(g);
+  const colText = colAxis ? colAxis.map((v) => fmtAxis(v, def?.x)) : null;
+  const rowText = rowAxis ? rowAxis.map((v) => fmtAxis(v, def?.y)) : null;
+  const axisTip = (raw, axisDef) => (axisDef ? ` title="raw ${raw}"` : '');
 
   const parts = [];
   if (def) parts.push(`<div class="mt-title">${escapeHtml(defTitle(def))}</div>`);
-  parts.push('<table class="mt"><thead><tr><th class="mt-corner" title="Select all (Ctrl+A)">', colAxis || rowAxis ? 'Y \\ X' : '#', '</th>');
+  const corner = colAxis || rowAxis ? `${escapeHtml(axisLabel(def?.y, 'Y'))} \\ ${escapeHtml(axisLabel(def?.x, 'X'))}` : '#';
+  const cornerTip = [def?.y?.name && `Y: ${def.y.name}`, def?.x?.name && `X: ${def.x.name}`, 'Select all (Ctrl+A)'].filter(Boolean).join(' · ');
+  parts.push(`<table class="mt"><thead><tr><th class="mt-corner" title="${escapeHtml(cornerTip)}">${corner}</th>`);
   for (let c = 0; c < g.cols; c++) {
-    parts.push(`<th class="mt-col${colAxis ? ' axis' : ''}" data-col="${c}">${colAxis ? colAxis[c] : c}</th>`);
+    parts.push(`<th class="mt-col${colAxis ? ' axis' : ''}" data-col="${c}"${colAxis ? axisTip(colAxis[c], def?.x) : ''}>${colText ? colText[c] : c}</th>`);
   }
   parts.push('</tr></thead><tbody>');
   for (let r = 0; r < g.rows; r++) {
-    parts.push(`<tr><th class="mt-row${rowAxis ? ' axis' : ''}" data-row="${r}">${rowAxis ? rowAxis[r] : r}</th>`);
+    parts.push(`<tr><th class="mt-row${rowAxis ? ' axis' : ''}" data-row="${r}"${rowAxis ? axisTip(rowAxis[r], def?.y) : ''}>${rowText ? rowText[r] : r}</th>`);
     for (let c = 0; c < g.cols; c++) {
       const i = r * g.cols + c;
       const off = g.base + i * g.step;
@@ -269,8 +288,8 @@ export function renderMapTable() {
   grid.def = def;
   grid.shown = shown;
   grid.show = show;
-  grid.colAxis = colAxis;
-  grid.rowAxis = rowAxis;
+  grid.colText = colText;
+  grid.rowText = rowText;
   pullSelection();
 }
 
@@ -751,10 +770,10 @@ function buildCsv() {
   const corner = [g.def ? defTitle(g.def) : 'Raw values', what, fmtHex(g.base)].filter(Boolean).join(' · ');
   const lines = [];
   const head = [cell(corner)];
-  for (let c = 0; c < g.cols; c++) head.push(num(String(g.colAxis ? g.colAxis[c] : c)));
+  for (let c = 0; c < g.cols; c++) head.push(num(g.colText ? g.colText[c] : String(c)));
   lines.push(head.join(sep));
   for (let r = 0; r < g.rows; r++) {
-    const row = [num(String(g.rowAxis ? g.rowAxis[r] : r))];
+    const row = [num(g.rowText ? g.rowText[r] : String(r))];
     for (let c = 0; c < g.cols; c++) {
       const v = g.shown[r * g.cols + c];
       if (v === null || !Number.isFinite(v)) row.push('');

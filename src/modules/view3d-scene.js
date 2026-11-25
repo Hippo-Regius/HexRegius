@@ -9,7 +9,8 @@ import { fmtHex, setStatus } from './utils.js';
 import { isOffsetSelected, selRange, setCursorOffset } from './hex-view.js';
 import { isEditedAt } from './edits.js';
 import { readSampleValue } from './view2d.js';
-import { defTitle, fmtPhys, getMapDef, toPhys } from './map-defs.js';
+import { axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys } from './map-defs.js';
+import { zoneAxes } from './map-table.js';
 
 let scene3d, camera3d, renderer3d, controls3d, mesh3d;
 let group3d = null;
@@ -220,7 +221,10 @@ function tickIndexes(n) {
 }
 
 function addAxes3D(d) {
-  const { rows, cols, cell, W, D, H, minZ, maxZ, zMode } = d;
+  const { rows, cols, cell, W, D, H, minZ, maxZ, zMode, axes } = d;
+  // Axis breakpoints from the map header (real values with the definition), else indexes.
+  const colLabel = (c) => (axes?.col ? fmtAxis(axes.col[c], def3d?.x) : String(c));
+  const rowLabel = (r) => (axes?.row ? fmtAxis(axes.row[r], def3d?.y) : String(r));
   const x0 = -W / 2 - 0.9;
   const zFront = D / 2 + 0.9;
   const zBack = -D / 2 - 0.9;
@@ -236,22 +240,23 @@ function addAxes3D(d) {
   for (const c of colTicks) {
     const x = c * cell - W / 2;
     seg.push(x, 0, zFront, x, 0, zFront + 0.3);
-    const s = makeTextSprite(String(c), { color: '#38bdf8', size: 0.62 });
+    const s = makeTextSprite(colLabel(c), { color: '#38bdf8', size: 0.62 });
     s.position.set(x, 0, zFront + 0.95);
     group3d.add(s);
   }
   for (const r of rowTicks) {
     const z = r * cell - D / 2;
     seg.push(x0, 0, z, x0 - 0.3, 0, z);
-    const s = makeTextSprite(String(r), { color: '#fbbf24', size: 0.62 });
-    s.position.set(x0 - 0.95, 0, z);
+    const s = makeTextSprite(rowLabel(r), { color: '#fbbf24', size: 0.62 });
+    s.center.set(1, 0.5); // right-aligned: long breakpoints stay off the surface
+    s.position.set(x0 - 0.45, 0, z);
     group3d.add(s);
   }
 
-  const colTitle = makeTextSprite('COL', { color: '#38bdf8', size: 0.7 });
+  const colTitle = makeTextSprite(axes?.col ? axisLabel(def3d?.x, 'X') : 'COL', { color: '#38bdf8', size: 0.7 });
   colTitle.position.set(W / 2 + 1.8, 0, zFront + 0.95);
   group3d.add(colTitle);
-  const rowTitle = makeTextSprite('ROW', { color: '#fbbf24', size: 0.7 });
+  const rowTitle = makeTextSprite(axes?.row ? axisLabel(def3d?.y, 'Y') : 'ROW', { color: '#fbbf24', size: 0.7 });
   rowTitle.position.set(x0 - 0.95, 0, D / 2 + 1.5);
   group3d.add(rowTitle);
 
@@ -398,6 +403,13 @@ function showTooltip3D(pick, clientX, clientY) {
   const val = (p) => `${fmtPhys(p, def3d)}${unit}`;
 
   const lines = [`<span class="cyan">${fmtHex(off)}</span> • R${pick.r} C${pick.c}`];
+  const { axes } = cell3d;
+  if (axes?.col || axes?.row) {
+    const at = [];
+    if (axes.row) at.push(`${axisLabel(def3d?.y, 'Y')} ${fmtAxis(axes.row[pick.r], def3d?.y)}`);
+    if (axes.col) at.push(`${axisLabel(def3d?.x, 'X')} ${fmtAxis(axes.col[pick.c], def3d?.x)}`);
+    lines.push(`<span class="muted">${at.join(' · ')}</span>`);
+  }
   if (state.isSingleMode) {
     lines.push(`Val ${val(pb)} (${hex(b)})`);
     if (a !== b) lines.push(`<span class="amber">Orig ${val(pa)} (${hex(a)})</span>`);
@@ -742,9 +754,10 @@ export function draw3DMap() {
     }
   }
 
-  addAxes3D({ rows, cols, cell, W, D, H, minZ, maxZ, zMode });
+  const axes = zoneAxes();
+  addAxes3D({ rows, cols, cell, W, D, H, minZ, maxZ, zMode, axes });
 
-  cell3d = { rows, cols, step, baseOff, v1, v2, z, marks, zMode, cell, W, D, H, minZ, maxZ };
+  cell3d = { rows, cols, step, baseOff, v1, v2, z, marks, zMode, cell, W, D, H, minZ, maxZ, axes };
   state.has3d = true;
 
   const fitKey = `${rows}x${cols}x${heightScale}`;

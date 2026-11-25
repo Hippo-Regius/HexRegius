@@ -10,6 +10,7 @@ import { fmtHex, setStatus } from './utils.js';
 import { fileStorageKeys } from './bookmarks.js';
 import { renderMapCards } from './explorer.js';
 import { render3DMap } from './view3d.js';
+import { zoneAxes } from './map-table.js';
 
 const DEFS_PREFIX = 'hexregius.mapdefs.';
 const DEFS_MAX_FILES = 300;
@@ -40,7 +41,8 @@ let storageKeys = null;
 // Storage
 // ---------------------------------------------------------------------------
 
-function sanitize(d) {
+/** Name and scaling (factor / offset / unit / decimals) of a map or an axis. */
+function sanitizeScaling(d) {
   const factor = Number(d?.factor);
   const add = Number(d?.add);
   const decimals = Math.round(Number(d?.decimals));
@@ -51,6 +53,23 @@ function sanitize(d) {
     unit: String(d?.unit ?? '').slice(0, 16),
     decimals: Number.isFinite(decimals) ? Math.max(0, Math.min(6, decimals)) : 0,
   };
+}
+
+/** Axis scaling, or null when it changes nothing (raw breakpoints). */
+function sanitizeAxis(d) {
+  if (!d || typeof d !== 'object') return null;
+  const a = sanitizeScaling(d);
+  return a.name || a.unit || a.factor !== 1 || a.add !== 0 || a.decimals !== 0 ? a : null;
+}
+
+/** Map definition; `x` / `y`: scaling of the column / row axis (optional). */
+function sanitize(d) {
+  const def = sanitizeScaling(d);
+  const x = sanitizeAxis(d?.x);
+  const y = sanitizeAxis(d?.y);
+  if (x) def.x = x;
+  if (y) def.y = y;
+  return def;
 }
 
 export function loadMapDefsForFile(path, bytes) {
@@ -139,6 +158,16 @@ export function defTitle(def) {
   return `${def.name || 'Unnamed map'}${unit}`;
 }
 
+/** Breakpoint of an axis as text: real value when the axis has a scaling. */
+export function fmtAxis(raw, axisDef) {
+  return fmtPhys(toPhys(raw, axisDef), axisDef);
+}
+
+/** Short label of an axis: its unit, else its name, else `fallback`. */
+export function axisLabel(axisDef, fallback) {
+  return axisDef?.unit || axisDef?.name || fallback;
+}
+
 // ---------------------------------------------------------------------------
 // Popover
 // ---------------------------------------------------------------------------
@@ -147,10 +176,64 @@ const pop = document.getElementById('pop-mapdef');
 const btn = document.getElementById('btn-map-define');
 const field = (id) => document.getElementById(id);
 
-const presetEl = field('mapdef-preset');
-if (presetEl) {
-  presetEl.innerHTML =
-    '<option value="">Custom</option>' + PRESETS.map((p) => `<option value="${p.id}">${p.label}</option>`).join('');
+const PRESET_OPTIONS =
+  '<option value="">Custom</option>' + PRESETS.map((p) => `<option value="${p.id}">${p.label}</option>`).join('');
+
+/**
+ * Axis sections (X = columns, Y = rows): same fields as the map, ids
+ * "mapdef-x-…" / "mapdef-y-…". Shown only when the zone has axes.
+ */
+const axesBox = field('mapdef-axes');
+if (axesBox) {
+  axesBox.innerHTML = [
+    ['x', 'X axis (columns)', 'e.g. Engine speed'],
+    ['y', 'Y axis (rows)', 'e.g. Injection quantity'],
+  ]
+    .map(
+      ([k, title, example]) => `
+    <details class="mapdef-axis" id="mapdef-${k}-box">
+      <summary>${title} <span class="muted" id="mapdef-${k}-sum"></span></summary>
+      <div class="mapdef-grid">
+        <label for="mapdef-${k}-name">Name</label>
+        <input type="text" id="mapdef-${k}-name" class="field" maxlength="80" placeholder="${example}" />
+        <label for="mapdef-${k}-preset">Preset</label>
+        <select id="mapdef-${k}-preset" class="field"></select>
+        <label for="mapdef-${k}-factor">Factor</label>
+        <input type="text" id="mapdef-${k}-factor" class="field" value="1" />
+        <label for="mapdef-${k}-add">Offset</label>
+        <input type="text" id="mapdef-${k}-add" class="field" value="0" />
+        <label for="mapdef-${k}-unit">Unit</label>
+        <input type="text" id="mapdef-${k}-unit" class="field" maxlength="16" placeholder="rpm, mg/st, hPa…" />
+        <label for="mapdef-${k}-dec">Decimals</label>
+        <input type="number" id="mapdef-${k}-dec" class="field" min="0" max="6" value="0" />
+      </div>
+    </details>`
+    )
+    .join('');
+}
+
+/** Field prefixes: the map itself, then its two axes. */
+const SCALINGS = ['mapdef-', 'mapdef-x-', 'mapdef-y-'];
+const fieldOf = (prefix, name) => field(prefix + name);
+
+for (const prefix of SCALINGS) {
+  const presetEl = fieldOf(prefix, 'preset');
+  if (!presetEl) continue;
+  presetEl.innerHTML = PRESET_OPTIONS;
+  presetEl.addEventListener('change', () => {
+    const p = PRESETS.find((x) => x.id === presetEl.value);
+    if (!p) return;
+    fieldOf(prefix, 'factor').value = String(p.factor);
+    fieldOf(prefix, 'add').value = String(p.add);
+    fieldOf(prefix, 'unit').value = p.unit;
+    fieldOf(prefix, 'dec').value = String(p.decimals);
+  });
+  // Editing the scaling by hand: the preset becomes "Custom".
+  ['factor', 'add', 'unit'].forEach((name) =>
+    fieldOf(prefix, name)?.addEventListener('input', () => {
+      presetEl.value = presetFor(readScaling(prefix));
+    })
+  );
 }
 
 /** Preset matching the scaling, or '' (custom). */
@@ -159,16 +242,48 @@ function presetFor(d) {
   return p ? p.id : '';
 }
 
+const num = (text) => String(text).trim().replace(',', '.');
+
+/** Scaling typed in the fields with this prefix (factor 0 / invalid -> NaN). */
+function readScaling(prefix) {
+  return {
+    name: fieldOf(prefix, 'name').value.trim(),
+    factor: Number(num(fieldOf(prefix, 'factor').value)),
+    add: Number(num(fieldOf(prefix, 'add').value) || 0),
+    unit: fieldOf(prefix, 'unit').value.trim(),
+    decimals: fieldOf(prefix, 'dec').value,
+  };
+}
+
+function fillScaling(prefix, d) {
+  const s = d || PRESETS[0];
+  fieldOf(prefix, 'name').value = d?.name || '';
+  fieldOf(prefix, 'factor').value = String(s.factor);
+  fieldOf(prefix, 'add').value = String(s.add);
+  fieldOf(prefix, 'unit').value = s.unit;
+  fieldOf(prefix, 'dec').value = String(s.decimals);
+  fieldOf(prefix, 'preset').value = presetFor(s);
+}
+
 function fillForm() {
   const off = state.view3d.offset;
-  const d = getMapDef(off) || PRESETS[0];
+  const d = getMapDef(off);
   field('mapdef-offset').textContent = fmtHex(off);
-  field('mapdef-name').value = d.name || '';
-  field('mapdef-factor').value = String(d.factor);
-  field('mapdef-add').value = String(d.add);
-  field('mapdef-unit').value = d.unit;
-  field('mapdef-dec').value = String(d.decimals);
-  presetEl.value = presetFor(d);
+  fillScaling('mapdef-', d);
+  // Axis sections: only for the axes found in the map header.
+  const axes = zoneAxes();
+  for (const [k, axis] of [
+    ['x', axes?.col],
+    ['y', axes?.row],
+  ]) {
+    const box = field(`mapdef-${k}-box`);
+    if (!box) continue;
+    box.classList.toggle('hidden', !axis);
+    fillScaling(`mapdef-${k}-`, d?.[k]);
+    box.open = !!d?.[k];
+    const sum = field(`mapdef-${k}-sum`);
+    if (sum && axis) sum.textContent = `${axis.length} pts · ${axis[0]}…${axis[axis.length - 1]} raw`;
+  }
 }
 
 function closePopover() {
@@ -200,44 +315,29 @@ btn?.addEventListener('click', () => {
   }
 });
 
-presetEl?.addEventListener('change', () => {
-  const p = PRESETS.find((x) => x.id === presetEl.value);
-  if (!p) return;
-  field('mapdef-factor').value = String(p.factor);
-  field('mapdef-add').value = String(p.add);
-  field('mapdef-unit').value = p.unit;
-  field('mapdef-dec').value = String(p.decimals);
-});
-
-// Editing the scaling by hand: the preset becomes "Custom".
-['mapdef-factor', 'mapdef-add', 'mapdef-unit'].forEach((id) =>
-  field(id)?.addEventListener('input', () => {
-    presetEl.value = presetFor(
-      sanitize({
-        factor: field('mapdef-factor').value.replace(',', '.'),
-        add: field('mapdef-add').value.replace(',', '.'),
-        unit: field('mapdef-unit').value,
-      })
-    );
-  })
-);
-
 function saveForm() {
   const off = state.view3d.offset;
-  const factorText = field('mapdef-factor').value.trim().replace(',', '.');
-  const factor = Number(factorText);
-  if (!Number.isFinite(factor) || factor === 0) {
-    setStatus('Map definition: the factor must be a number other than 0', 'error');
-    field('mapdef-factor').focus();
-    return;
+  const read = {};
+  for (const [key, prefix, what] of [
+    ['map', 'mapdef-', 'the factor'],
+    ['x', 'mapdef-x-', 'the X axis factor'],
+    ['y', 'mapdef-y-', 'the Y axis factor'],
+  ]) {
+    // Hidden axis section (no axis with this layout): keeps what was saved.
+    if (key !== 'map' && field(`mapdef-${key}-box`)?.classList.contains('hidden')) {
+      read[key] = getMapDef(off)?.[key];
+      continue;
+    }
+    const s = readScaling(prefix);
+    if (!Number.isFinite(s.factor) || s.factor === 0) {
+      setStatus(`Map definition: ${what} must be a number other than 0`, 'error');
+      if (key !== 'map') field(`mapdef-${key}-box`).open = true;
+      fieldOf(prefix, 'factor').focus();
+      return;
+    }
+    read[key] = s;
   }
-  defs[String(off)] = sanitize({
-    name: field('mapdef-name').value.trim(),
-    factor,
-    add: field('mapdef-add').value.trim().replace(',', '.') || 0,
-    unit: field('mapdef-unit').value.trim(),
-    decimals: field('mapdef-dec').value,
-  });
+  defs[String(off)] = sanitize({ ...read.map, x: read.x, y: read.y });
   saveDefs();
   closePopover();
   refreshViews();

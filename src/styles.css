@@ -2470,6 +2470,26 @@ body.no-file .data-inspector {
 .mapdef-grid label {
   color: var(--text-muted);
 }
+#pop-mapdef {
+  max-height: 75vh;
+  overflow-y: auto;
+}
+.mapdef-axis {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  font-size: 12px;
+}
+.mapdef-axis summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.mapdef-axis[open] summary {
+  margin-bottom: 8px;
+}
+.mapdef-axis.hidden {
+  display: none;
+}
 .mapdef-actions {
   display: flex;
   justify-content: flex-end;
