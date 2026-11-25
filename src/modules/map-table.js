@@ -8,7 +8,9 @@
 //   hex, 2D and 3D selection (a table rectangle selects exactly its cells);
 // - CSV export of the table (axes + values as shown, for Excel);
 // - operations on the selection: + %, + value, = value, × factor, smoothing,
-//   +/- keys to step by 1. Each operation is a single undo step (Ctrl+Z).
+//   +/- keys to step by 1. Each operation is a single undo step (Ctrl+Z);
+// - copy / paste of cells (Ctrl+C / Ctrl+V) as real values, into the same
+//   map, another map or another file; one copied cell fills the selection.
 // Values are shown and edited as real values when the zone has a definition
 // (factor / offset / unit, see map-defs.js), raw values otherwise.
 
@@ -326,7 +328,7 @@ function updateStatus() {
   const head = `${fmtHex(g.base)} · ${g.rows}×${g.cols} · ${g.bits}-bit${g.step === 2 ? ` ${g.endian}` : ''}${grid.signed ? ' signed' : ''}`;
   const idx = selectedIndexes();
   if (!idx.length) {
-    statusEl.innerHTML = `<span>${head}</span><span class="muted">Click or drag to select · Shift+click to extend · +/− steps by 1 · type a number to edit</span>`;
+    statusEl.innerHTML = `<span>${head}</span><span class="muted">Click or drag to select · Shift+click to extend · +/− steps by 1 · type a number to edit · Ctrl+C / Ctrl+V to copy cells</span>`;
     return;
   }
   let mn = Infinity;
@@ -513,6 +515,108 @@ function smoothSelection() {
 }
 
 // ---------------------------------------------------------------------------
+// Copy / paste of cells (Ctrl+C / Ctrl+V in the table)
+// ---------------------------------------------------------------------------
+
+/**
+ * Copied block: real values (factor / offset applied), so pasting into a map
+ * with another definition keeps the same real values. Kept in memory for the
+ * session: it can be pasted into another map or another file.
+ */
+let clip = null;
+
+/** Selected cells as a rectangle { r0, r1, c0, c1 } (a run of cells = its rows). */
+function selBlock() {
+  const g = grid;
+  if (!g) return null;
+  if (lin) {
+    const r0 = Math.floor(lin[0] / g.cols);
+    const r1 = Math.floor(lin[1] / g.cols);
+    if (r0 === r1) return { r0, r1, c0: lin[0] % g.cols, c1: lin[1] % g.cols };
+    return null; // run over several rows: not a rectangle
+  }
+  return selRect();
+}
+
+function copyCells() {
+  const g = grid;
+  const s = selBlock();
+  if (!g || !s) {
+    setStatus('Table: select a rectangle of cells to copy', 'idle');
+    return;
+  }
+  // "F1" shown: copies the original values (handy to restore a part of a map).
+  const src = g.show === 'f1' ? g.orig : g.cur;
+  const rows = s.r1 - s.r0 + 1;
+  const cols = s.c1 - s.c0 + 1;
+  const values = [];
+  for (let r = s.r0; r <= s.r1; r++) {
+    for (let c = s.c0; c <= s.c1; c++) {
+      const v = src[r * g.cols + c];
+      values.push(v === null ? null : toPhys(v, g.def));
+    }
+  }
+  clip = { rows, cols, values };
+  const from = g.show === 'f1' ? ' from File 1' : '';
+  setStatus(`Table: copied ${rows}×${cols} cell${rows * cols > 1 ? 's' : ''}${from} — Ctrl+V to paste`, 'ready');
+}
+
+function pasteCells() {
+  const g = grid;
+  if (!g) return;
+  if (!clip) {
+    setStatus('Table: nothing to paste — copy cells first (Ctrl+C)', 'idle');
+    return;
+  }
+  const s = selBlock() || (focus ? { r0: focus.r, r1: focus.r, c0: focus.c, c1: focus.c } : null);
+  if (!s) {
+    setStatus('Table: click the cell where to paste', 'idle');
+    return;
+  }
+  // One copied cell on several selected cells: fills them all.
+  const fill = clip.rows === 1 && clip.cols === 1;
+  const rows = fill ? s.r1 - s.r0 + 1 : clip.rows;
+  const cols = fill ? s.c1 - s.c0 + 1 : clip.cols;
+  const r1 = Math.min(g.rows - 1, s.r0 + rows - 1);
+  const c1 = Math.min(g.cols - 1, s.c0 + cols - 1);
+  const cut = r1 < s.r0 + rows - 1 || c1 < s.c0 + cols - 1;
+
+  const [lo, hi] = valueRange(g, g.signed);
+  const writes = [];
+  let clamped = 0;
+  for (let r = s.r0; r <= r1; r++) {
+    for (let c = s.c0; c <= c1; c++) {
+      const v = fill ? clip.values[0] : clip.values[(r - s.r0) * clip.cols + (c - s.c0)];
+      if (v === null) continue;
+      let nv = Math.round(toRaw(v, g.def));
+      if (!Number.isFinite(nv)) continue;
+      if (nv < lo || nv > hi) {
+        clamped++;
+        nv = Math.max(lo, Math.min(hi, nv));
+      }
+      writes.push(...encodeValue(g, r * g.cols + c, nv));
+    }
+  }
+  const batch = writeBytesAt(writes);
+  renderHexViewport();
+  render2DView();
+  renderMapTable();
+  // Selects the pasted block (shared with the hex, 2D and 3D).
+  setSelection({ r: s.r0, c: s.c0 }, { r: r1, c: c1 });
+
+  const n = (r1 - s.r0 + 1) * (c1 - s.c0 + 1);
+  const notes = [];
+  if (cut) notes.push('cut at the edge of the map');
+  if (clamped) notes.push(`${clamped} clamped to ${fmtPhys(toPhys(lo, g.def), g.def)}…${fmtPhys(toPhys(hi, g.def), g.def)}`);
+  setStatus(
+    batch.length
+      ? `Table: pasted ${n} cell${n > 1 ? 's' : ''}${notes.length ? ` — ${notes.join(', ')}` : ''}`
+      : `Table: pasted ${n} cell${n > 1 ? 's' : ''}, no value changed`,
+    cut || clamped ? 'idle' : 'ready'
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
 
@@ -582,6 +686,12 @@ scrollEl?.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
     e.preventDefault();
     setSelection({ r: 0, c: 0 }, { r: g.rows - 1, c: g.cols - 1 });
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'v')) {
+    e.preventDefault();
+    if (e.key.toLowerCase() === 'c') copyCells();
+    else pasteCells();
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;

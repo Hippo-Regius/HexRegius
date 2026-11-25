@@ -2,7 +2,7 @@
 
 import { state } from './state.js';
 import { fmtBytes, fmtHex, latin1Bytes, setStatus } from './utils.js';
-import { hexScroller, renderHexViewport, selRange, setCursorOffset, updateSelectionInfo } from './hex-view.js';
+import { hexScroller, isOffsetSelected, renderHexViewport, selRange, setCursorOffset, updateSelectionInfo } from './hex-view.js';
 import { writeBytesBatch } from './edits.js';
 import { render2DView } from './view2d.js';
 
@@ -19,7 +19,13 @@ function bytesForCopy() {
   const sel = selRange() || [state.cursorOffset, state.cursorOffset];
   const src = !state.isSingleMode && state.copySource === 'f1' ? state.baseBytes : state.activeBytes;
   const end = Math.min(sel[1], src.length - 1, sel[0] + MAX_COPY_BYTES - 1);
-  return { bytes: src.subarray(sel[0], end + 1), start: sel[0], truncated: end < sel[1] };
+  const bytes = src.subarray(sel[0], end + 1);
+  // Rectangle from the map table: only the bytes of its cells.
+  if (selRange() && state.selRect) {
+    const kept = bytes.filter((_, k) => isOffsetSelected(sel[0] + k, sel));
+    return { bytes: kept, start: sel[0], truncated: end < sel[1] };
+  }
+  return { bytes, start: sel[0], truncated: end < sel[1] };
 }
 
 function clipboardTextForCopy() {
