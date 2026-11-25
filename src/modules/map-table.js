@@ -9,6 +9,8 @@
 // - CSV export of the table (axes + values as shown, for Excel);
 // - operations on the selection: + %, + value, = value, × factor, smoothing,
 //   +/- keys to step by 1. Each operation is a single undo step (Ctrl+Z);
+// - reference map (right-click): another map of the same size shows the
+//   reference values or the Δ % against it, from any file;
 // - copy / paste of cells (Ctrl+C / Ctrl+V) as real values, into the same
 //   map, another map or another file; one copied cell fills the selection.
 // Values are shown and edited as real values when the zone has a definition
@@ -193,19 +195,38 @@ function heatColor(t) {
   return `hsla(${hue}, 80%, 52%, 0.34)`;
 }
 
+const isPctShow = (show) => show === 'pct' || show === 'refpct';
+const isRefShow = (show) => show === 'refv' || show === 'refpct';
+
 function fmtPct(p) {
   if (!Number.isFinite(p)) return '—';
   const s = p.toFixed(1);
   return p > 0 ? `+${s}` : s;
 }
 
+/**
+ * "Show" choices: the values, and depending on the context the File 1
+ * values / Δ % vs File 1 (compare mode) and the reference values / Δ % vs
+ * reference (a reference map of the same size, see setReference).
+ */
+function refreshShowOptions(g, compare) {
+  if (!showEl) return;
+  const refOk = !!(g && reference && reference.rows === g.rows && reference.cols === g.cols);
+  const opts = [['f2', compare ? 'F2 values' : 'Values']];
+  if (compare) opts.push(['f1', 'F1 values'], ['pct', 'Δ % vs F1']);
+  if (refOk) opts.push(['refv', 'Reference values'], ['refpct', 'Δ % vs reference']);
+  const prev = showEl.value;
+  showEl.innerHTML = opts.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
+  showEl.value = opts.some(([v]) => v === prev) ? prev : 'f2';
+  showEl.classList.toggle('hidden', opts.length < 2);
+}
+
 export function renderMapTable() {
   if (!tableEl) return;
   const compare = !state.isSingleMode && state.baseBytes.length > 0;
-  showEl?.classList.toggle('hidden', !compare);
-  if (!compare && showEl) showEl.value = 'f2';
 
   grid = computeGrid();
+  refreshShowOptions(grid, compare);
   if (!grid) {
     cellEls = [];
     tableEl.innerHTML = `<div class="empty-state compact"><span class="empty-sub">Pick a map in the Maps panel, or click "Cursor" to show the values at the hex cursor.</span></div>`;
@@ -236,8 +257,11 @@ export function renderMapTable() {
     orig[i] = compare ? valueAt(state.baseBytes, g, i, signed) : cur[i];
     const pCur = cur[i] === null ? null : toPhys(cur[i], def);
     const pOrig = orig[i] === null ? null : toPhys(orig[i], def);
+    const pRef = reference?.values[i] ?? null;
     if (show === 'f1') shown[i] = pOrig;
     else if (show === 'pct') shown[i] = pOrig ? ((pCur - pOrig) / Math.abs(pOrig)) * 100 : 0;
+    else if (show === 'refv') shown[i] = pRef;
+    else if (show === 'refpct') shown[i] = pRef === null || pCur === null ? null : pRef ? ((pCur - pRef) / Math.abs(pRef)) * 100 : 0;
     else shown[i] = pCur;
     if (shown[i] !== null && Number.isFinite(shown[i])) {
       if (shown[i] < min) min = shown[i];
@@ -271,9 +295,12 @@ export function renderMapTable() {
       let edited = false;
       for (let k = 0; k < g.step; k++) if (isEditedAt(off + k)) edited = true;
       if (edited) cls += ' ed';
-      if (compare && cur[i] !== orig[i]) cls += ' df';
+      if (isRefShow(show)) {
+        const pRef = reference.values[i];
+        if (pRef !== null && cur[i] !== null && Math.abs(toPhys(cur[i], def) - pRef) > 1e-9) cls += ' df';
+      } else if (compare && cur[i] !== orig[i]) cls += ' df';
       const v = shown[i];
-      const text = v === null ? '—' : show === 'pct' ? fmtPct(v) : fmtPhys(v, def);
+      const text = v === null ? '—' : isPctShow(show) ? fmtPct(v) : fmtPhys(v, def);
       // background-color only: the selection layer (background-image, see CSS) stays visible.
       const bg = v === null ? '' : ` style="background-color:${heatColor((v - min) / span)}"`;
       parts.push(`<td class="${cls.trim()}" data-i="${i}"${bg}>${text}</td>`);
@@ -345,7 +372,11 @@ function syncButtons() {
 function updateStatus() {
   if (!statusEl || !grid) return;
   const g = grid;
-  const head = `${fmtHex(g.base)} · ${g.rows}×${g.cols} · ${g.bits}-bit${g.step === 2 ? ` ${g.endian}` : ''}${grid.signed ? ' signed' : ''}`;
+  let head = `${fmtHex(g.base)} · ${g.rows}×${g.cols} · ${g.bits}-bit${g.step === 2 ? ` ${g.endian}` : ''}${grid.signed ? ' signed' : ''}`;
+  if (reference) {
+    const fits = reference.rows === g.rows && reference.cols === g.cols;
+    head += ` · <span class="${fits ? 'cyan' : 'muted'}" title="Reference map (right-click to change)">Ref ${escapeHtml(reference.label)}${fits ? '' : ` (${reference.rows}×${reference.cols}: other size)`}</span>`;
+  }
   const idx = selectedIndexes();
   if (!idx.length) {
     statusEl.innerHTML = `<span>${head}</span><span class="muted">Click or drag to select · Shift+click to extend · +/− steps by 1 · type a number to edit · Ctrl+C / Ctrl+V to copy cells</span>`;
@@ -567,17 +598,23 @@ function copyCells() {
   }
   // "F1" shown: copies the original values (handy to restore a part of a map).
   const src = g.show === 'f1' ? g.orig : g.cur;
+  const fromRef = g.show === 'refv';
   const rows = s.r1 - s.r0 + 1;
   const cols = s.c1 - s.c0 + 1;
   const values = [];
   for (let r = s.r0; r <= s.r1; r++) {
     for (let c = s.c0; c <= s.c1; c++) {
-      const v = src[r * g.cols + c];
+      const i = r * g.cols + c;
+      if (fromRef) {
+        values.push(reference.values[i]);
+        continue;
+      }
+      const v = src[i];
       values.push(v === null ? null : toPhys(v, g.def));
     }
   }
   clip = { rows, cols, values };
-  const from = g.show === 'f1' ? ' from File 1' : '';
+  const from = g.show === 'f1' ? ' from File 1' : fromRef ? ' from the reference' : '';
   setStatus(`Table: copied ${rows}×${cols} cell${rows * cols > 1 ? 's' : ''}${from} — Ctrl+V to paste`, 'ready');
 }
 
@@ -634,6 +671,39 @@ function pasteCells() {
       : `Table: pasted ${n} cell${n > 1 ? 's' : ''}, no value changed`,
     cut || clamped ? 'idle' : 'ready'
   );
+}
+
+// ---------------------------------------------------------------------------
+// Reference map (comparison of two maps)
+// ---------------------------------------------------------------------------
+
+/**
+ * Map kept as a reference: real values of the map shown when it was set
+ * (any file). Another map of the same size can then show the reference
+ * values or the Δ % against it ("Show" list), and copy cells from it.
+ */
+let reference = null;
+
+function setReference() {
+  const g = grid;
+  if (!g) return;
+  const src = g.show === 'f1' ? g.orig : g.cur;
+  const file = g.show === 'f1' ? state.file1Name : state.isSingleMode ? state.file1Name : state.file2Name;
+  const name = g.def?.name || fmtHex(g.base);
+  reference = {
+    rows: g.rows,
+    cols: g.cols,
+    values: src.map((v) => (v === null ? null : toPhys(v, g.def))),
+    label: `${name} · ${file}`,
+  };
+  renderMapTable();
+  setStatus(`Reference set: ${reference.label} (${g.rows}×${g.cols}) — open another map of the same size, then Show → Δ % vs reference`, 'ready');
+}
+
+function clearReference() {
+  reference = null;
+  renderMapTable();
+  setStatus('Reference cleared', 'idle');
 }
 
 // ---------------------------------------------------------------------------
@@ -718,6 +788,9 @@ tableEl?.addEventListener('contextmenu', (e) => {
     { label: 'Set to a value…', action: askValue('set'), disabled: !n },
     { label: 'Multiply by…', action: askValue('mul'), disabled: !n },
     { label: 'Smooth', action: smoothSelection, disabled: n < 2 },
+    '-',
+    { label: 'Set as reference', action: setReference },
+    ...(reference ? [{ label: 'Clear reference', action: clearReference }] : []),
     '-',
     { label: 'Select all', hint: 'Ctrl+A', action: () => setSelection({ r: 0, c: 0 }, { r: grid.rows - 1, c: grid.cols - 1 }) },
     { label: 'Define map…', action: () => document.getElementById('btn-map-define')?.click() },
@@ -806,7 +879,7 @@ function buildCsv() {
   const num = (text) => (commaDecimal ? text.replace('.', ',') : text);
   const cell = (text) => (/[";,\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
 
-  const what = g.show === 'pct' ? 'Δ % vs F1' : g.show === 'f1' ? 'F1' : '';
+  const what = { pct: 'Δ % vs F1', f1: 'F1', refv: `Reference: ${reference?.label}`, refpct: `Δ % vs ${reference?.label}` }[g.show] || '';
   const corner = [g.def ? defTitle(g.def) : 'Raw values', what, fmtHex(g.base)].filter(Boolean).join(' · ');
   const lines = [];
   const head = [cell(corner)];
@@ -817,7 +890,7 @@ function buildCsv() {
     for (let c = 0; c < g.cols; c++) {
       const v = g.shown[r * g.cols + c];
       if (v === null || !Number.isFinite(v)) row.push('');
-      else row.push(num(g.show === 'pct' ? v.toFixed(1) : fmtPhys(v, g.def)));
+      else row.push(num(isPctShow(g.show) ? v.toFixed(1) : fmtPhys(v, g.def)));
     }
     lines.push(row.join(sep));
   }
