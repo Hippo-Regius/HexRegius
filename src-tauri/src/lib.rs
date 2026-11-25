@@ -1,6 +1,7 @@
 mod ecu_id;
 mod engine;
 mod maps;
+mod patch;
 
 use engine::{AppState, CompareSummary, EditorStatus, LoadedFiles, analyze_buffers};
 use std::path::Path;
@@ -214,6 +215,42 @@ fn cmd_export_map_csv(output_path: String, contents: String) -> Result<(), Strin
         .map_err(|e| format!("Cannot export map to {}: {}", output_path, e))
 }
 
+/// Applies the changes File 1 -> File 2 (the editor buffer, edits included)
+/// to another file of the same ECU / software. Without `output_path`: only
+/// reports what would be done; with it: also writes the patched file there
+/// (never over File 1 or File 2).
+#[tauri::command]
+async fn cmd_apply_diff(
+    target_path: String,
+    output_path: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<patch::PatchPlan, String> {
+    let (ori, modded, f1_path, f2_path) = {
+        let buf = state.0.lock().map_err(lock_err)?;
+        if !buf.loaded || buf.single_file_mode {
+            return Err("Compare an ORI (File 1) with its MOD (File 2) first".to_string());
+        }
+        (
+            buf.file1_bytes.clone(),
+            buf.target_bytes.clone(),
+            buf.file1_path.clone(),
+            buf.file2_path.clone(),
+        )
+    };
+    let target =
+        std::fs::read(&target_path).map_err(|e| format!("Cannot read {}: {}", target_path, e))?;
+    let (patched, plan) = patch::apply_diff(&ori, &modded, &target)?;
+    if let Some(out) = output_path {
+        if engine::same_file(&out, &f1_path) || engine::same_file(&out, &f2_path) {
+            return Err(
+                "Choose another file name: File 1 and File 2 are never overwritten".to_string(),
+            );
+        }
+        engine::write_file_safely(Path::new(&out), &patched)?;
+    }
+    Ok(plan)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -236,7 +273,8 @@ pub fn run() {
             cmd_sync_target_buffer,
             cmd_save_edited_file,
             export_comparison_report,
-            cmd_export_map_csv
+            cmd_export_map_csv,
+            cmd_apply_diff
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

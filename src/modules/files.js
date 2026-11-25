@@ -251,6 +251,7 @@ async function runAnalysis(options = {}) {
 
       updateKpiTiles(summary);
       document.getElementById('btn-export').disabled = true;
+      document.getElementById('btn-apply-diff').disabled = true;
 
       setStatus(`Loaded ${state.file1Name} (${fmtBytes(f1Bytes.length)}) — ${mapSummary()}`, 'ready');
     } else {
@@ -269,6 +270,7 @@ async function runAnalysis(options = {}) {
 
       updateKpiTiles(summary);
       document.getElementById('btn-export').disabled = false;
+      document.getElementById('btn-apply-diff').disabled = false;
 
       setStatus(
         `Compared ${state.file1Name} vs ${state.file2Name} — ${state.blocks.length} diff blocks, ${mapSummary()}`,

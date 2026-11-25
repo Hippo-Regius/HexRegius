@@ -269,7 +269,7 @@ pub fn write_file_safely(path: &Path, data: &[u8]) -> Result<(), String> {
 
 /// Compares two paths, resolving case / `..` / links (on Windows,
 /// "C:\a.bin" and "c:\A.BIN" are the same file).
-fn same_file(a: &str, b: &str) -> bool {
+pub(crate) fn same_file(a: &str, b: &str) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(ca), Ok(cb)) => ca == cb,
         _ => Path::new(a) == Path::new(b) || a.eq_ignore_ascii_case(b),
