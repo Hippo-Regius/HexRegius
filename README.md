@@ -50,6 +50,7 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 </p>
 
 **Editing**
+- Map table: the selected map as a grid of values with its axes and a heat map; select cells (click, drag, Shift, row / column headers) and apply + %, + value, = value, × factor or smoothing, or step with the + / − keys
 - Hex and ASCII editor, built for large files
 - Find, replace, fill a range
 - Unlimited undo / redo during the session

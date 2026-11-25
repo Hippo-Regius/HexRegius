@@ -8,6 +8,7 @@ import { ensurePaneVisible } from './layout.js';
 import { selRange, setCursorOffset } from './hex-view.js';
 import { isEditedAt } from './edits.js';
 import { readSampleValue } from './view2d.js';
+import { isTableMode, renderMapTable } from './map-table.js';
 
 let scene3d, camera3d, renderer3d, controls3d, mesh3d;
 let group3d = null;
@@ -551,6 +552,12 @@ function init3DScene() {
 }
 
 export function render3DMap() {
+  // Table mode: same zone, shown as an editable grid (map-table.js).
+  if (isTableMode()) {
+    state.has3d = true;
+    renderMapTable();
+    return;
+  }
   init3DScene();
   const empty = document.getElementById('map3d-empty');
   const badge = document.getElementById('map3d-badge');
@@ -801,7 +808,7 @@ export function schedule3DRefresh() {
 
 /**
  * Shows in 3D a window of about 256 values starting at `offset`
- * (same layout as "Cursor 3D"). `prefix` is used for the badge label.
+ * (same layout as the "Cursor" button). `prefix` is used for the badge label.
  */
 function show3DWindowAt(offset, prefix) {
   const fmt = document.getElementById('bit-mode')?.value || '16-bit LoHi';

@@ -415,8 +415,13 @@
             <!-- ======================= 3D ======================= -->
             <section id="pane-3d" class="view-pane view3d-panel hidden-pane">
               <div class="view-toolbar">
+                <div class="seg-group" id="map-view-group" title="Show the map as a 3D surface or as an editable table">
+                  <button type="button" class="seg-btn active" data-mapview="3d">3D</button>
+                  <button type="button" class="seg-btn" data-mapview="table">Table</button>
+                </div>
+
                 <button type="button" id="btn-sync-cursor-to-3d" class="btn btn-soft" disabled title="Show 256 bytes at the hex cursor">
-                  <i data-lucide="scan"></i><span>Cursor 3D</span>
+                  <i data-lucide="scan"></i><span>Cursor</span>
                 </button>
 
                 <div class="toolbar-group">
@@ -427,7 +432,7 @@
                     <option value="8-bit">8U</option>
                   </select>
                 </div>
-                <div class="toolbar-group">
+                <div class="toolbar-group only-3d">
                   <label for="z-mode" class="toolbar-label">Height</label>
                   <select id="z-mode" class="field">
                     <option value="file2">F2 / Active</option>
@@ -444,8 +449,8 @@
 
                 <div class="toolbar-spacer"></div>
 
-                <button type="button" id="btn-reset-3d" class="btn btn-soft btn-icon" title="Reset camera"><i data-lucide="rotate-ccw"></i></button>
-                <div class="popover-anchor">
+                <button type="button" id="btn-reset-3d" class="btn btn-soft btn-icon only-3d" title="Reset camera"><i data-lucide="rotate-ccw"></i></button>
+                <div class="popover-anchor only-3d">
                   <button type="button" class="btn btn-soft btn-icon" data-popover-toggle="pop-3d" title="Display options"><i data-lucide="settings-2"></i></button>
                   <div class="popover hidden" id="pop-3d">
                     <div class="popover-title">Display</div>
@@ -460,7 +465,38 @@
                 </div>
               </div>
 
-              <div class="canvas-wrap">
+              <!-- Table mode: edit the values of the map (see map-table.js) -->
+              <div class="view-toolbar table-toolbar only-table">
+                <div class="toolbar-group">
+                  <select id="tbl-op" class="field field-narrow" title="Operation applied to the selected cells">
+                    <option value="pct">+ %</option>
+                    <option value="add">+ value</option>
+                    <option value="set">= value</option>
+                    <option value="mul">× factor</option>
+                  </select>
+                  <input type="text" id="tbl-val" class="field field-num tbl-val" placeholder="5" title="Value (negative to decrease). Enter applies." />
+                  <button type="button" id="btn-tbl-apply" class="btn btn-amber" disabled title="Apply to the selected cells (Enter)">Apply</button>
+                </div>
+                <button type="button" id="btn-tbl-smooth" class="btn btn-soft" disabled title="Smooth the selection: each cell becomes the average of itself and its neighbours">
+                  <i data-lucide="waves"></i><span>Smooth</span>
+                </button>
+                <div class="toolbar-spacer"></div>
+                <select id="tbl-show" class="field field-narrow hidden" title="Value shown in the cells">
+                  <option value="f2">F2 values</option>
+                  <option value="f1">F1 values</option>
+                  <option value="pct">Δ % vs F1</option>
+                </select>
+                <label class="check-row" title="Read the values as signed (negative numbers, e.g. temperatures)"><input type="checkbox" id="tbl-signed" /><span>Signed</span></label>
+              </div>
+
+              <div class="map-table-wrap only-table">
+                <div class="map-table-scroll" id="map-table-scroll" tabindex="0">
+                  <div id="map-table"></div>
+                </div>
+                <div class="map-table-status" id="map-table-status"></div>
+              </div>
+
+              <div class="canvas-wrap only-3d">
                 <canvas id="map3d-canvas"></canvas>
                 <div id="map3d-badge" class="map3d-badge hidden"></div>
                 <div id="map3d-legend" class="map3d-legend hidden">
@@ -471,7 +507,7 @@
                 <div id="map3d-files" class="map3d-files hidden"></div>
                 <div id="map3d-empty" class="empty-state overlay">
                   <span class="empty-title">3D Map Surface</span>
-                  <span class="empty-sub">Pick a map in the Maps panel or click "Cursor 3D".</span>
+                  <span class="empty-sub">Pick a map in the Maps panel or click "Cursor".</span>
                 </div>
                 <div id="map3d-tooltip" class="map3d-tooltip hidden"></div>
               </div>

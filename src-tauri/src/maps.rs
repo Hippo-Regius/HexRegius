@@ -227,19 +227,21 @@ fn header_map_at(buf: &[u8], off: usize) -> Option<Found> {
         }
         // Values may be stored row by row along X or along Y, and may be
         // signed: keep the reading that gives the cleanest surface.
-        let mut best: Option<(Quality, usize)> = None;
+        let mut best: Option<(Quality, usize, bool)> = None;
         for signed in [false, true] {
             let vals = read_grid(buf, data, n, be, signed);
             for width in [nx, ny] {
                 if let Some(q) = grid_quality(&vals, width, n / width)
                     && q.is_header_map()
-                    && best.is_none_or(|(b, _)| q.smooth > b.smooth)
+                    && best.is_none_or(|(b, ..)| q.smooth > b.smooth)
                 {
-                    best = Some((q, width));
+                    best = Some((q, width, signed));
                 }
             }
         }
-        let (q, width) = best?;
+        let (q, width, signed) = best?;
+        // Rows stored along X: the columns follow the X axis, the rows the Y axis.
+        let (col_axis, row_axis) = if width == nx { (ax, ay) } else { (ay, ax) };
         return Some(Found {
             start: off,
             end,
@@ -257,6 +259,9 @@ fn header_map_at(buf: &[u8], off: usize) -> Option<Found> {
                 method: "header",
                 big_endian: be,
                 changed_bytes: 0,
+                signed,
+                col_axis: Some(col_axis),
+                row_axis: Some(row_axis),
             },
         });
     }
@@ -381,6 +386,9 @@ fn blind_map_at(buf: &[u8], le: &[u16], be: &[u16], off: usize, free_end: usize)
             method: "blind",
             big_endian,
             changed_bytes: 0,
+            signed: false,
+            col_axis: None,
+            row_axis: None,
         },
     })
 }
@@ -546,6 +554,8 @@ mod tests {
             ),
             (9, 13, "header", "detected")
         );
+        // Axes: X (9 values) right after the header, then Y (13 values).
+        assert_eq!((m1.col_axis, m1.row_axis), (Some(104), Some(104 + 9 * 2)));
         let m2 = maps
             .iter()
             .find(|m| m.offset == 2000 + 4 + 18 * 2 + 5 * 2)

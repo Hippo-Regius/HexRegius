@@ -11,6 +11,7 @@
 //   files.js        load / save           view3d.js     3D map view
 //   ecu.js          ECU identification    explorer.js   blocks and maps (sidebar)
 //   bookmarks.js    bookmarks             home.js       home screen, recent files, drag & drop
+//   map-table.js    map values as an editable table ("Table" mode of the 3D pane)
 
 import './modules/icons.js';
 import './modules/session.js';
@@ -27,6 +28,7 @@ import './modules/clipboard.js';
 import './modules/hex-tools.js';
 import './modules/view2d.js';
 import './modules/view3d.js';
+import './modules/map-table.js';
 import './modules/home.js';
 
 rebuildFluidSplit();

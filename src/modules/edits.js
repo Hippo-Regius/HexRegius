@@ -49,6 +49,25 @@ export function writeBytesBatch(startOff, values) {
   return batch;
 }
 
+/**
+ * Writes scattered bytes ([{ off, val }]) as a single undo step
+ * (map table: a selection of cells). Returns the batch.
+ */
+export function writeBytesAt(writes) {
+  const batch = [];
+  for (const { off, val } of writes) {
+    if (off < 0 || off >= state.activeBytes.length) continue;
+    const oldVal = state.activeBytes[off];
+    if (writeByte(off, val)) batch.push({ off, oldVal, newVal: val });
+  }
+  if (batch.length) {
+    state.undoStack.push(batch);
+    state.redoStack = [];
+    updateEditBadges();
+  }
+  return batch;
+}
+
 export function applyByteEdit(off, newVal, recordUndo = true) {
   const oldVal = state.activeBytes[off];
   if (!writeByte(off, newVal)) return;

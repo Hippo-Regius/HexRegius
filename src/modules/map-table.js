@@ -1,0 +1,541 @@
+// Map table: the zone shown in the 3D pane as an editable grid of values.
+//
+// - "3D / Table" switch in the 3D toolbar (remembered);
+// - same zone, format (8 / 16-bit, LoHi / HiLo) and column count as the 3D;
+// - axes read from the map header when the engine found one;
+// - selection with the mouse (click, drag, Shift+click, row / column headers)
+//   or the keyboard (arrows, Shift+arrows, Ctrl+A);
+// - operations on the selection: + %, + value, = value, × factor, smoothing,
+//   +/- keys to step by 1. Each operation is a single undo step (Ctrl+Z).
+// Values are raw (no factor): a percentage works the same on raw values.
+
+import { state } from './state.js';
+import { fmtHex, isTextInput, setStatus } from './utils.js';
+import { renderHexViewport, setCursorOffset } from './hex-view.js';
+import { isEditedAt, writeBytesAt } from './edits.js';
+import { readSampleValue, render2DView } from './view2d.js';
+import { render3DMap, start3DLoop, stop3DLoop } from './view3d.js';
+
+const VIEW_KEY = 'hexregius.mapView';
+const MAX_ROWS = 256;
+
+let mapView = '3d';
+try {
+  mapView = localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : '3d';
+} catch {
+  /* storage unavailable */
+}
+
+const scrollEl = document.getElementById('map-table-scroll');
+const tableEl = document.getElementById('map-table');
+const statusEl = document.getElementById('map-table-status');
+const signedEl = document.getElementById('tbl-signed');
+const showEl = document.getElementById('tbl-show');
+const opEl = document.getElementById('tbl-op');
+const valEl = document.getElementById('tbl-val');
+const applyBtn = document.getElementById('btn-tbl-apply');
+const smoothBtn = document.getElementById('btn-tbl-smooth');
+
+/** Current grid (null = nothing to show). */
+let grid = null;
+/** Selection: anchor and focus cells ({ r, c }). */
+let anchor = null;
+let focus = null;
+let dragging = false;
+/** Cell elements, index = r * cols + c. */
+let cellEls = [];
+/** Key of the last zone: a new zone resets the selection and the "Signed" box. */
+let lastZoneKey = '';
+
+export function isTableMode() {
+  return mapView === 'table';
+}
+
+function applyViewClasses() {
+  document.getElementById('pane-3d')?.classList.toggle('table-mode', isTableMode());
+  document.querySelectorAll('#map-view-group .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mapview === mapView));
+}
+
+function setMapView(view) {
+  mapView = view === 'table' ? 'table' : '3d';
+  try {
+    localStorage.setItem(VIEW_KEY, mapView);
+  } catch {
+    /* storage unavailable */
+  }
+  applyViewClasses();
+  if (isTableMode()) {
+    stop3DLoop();
+    renderMapTable();
+    scrollEl?.focus();
+  } else {
+    // The 3D canvas was hidden: let the layout settle before rebuilding the scene.
+    requestAnimationFrame(() => {
+      start3DLoop();
+      render3DMap();
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reading / writing values
+// ---------------------------------------------------------------------------
+
+/** Map from the engine matching the zone shown (axes, signedness). */
+function zoneMap() {
+  const v = state.view3d;
+  return state.maps.find((m) => m.offset === v.offset && m.length === v.length) || null;
+}
+
+/** Zone geometry: same computation as the 3D view. */
+function computeGrid() {
+  if (!state.activeBytes.length) return null;
+  const fmt = document.getElementById('bit-mode')?.value || '16-bit LoHi';
+  const step = fmt.startsWith('16-bit') ? 2 : 1;
+  const endian = fmt.includes('HiLo') ? 'HiLo' : 'LoHi';
+  const width = step === 2 ? '16-bit' : '8-bit';
+  const base = state.view3d.offset;
+  const avail = Math.max(0, Math.floor((state.activeBytes.length - base) / step));
+  const total = Math.min(Math.floor(state.view3d.length / step), avail);
+  if (total < 4) return null;
+  const requestedCols = Math.max(2, Math.min(128, Number(document.getElementById('cols-input')?.value) || 16));
+  const cols = Math.max(2, Math.min(requestedCols, Math.floor(total / 2)));
+  const rows = Math.max(2, Math.min(MAX_ROWS, Math.floor(total / cols)));
+  return { base, step, endian, width, bits: step * 8, cols, rows, map: zoneMap() };
+}
+
+function toSigned(raw, bits) {
+  const half = 2 ** (bits - 1);
+  return raw >= half ? raw - 2 * half : raw;
+}
+
+function valueAt(buf, g, i, signed) {
+  const raw = readSampleValue(buf, g.base + i * g.step, g.width, g.endian);
+  if (raw === null) return null;
+  return signed ? toSigned(raw, g.bits) : raw;
+}
+
+function valueRange(g, signed) {
+  const full = 2 ** g.bits;
+  return signed ? [-full / 2, full / 2 - 1] : [0, full - 1];
+}
+
+/** Bytes of a value at the cell's offset, in the zone's byte order. */
+function encodeValue(g, i, val) {
+  const raw = val < 0 ? val + 2 ** g.bits : val;
+  const off = g.base + i * g.step;
+  if (g.step === 1) return [{ off, val: raw & 0xff }];
+  const lo = raw & 0xff;
+  const hi = (raw >> 8) & 0xff;
+  return g.endian === 'LoHi'
+    ? [
+        { off, val: lo },
+        { off: off + 1, val: hi },
+      ]
+    : [
+        { off, val: hi },
+        { off: off + 1, val: lo },
+      ];
+}
+
+/** Axis breakpoints from the map header, or null. */
+function readAxis(g, axisOff, count) {
+  if (axisOff == null || g.step !== 2) return null;
+  const endian = g.map?.big_endian ? 'HiLo' : 'LoHi';
+  const raw = [];
+  for (let k = 0; k < count; k++) {
+    const v = readSampleValue(state.activeBytes, axisOff + k * 2, '16-bit', endian);
+    if (v === null) return null;
+    raw.push(v);
+  }
+  // Increasing as unsigned, or else as signed (temperatures below zero).
+  const increasing = (a) => a.every((v, k) => k === 0 || v >= a[k - 1]);
+  if (increasing(raw)) return raw;
+  const signed = raw.map((v) => toSigned(v, 16));
+  return increasing(signed) ? signed : raw;
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+/** Blue (low) -> red (high) background. */
+function heatColor(t) {
+  const hue = Math.round(230 * (1 - Math.max(0, Math.min(1, t))));
+  return `hsla(${hue}, 80%, 52%, 0.34)`;
+}
+
+function fmtPct(p) {
+  if (!Number.isFinite(p)) return '—';
+  const s = p.toFixed(1);
+  return p > 0 ? `+${s}` : s;
+}
+
+export function renderMapTable() {
+  if (!tableEl) return;
+  const compare = !state.isSingleMode && state.baseBytes.length > 0;
+  showEl?.classList.toggle('hidden', !compare);
+  if (!compare && showEl) showEl.value = 'f2';
+
+  grid = computeGrid();
+  if (!grid) {
+    cellEls = [];
+    tableEl.innerHTML = `<div class="empty-state compact"><span class="empty-sub">Pick a map in the Maps panel, or click "Cursor" to show the values at the hex cursor.</span></div>`;
+    if (statusEl) statusEl.textContent = '';
+    syncButtons();
+    return;
+  }
+  const g = grid;
+
+  const zoneKey = `${g.base}:${state.view3d.length}:${g.cols}:${g.rows}:${g.step}`;
+  if (zoneKey !== lastZoneKey) {
+    lastZoneKey = zoneKey;
+    anchor = focus = null;
+    if (signedEl) signedEl.checked = !!g.map?.signed;
+  }
+  const signed = !!signedEl?.checked;
+  const show = showEl?.value || 'f2';
+
+  const n = g.rows * g.cols;
+  const cur = new Array(n);
+  const orig = new Array(n);
+  const shown = new Array(n);
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < n; i++) {
+    cur[i] = valueAt(state.activeBytes, g, i, signed);
+    orig[i] = compare ? valueAt(state.baseBytes, g, i, signed) : cur[i];
+    if (show === 'f1') shown[i] = orig[i];
+    else if (show === 'pct') shown[i] = orig[i] ? ((cur[i] - orig[i]) / Math.abs(orig[i])) * 100 : 0;
+    else shown[i] = cur[i];
+    if (shown[i] !== null && Number.isFinite(shown[i])) {
+      if (shown[i] < min) min = shown[i];
+      if (shown[i] > max) max = shown[i];
+    }
+  }
+  const span = max - min || 1;
+
+  // Axes only apply when the grid has the map's own shape.
+  const mapShape = g.map && g.map.cols === g.cols && g.map.rows === g.rows;
+  const colAxis = mapShape ? readAxis(g, g.map.col_axis, g.cols) : null;
+  const rowAxis = mapShape ? readAxis(g, g.map.row_axis, g.rows) : null;
+
+  const parts = ['<table class="mt"><thead><tr><th class="mt-corner" title="Select all (Ctrl+A)">', colAxis || rowAxis ? 'Y \\ X' : '#', '</th>'];
+  for (let c = 0; c < g.cols; c++) {
+    parts.push(`<th class="mt-col${colAxis ? ' axis' : ''}" data-col="${c}">${colAxis ? colAxis[c] : c}</th>`);
+  }
+  parts.push('</tr></thead><tbody>');
+  for (let r = 0; r < g.rows; r++) {
+    parts.push(`<tr><th class="mt-row${rowAxis ? ' axis' : ''}" data-row="${r}">${rowAxis ? rowAxis[r] : r}</th>`);
+    for (let c = 0; c < g.cols; c++) {
+      const i = r * g.cols + c;
+      const off = g.base + i * g.step;
+      let cls = '';
+      let edited = false;
+      for (let k = 0; k < g.step; k++) if (isEditedAt(off + k)) edited = true;
+      if (edited) cls += ' ed';
+      if (compare && cur[i] !== orig[i]) cls += ' df';
+      const v = shown[i];
+      const text = v === null ? '—' : show === 'pct' ? fmtPct(v) : String(v);
+      // background-color only: the selection layer (background-image, see CSS) stays visible.
+      const bg = v === null ? '' : ` style="background-color:${heatColor((v - min) / span)}"`;
+      parts.push(`<td class="${cls.trim()}" data-i="${i}"${bg}>${text}</td>`);
+    }
+    parts.push('</tr>');
+  }
+  parts.push('</tbody></table>');
+  tableEl.innerHTML = parts.join('');
+  cellEls = Array.from(tableEl.querySelectorAll('td[data-i]'));
+  grid.cur = cur;
+  grid.orig = orig;
+  grid.signed = signed;
+  paintSelection();
+}
+
+// ---------------------------------------------------------------------------
+// Selection
+// ---------------------------------------------------------------------------
+
+function selRect() {
+  if (!anchor || !focus) return null;
+  return {
+    r0: Math.min(anchor.r, focus.r),
+    r1: Math.max(anchor.r, focus.r),
+    c0: Math.min(anchor.c, focus.c),
+    c1: Math.max(anchor.c, focus.c),
+  };
+}
+
+function selectedIndexes() {
+  const s = selRect();
+  if (!s || !grid) return [];
+  const out = [];
+  for (let r = s.r0; r <= s.r1; r++) for (let c = s.c0; c <= s.c1; c++) out.push(r * grid.cols + c);
+  return out;
+}
+
+function paintSelection() {
+  const s = selRect();
+  const g = grid;
+  if (!g) return;
+  for (const el of cellEls) {
+    const i = Number(el.dataset.i);
+    const r = Math.floor(i / g.cols);
+    const c = i % g.cols;
+    const inSel = !!s && r >= s.r0 && r <= s.r1 && c >= s.c0 && c <= s.c1;
+    el.classList.toggle('sel', inSel);
+    el.classList.toggle('focus', !!focus && r === focus.r && c === focus.c);
+  }
+  updateStatus();
+  syncButtons();
+}
+
+function syncButtons() {
+  const n = selectedIndexes().length;
+  if (applyBtn) applyBtn.disabled = n === 0;
+  if (smoothBtn) smoothBtn.disabled = n < 2;
+}
+
+function updateStatus() {
+  if (!statusEl || !grid) return;
+  const g = grid;
+  const head = `${fmtHex(g.base)} · ${g.rows}×${g.cols} · ${g.bits}-bit${g.step === 2 ? ` ${g.endian}` : ''}${grid.signed ? ' signed' : ''}`;
+  const idx = selectedIndexes();
+  if (!idx.length) {
+    statusEl.innerHTML = `<span>${head}</span><span class="muted">Click or drag to select · Shift+click to extend · +/− steps by 1 · type a number to edit</span>`;
+    return;
+  }
+  let mn = Infinity;
+  let mx = -Infinity;
+  let sum = 0;
+  for (const i of idx) {
+    const v = g.cur[i] ?? 0;
+    mn = Math.min(mn, v);
+    mx = Math.max(mx, v);
+    sum += v;
+  }
+  const s = selRect();
+  statusEl.innerHTML = `<span>${head}</span><span>Selection <strong>${s.r1 - s.r0 + 1}×${s.c1 - s.c0 + 1}</strong> (${idx.length})</span><span>min <strong>${mn}</strong> · max <strong>${mx}</strong> · avg <strong>${(sum / idx.length).toFixed(1)}</strong></span>`;
+}
+
+function setSelection(a, f, moveCursor = true) {
+  anchor = a;
+  focus = f;
+  paintSelection();
+  if (focus && grid) {
+    const el = cellEls[focus.r * grid.cols + focus.c];
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (moveCursor) setCursorOffset(grid.base + (focus.r * grid.cols + focus.c) * grid.step, true);
+  }
+}
+
+function cellPos(el) {
+  const i = Number(el.dataset.i);
+  return { r: Math.floor(i / grid.cols), c: i % grid.cols };
+}
+
+// ---------------------------------------------------------------------------
+// Operations
+// ---------------------------------------------------------------------------
+
+
+/** Applies `compute(current value, index)` to the selected cells as one undo step. */
+function applyToSelection(compute, label) {
+  const g = grid;
+  const idx = selectedIndexes();
+  if (!g || !idx.length) return;
+  const [lo, hi] = valueRange(g, g.signed);
+  const writes = [];
+  let clamped = 0;
+  for (const i of idx) {
+    const v = g.cur[i];
+    if (v === null) continue;
+    let nv = Math.round(compute(v, i));
+    if (!Number.isFinite(nv)) continue;
+    if (nv < lo || nv > hi) {
+      clamped++;
+      nv = Math.max(lo, Math.min(hi, nv));
+    }
+    writes.push(...encodeValue(g, i, nv));
+  }
+  const batch = writeBytesAt(writes);
+  renderMapTable();
+  renderHexViewport();
+  render2DView();
+  const cells = idx.length;
+  if (!batch.length) setStatus(`Table: no value changed (${cells} cell${cells > 1 ? 's' : ''})`, 'idle');
+  else
+    setStatus(
+      `Table: ${label} on ${cells} cell${cells > 1 ? 's' : ''}${clamped ? ` — ${clamped} clamped to ${lo}…${hi}` : ''}`,
+      'ready'
+    );
+}
+
+function parseNumber(text) {
+  const t = String(text).trim().replace(',', '.');
+  if (!t) return NaN;
+  return Number(t);
+}
+
+function applyOperation() {
+  const p = parseNumber(valEl?.value);
+  if (!Number.isFinite(p)) {
+    setStatus('Table: type a number first', 'idle');
+    valEl?.focus();
+    return;
+  }
+  const op = opEl?.value || 'pct';
+  const compute = {
+    pct: (v) => v * (1 + p / 100),
+    add: (v) => v + p,
+    set: () => p,
+    mul: (v) => v * p,
+  }[op];
+  const signedP = p > 0 ? `+${p}` : String(p);
+  const label = { pct: `${signedP} %`, add: signedP, set: `= ${p}`, mul: `× ${p}` }[op];
+  applyToSelection(compute, label);
+}
+
+/** Each selected cell becomes the average of itself and its 4 neighbours. */
+function smoothSelection() {
+  const g = grid;
+  if (!g) return;
+  applyToSelection((v, i) => {
+    const r = Math.floor(i / g.cols);
+    const c = i % g.cols;
+    let sum = v;
+    let n = 1;
+    for (const [dr, dc] of [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+    ]) {
+      const rr = r + dr;
+      const cc = c + dc;
+      if (rr < 0 || cc < 0 || rr >= g.rows || cc >= g.cols) continue;
+      const nv = g.cur[rr * g.cols + cc];
+      if (nv === null) continue;
+      sum += nv;
+      n++;
+    }
+    return sum / n;
+  }, 'smoothing');
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+document.querySelectorAll('#map-view-group .seg-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setMapView(btn.dataset.mapview));
+});
+
+signedEl?.addEventListener('change', renderMapTable);
+showEl?.addEventListener('change', renderMapTable);
+applyBtn?.addEventListener('click', applyOperation);
+smoothBtn?.addEventListener('click', smoothSelection);
+
+valEl?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    applyOperation();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    scrollEl?.focus();
+  }
+});
+
+tableEl?.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || !grid) return;
+  const td = e.target.closest('td[data-i]');
+  const th = e.target.closest('th');
+  scrollEl?.focus();
+  e.preventDefault();
+  if (td) {
+    const pos = cellPos(td);
+    if (e.shiftKey && anchor) setSelection(anchor, pos);
+    else setSelection(pos, pos);
+    dragging = true;
+    return;
+  }
+  if (!th) return;
+  const last = { r: grid.rows - 1, c: grid.cols - 1 };
+  if (th.classList.contains('mt-corner')) setSelection({ r: 0, c: 0 }, last, false);
+  else if (th.dataset.col !== undefined) {
+    const c = Number(th.dataset.col);
+    const c0 = e.shiftKey && anchor ? anchor.c : c;
+    setSelection({ r: 0, c: c0 }, { r: last.r, c });
+  } else if (th.dataset.row !== undefined) {
+    const r = Number(th.dataset.row);
+    const r0 = e.shiftKey && anchor ? anchor.r : r;
+    setSelection({ r: r0, c: 0 }, { r, c: last.c });
+  }
+});
+
+tableEl?.addEventListener('mouseover', (e) => {
+  if (!dragging || !grid) return;
+  const td = e.target.closest('td[data-i]');
+  if (!td) return;
+  const pos = cellPos(td);
+  if (focus && pos.r === focus.r && pos.c === focus.c) return;
+  setSelection(anchor, pos);
+});
+
+window.addEventListener('mouseup', () => {
+  dragging = false;
+});
+
+scrollEl?.addEventListener('keydown', (e) => {
+  if (!grid || isTextInput(e.target)) return;
+  const g = grid;
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    e.preventDefault();
+    setSelection({ r: 0, c: 0 }, { r: g.rows - 1, c: g.cols - 1 }, false);
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  const moves = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+  if (moves[e.key]) {
+    e.preventDefault();
+    const from = focus || { r: 0, c: 0 };
+    const [dr, dc] = focus ? moves[e.key] : [0, 0];
+    const pos = {
+      r: Math.max(0, Math.min(g.rows - 1, from.r + dr)),
+      c: Math.max(0, Math.min(g.cols - 1, from.c + dc)),
+    };
+    setSelection(e.shiftKey && anchor ? anchor : pos, pos);
+    return;
+  }
+  if (e.key === '+' || e.key === '-') {
+    e.preventDefault();
+    const d = e.key === '+' ? 1 : -1;
+    applyToSelection((v) => v + d, `${d > 0 ? '+' : '−'}1`);
+    return;
+  }
+  // Typing a number: goes to the value field (the chosen operation is kept).
+  if (/^[0-9.,]$/.test(e.key) && selectedIndexes().length) {
+    e.preventDefault();
+    if (valEl) {
+      valEl.value = e.key;
+      valEl.focus();
+      valEl.setSelectionRange(1, 1);
+    }
+  }
+});
+
+// Hex cursor moved elsewhere (hex editor, 2D): show its cell in the table.
+window.addEventListener('hexregius:cursor', () => {
+  if (!isTableMode() || !grid || dragging) return;
+  const i = Math.floor((state.cursorOffset - grid.base) / grid.step);
+  if (i < 0 || i >= grid.rows * grid.cols) return;
+  const pos = { r: Math.floor(i / grid.cols), c: i % grid.cols };
+  if (focus && focus.r === pos.r && focus.c === pos.c) return;
+  if (selectedIndexes().length > 1 && document.activeElement === scrollEl) return;
+  anchor = focus = pos;
+  paintSelection();
+});
+
+applyViewClasses();

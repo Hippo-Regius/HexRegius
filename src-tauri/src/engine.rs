@@ -30,6 +30,14 @@ pub struct DiffBlock {
     pub big_endian: bool,
     /// Compare mode: number of bytes that differ between File 1 and File 2 in this zone.
     pub changed_bytes: usize,
+    /// Values read as signed 16-bit (i16) rather than unsigned.
+    pub signed: bool,
+    /// Maps with a header: offset of the axis giving the column breakpoints
+    /// (`suggested_cols` 16-bit values, same byte order as the map).
+    pub col_axis: Option<usize>,
+    /// Maps with a header: offset of the axis giving the row breakpoints
+    /// (`suggested_rows` 16-bit values).
+    pub row_axis: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -473,6 +481,9 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
                 changed_bytes: (start..end)
                     .filter(|&k| k >= min_len || f1[k] != f2[k])
                     .count(),
+                signed: false,
+                col_axis: None,
+                row_axis: None,
             });
 
             i = end;
