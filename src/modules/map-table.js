@@ -71,7 +71,7 @@ function applyViewClasses() {
   document.querySelectorAll('#map-view-group .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mapview === mapView));
 }
 
-function setMapView(view) {
+export function setMapView(view) {
   mapView = view === 'table' ? 'table' : '3d';
   try {
     localStorage.setItem(VIEW_KEY, mapView);

@@ -4,6 +4,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { escapeHtml, setStatus } from './utils.js';
 import { openFiles } from './files.js';
+import { openProject } from './project.js';
 
 /* global __APP_VERSION__ */
 // Version number (injected by Vite from package.json)
@@ -127,6 +128,11 @@ getCurrentWebview()
     } else if (type === 'drop') {
       overlay?.classList.add('hidden');
       const files = (paths || []).filter(Boolean);
+      // A project (.hxr): opened as a project.
+      if (files.length === 1 && /.hxr$/i.test(files[0])) {
+        openProject(files[0]);
+        return;
+      }
       if (files.length > 2) {
         setStatus('Drop one file to analyze it, or two files to compare them', 'error');
         return;

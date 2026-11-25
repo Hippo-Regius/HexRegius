@@ -251,6 +251,41 @@ async fn cmd_apply_diff(
     Ok(plan)
 }
 
+/// Largest project file read (a project holds paths, definitions and the
+/// unsaved edits, never the files themselves).
+const MAX_PROJECT_BYTES: u64 = 64 * 1024 * 1024;
+
+fn check_project_ext(path: &str) -> Result<(), String> {
+    let ok = Path::new(path)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("hxr"));
+    if ok {
+        Ok(())
+    } else {
+        Err("A HexRegius project must have the .hxr extension".to_string())
+    }
+}
+
+/// Reads a project file (.hxr, JSON built by project.js).
+#[tauri::command]
+fn cmd_read_project(path: String) -> Result<String, String> {
+    check_project_ext(&path)?;
+    let size = std::fs::metadata(&path)
+        .map_err(|e| format!("Cannot read {}: {}", path, e))?
+        .len();
+    if size > MAX_PROJECT_BYTES {
+        return Err(format!("{} is too large to be a HexRegius project", path));
+    }
+    std::fs::read_to_string(&path).map_err(|e| format!("Cannot read {}: {}", path, e))
+}
+
+/// Writes a project file (.hxr), keeping a .bak of the previous version.
+#[tauri::command]
+fn cmd_write_project(path: String, contents: String) -> Result<(), String> {
+    check_project_ext(&path)?;
+    engine::write_file_safely(Path::new(&path), contents.as_bytes())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -274,7 +309,9 @@ pub fn run() {
             cmd_save_edited_file,
             export_comparison_report,
             cmd_export_map_csv,
-            cmd_apply_diff
+            cmd_apply_diff,
+            cmd_read_project,
+            cmd_write_project
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

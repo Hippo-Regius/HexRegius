@@ -15,6 +15,7 @@
 //   map-defs.js     map names, factor / offset / unit (saved per file)
 //   apply-diff.js   "Apply to…": File 1 -> File 2 changes applied to another file
 //   context-menu.js right-click menu
+//   project.js      projects (.hxr): files, definitions, bookmarks, unsaved edits
 
 import './modules/icons.js';
 import './modules/session.js';
@@ -34,6 +35,7 @@ import './modules/view3d.js';
 import './modules/map-table.js';
 import './modules/map-defs.js';
 import './modules/apply-diff.js';
+import './modules/project.js';
 import './modules/home.js';
 
 rebuildFluidSplit();

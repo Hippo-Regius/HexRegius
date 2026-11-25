@@ -366,3 +366,23 @@ pop?.addEventListener('keydown', (e) => {
     saveForm();
   }
 });
+
+// ---------------------------------------------------------------------------
+// Projects (project.js)
+// ---------------------------------------------------------------------------
+
+/** Definitions of the loaded file, keyed by offset (copy). */
+export function exportMapDefs() {
+  return JSON.parse(JSON.stringify(defs));
+}
+
+/** Replaces the definitions of the loaded file (project opened). */
+export function importMapDefs(saved) {
+  if (!saved || typeof saved !== 'object') return;
+  defs = {};
+  for (const [off, d] of Object.entries(saved)) {
+    if (Number(off) >= 0 && Number(off) < state.activeBytes.length) defs[off] = sanitize(d);
+  }
+  saveDefs();
+  refreshViews();
+}

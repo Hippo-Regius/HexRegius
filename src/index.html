@@ -55,6 +55,10 @@
             <span class="ecu-seg ecu-seg-sw"><em>SW</em><strong id="kpi-ecu-sw" class="amber">—</strong></span>
           </span>
 
+          <button type="button" id="btn-project" class="btn btn-ghost" title="Save the work (definitions, bookmarks, unsaved edits) as a project, or open one">
+            <i data-lucide="briefcase"></i>
+            <span>Project</span>
+          </button>
           <button type="button" id="btn-hex-save" class="btn btn-save" disabled title="Save edited binary (Ctrl+S)">
             <i data-lucide="save"></i>
             <span>Save</span>
@@ -98,6 +102,11 @@
               <span class="welcome-card-icon f2"><i data-lucide="git-compare"></i></span>
               <span class="welcome-card-title">Compare two files</span>
               <span class="welcome-card-sub">ORI vs MOD: differences, maps, ECU check</span>
+            </button>
+            <button type="button" class="welcome-card" id="btn-welcome-project">
+              <span class="welcome-card-icon f1"><i data-lucide="briefcase"></i></span>
+              <span class="welcome-card-title">Open a project</span>
+              <span class="welcome-card-sub">Resume a saved work (.hxr): files, definitions, edits</span>
             </button>
           </div>
 

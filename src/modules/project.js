@@ -1,0 +1,199 @@
+// HexRegius projects (.hxr): one file to resume a piece of work later or on
+// another computer (with the same dumps).
+//
+// A project is JSON holding the paths of File 1 / File 2 (with their size and
+// fingerprint, to detect a changed file), the map definitions, the
+// bookmarks, the unsaved edits (runs of bytes) and the view (map shown,
+// format, columns, 3D / table). The dumps themselves are not copied.
+
+import { invoke } from '@tauri-apps/api/core';
+import { ask, message, open, save } from '@tauri-apps/plugin-dialog';
+import { state } from './state.js';
+import { setStatus } from './utils.js';
+import { fnv1a32, importBookmarks } from './bookmarks.js';
+import { exportMapDefs, importMapDefs } from './map-defs.js';
+import { renderHexViewport, setCursorOffset } from './hex-view.js';
+import { writeBytesAt } from './edits.js';
+import { render2DView } from './view2d.js';
+import { render3DMap } from './view3d.js';
+import { isTableMode, setMapView } from './map-table.js';
+import { openFiles } from './files.js';
+import { showContextMenu } from './context-menu.js';
+
+const FORMAT = 'hexregius-project';
+const VERSION = 1;
+const FILTERS = [{ name: 'HexRegius project', extensions: ['hxr'] }];
+
+const nameOf = (p) => String(p).split(/[\\/]/).pop();
+const fileInfo = (path, bytes) => ({ path, size: bytes.length, hash: fnv1a32(bytes) });
+
+/** Bytes changed from the loaded / saved file, as runs { offset, hex }. */
+function editRuns() {
+  const cur = state.activeBytes;
+  const orig = state.originalActiveBytes;
+  const runs = [];
+  let start = -1;
+  const flush = (end) => {
+    if (start < 0) return;
+    const hex = Array.from(cur.subarray(start, end), (b) => b.toString(16).padStart(2, '0')).join('');
+    runs.push({ offset: start, hex });
+    start = -1;
+  };
+  for (let i = 0; i < cur.length; i++) {
+    if (cur[i] !== orig[i]) {
+      if (start < 0) start = i;
+    } else flush(i);
+  }
+  flush(cur.length);
+  return runs;
+}
+
+function buildProject() {
+  // The edited file: File 2 when comparing, else File 1.
+  const target = fileInfo(state.isSingleMode ? state.file1Path : state.file2Path, state.originalActiveBytes);
+  return {
+    format: FORMAT,
+    version: VERSION,
+    app: `HexRegius ${typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : ''}`.trim(),
+    saved: new Date().toISOString(),
+    file1: state.isSingleMode ? target : fileInfo(state.file1Path, state.baseBytes),
+    file2: state.isSingleMode ? null : target,
+    mapDefs: exportMapDefs(),
+    bookmarks: state.bookmarks.map((b) => ({ offset: b.offset, label: b.label })),
+    edits: editRuns(),
+    view: {
+      cursor: state.cursorOffset,
+      view3d: { ...state.view3d },
+      format: document.getElementById('bit-mode')?.value,
+      cols: document.getElementById('cols-input')?.value,
+      mapView: isTableMode() ? 'table' : '3d',
+    },
+  };
+}
+
+export async function saveProject() {
+  if (!state.activeBytes.length) {
+    setStatus('Open a file first: a project keeps the work done on it', 'idle');
+    return;
+  }
+  const base = nameOf(state.isSingleMode ? state.file1Path : state.file2Path).replace(/\.[^.]+$/, '');
+  const out = await save({ defaultPath: `${base}.hxr`, filters: FILTERS });
+  if (!out) return;
+  const path = /\.hxr$/i.test(out) ? out : `${out}.hxr`;
+  try {
+    const project = buildProject();
+    await invoke('cmd_write_project', { path, contents: JSON.stringify(project, null, 1) });
+    const edits = project.edits.reduce((n, r) => n + r.hex.length / 2, 0);
+    setStatus(
+      `Project saved: ${nameOf(path)} (${Object.keys(project.mapDefs).length} definition(s), ${project.bookmarks.length} bookmark(s), ${edits} edited byte(s))`,
+      'ready'
+    );
+  } catch (err) {
+    setStatus(`Project not saved: ${err}`, 'error');
+  }
+}
+
+function parseProject(text) {
+  let p;
+  try {
+    p = JSON.parse(text);
+  } catch {
+    throw new Error('This file is not a HexRegius project (invalid content)');
+  }
+  if (p?.format !== FORMAT || !p.file1?.path) throw new Error('This file is not a HexRegius project');
+  if (p.version > VERSION) throw new Error('This project was saved by a newer HexRegius: update the app to open it');
+  return p;
+}
+
+/** Writes the saved edit runs (one undo step). Returns the number of bytes. */
+function applyEditRuns(runs) {
+  const writes = [];
+  for (const r of Array.isArray(runs) ? runs : []) {
+    if (!Number.isInteger(r?.offset) || typeof r.hex !== 'string' || !/^([0-9a-f]{2})*$/i.test(r.hex)) continue;
+    for (let k = 0; k < r.hex.length / 2; k++) {
+      writes.push({ off: r.offset + k, val: parseInt(r.hex.substr(k * 2, 2), 16) });
+    }
+  }
+  writeBytesAt(writes);
+  return writes.length;
+}
+
+function restoreView(v) {
+  if (!v || typeof v !== 'object') return;
+  const fmtEl = document.getElementById('bit-mode');
+  if (fmtEl && [...fmtEl.options].some((o) => o.value === v.format)) fmtEl.value = v.format;
+  const colsEl = document.getElementById('cols-input');
+  if (colsEl && v.cols) colsEl.value = String(v.cols);
+  const size = state.activeBytes.length;
+  if (v.view3d && Number.isInteger(v.view3d.offset) && v.view3d.offset < size) state.view3d = { ...state.view3d, ...v.view3d };
+  if (Number.isInteger(v.cursor) && v.cursor < size) setCursorOffset(v.cursor, true);
+  if (v.mapView === 'table' || v.mapView === '3d') setMapView(v.mapView);
+  render3DMap();
+}
+
+export async function openProject(path = null) {
+  try {
+    if (!path) {
+      const picked = await open({ multiple: false, title: 'Open a HexRegius project', filters: FILTERS });
+      if (typeof picked !== 'string') return;
+      path = picked;
+    }
+    const p = parseProject(await invoke('cmd_read_project', { path }));
+
+    if (!(await openFiles(p.file1.path, p.file2?.path || null))) {
+      const missing = [p.file1.path, p.file2?.path].filter(Boolean).join('\n');
+      await message(`The files of this project could not be opened:\n${missing}\n\nMoved or renamed? Put them back at this place, then open the project again.`, {
+        title: 'Open project',
+        kind: 'error',
+      });
+      return;
+    }
+
+    // Files changed since the project was saved?
+    const changed = [];
+    const check = (info, bytes, label) => {
+      if (info && (info.size !== bytes.length || info.hash !== fnv1a32(bytes))) changed.push(`${label}: ${nameOf(info.path)}`);
+    };
+    check(p.file1, state.isSingleMode ? state.originalActiveBytes : state.baseBytes, 'File 1');
+    if (!state.isSingleMode) check(p.file2, state.originalActiveBytes, 'File 2');
+
+    importMapDefs(p.mapDefs);
+    importBookmarks(p.bookmarks);
+
+    let edited = 0;
+    const runs = Array.isArray(p.edits) ? p.edits : [];
+    if (runs.length) {
+      const apply =
+        !changed.length ||
+        (await ask(
+          `These files changed since the project was saved:\n${changed.join('\n')}\n\nApply the project's unsaved edits anyway? They may land on wrong values.`,
+          { title: 'Open project', kind: 'warning', okLabel: 'Apply', cancelLabel: 'Skip the edits' }
+        ));
+      if (apply) edited = applyEditRuns(runs);
+    }
+
+    restoreView(p.view);
+    renderHexViewport();
+    render2DView();
+    const parts = [`${Object.keys(p.mapDefs || {}).length} definition(s)`, `${(p.bookmarks || []).length} bookmark(s)`];
+    if (edited) parts.push(`${edited} edited byte(s) restored (Ctrl+Z to undo)`);
+    if (changed.length) parts.push(`⚠ ${changed.join(', ')} changed since the project was saved`);
+    setStatus(`Project ${nameOf(path)} opened — ${parts.join(', ')}`, changed.length ? 'idle' : 'ready');
+  } catch (err) {
+    setStatus(`Project not opened: ${err.message || err}`, 'error');
+  }
+}
+
+// Top bar "Project" button: small menu.
+const btn = document.getElementById('btn-project');
+btn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const r = btn.getBoundingClientRect();
+  showContextMenu(r.left, r.bottom + 6, [
+    { label: 'Save project…', action: saveProject, disabled: !state.activeBytes.length },
+    { label: 'Open project…', action: () => openProject() },
+  ]);
+});
+btn?.addEventListener('mousedown', (e) => e.stopPropagation());
+
+document.getElementById('btn-welcome-project')?.addEventListener('click', () => openProject());

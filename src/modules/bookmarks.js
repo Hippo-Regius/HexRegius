@@ -12,7 +12,7 @@ import { setCursorOffset } from './hex-view.js';
 const BOOKMARK_PREFIX = 'hexregius.bookmarks.';
 const BOOKMARK_MAX_FILES = 300;
 
-function fnv1a32(bytes) {
+export function fnv1a32(bytes) {
   let h = 0x811c9dc5;
   for (let i = 0; i < bytes.length; i++) {
     h ^= bytes[i];
@@ -134,3 +134,15 @@ document.getElementById('btn-add-bookmark')?.addEventListener('click', () => {
 document.getElementById('bookmark-label-input')?.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') document.getElementById('btn-add-bookmark')?.click();
 });
+
+/** Replaces the bookmarks of the loaded file (project opened, see project.js). */
+export function importBookmarks(list) {
+  if (!Array.isArray(list)) return;
+  const size = state.activeBytes.length;
+  state.bookmarks = list
+    .filter((b) => Number.isInteger(b?.offset) && b.offset >= 0 && b.offset < size)
+    .map((b) => ({ offset: b.offset, label: String(b.label ?? '').slice(0, 200) }))
+    .sort((a, b) => a.offset - b.offset);
+  saveBookmarks();
+  renderBookmarks();
+}
