@@ -2,7 +2,7 @@
 
 import { BYTES_PER_ROW, HEX_ROW_HEIGHT, state } from './state.js';
 import { fmtHex } from './utils.js';
-import { applyByteEdit, isEditedAt } from './edits.js';
+import { applyByteEdit, isEditedAt, viewLength } from './edits.js';
 import { armClipboardFallback } from './clipboard.js';
 import { render2DView } from './view2d.js';
 
@@ -389,7 +389,7 @@ export function updateSelectionInfo() {
  */
 export function setCursorOffset(offset, scrollIntoView = false, extendSelection = false) {
   if (!state.activeBytes.length) return;
-  const clamped = Math.max(0, Math.min(state.activeBytes.length - 1, offset));
+  const clamped = Math.max(0, Math.min(viewLength() - 1, offset));
   if (extendSelection) {
     if (state.selAnchor === null) state.selAnchor = state.cursorOffset;
   } else {
@@ -431,7 +431,14 @@ function moveCursor(clamped, scrollIntoView) {
 function updateDataInspector(off) {
   const buf = state.activeBytes;
   const rem = buf.length - off;
-  if (rem <= 0) return;
+  if (rem <= 0) {
+    // Past the end of File 2 (longer File 1): no File 2 value here.
+    for (const id of ['insp-u8', 'insp-i8', 'insp-u16le', 'insp-u16be', 'insp-u32le', 'insp-u32be', 'insp-bin', 'insp-ascii']) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = '—';
+    }
+    return;
+  }
 
   const dv = new DataView(buf.buffer, buf.byteOffset + off, Math.min(4, rem));
   const u8 = dv.getUint8(0);
@@ -457,14 +464,14 @@ hexScroller?.addEventListener('keydown', (e) => {
     if (key === 'a') {
       e.preventDefault();
       state.selAnchor = 0;
-      setCursorOffset(state.activeBytes.length - 1, false, true);
+      setCursorOffset(viewLength() - 1, false, true);
     } else if (key === 'c' || key === 'v') {
       // No preventDefault: the browser then fires the copy / paste
       // event (handled below, no permission needed). Fallback if nothing comes.
       armClipboardFallback(key === 'c' ? 'copy' : 'paste');
     } else if (e.key === 'Home' || e.key === 'End') {
       e.preventDefault();
-      setCursorOffset(e.key === 'Home' ? 0 : state.activeBytes.length - 1, true, e.shiftKey);
+      setCursorOffset(e.key === 'Home' ? 0 : viewLength() - 1, true, e.shiftKey);
     }
     return;
   }

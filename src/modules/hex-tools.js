@@ -2,7 +2,7 @@
 
 import { state } from './state.js';
 import { toggleSidePanel } from './layout.js';
-import { fmtHex, latin1Bytes, setStatus } from './utils.js';
+import { fmtHex, latin1Bytes, parseHexBytes, setStatus } from './utils.js';
 import { hexScroller, refreshOffsetRadix, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { editZone, writeByte, writeBytesBatch } from './edits.js';
 import { render2DView } from './view2d.js';
@@ -71,85 +71,135 @@ document.getElementById('btn-hex-tools-toggle')?.addEventListener('click', () =>
   toggleSidePanel('side-search');
 });
 
+/** Bytes of the find / replace field: { bytes } or { error } (empty: { bytes: [] }). */
+function parseFieldBytes(id) {
+  const mode = document.getElementById('hex-find-mode')?.value || 'hex';
+  const raw = document.getElementById(id)?.value || '';
+  if (mode === 'ascii') {
+    const bytes = latin1Bytes(raw);
+    return bytes ? { bytes } : { error: 'characters must be single-byte (Latin-1)' };
+  }
+  // Same grammar as paste (parseHexBytes).
+  return parseHexBytes(raw);
+}
+
 function parseSearchPattern() {
-  const mode = document.getElementById('hex-find-mode')?.value || 'hex';
-  const raw = document.getElementById('hex-find-input')?.value || '';
-  if (!raw.trim()) return null;
-
-  if (mode === 'ascii') {
-    return latin1Bytes(raw);
-  }
-  const clean = raw.replace(/[^0-9a-fA-F]/g, '');
-  if (clean.length < 2 || clean.length % 2 !== 0) return null;
-  const out = [];
-  for (let i = 0; i < clean.length; i += 2) {
-    out.push(parseInt(clean.slice(i, i + 2), 16));
-  }
-  return out;
+  return parseFieldBytes('hex-find-input');
 }
 
+/** Replacement bytes: { bytes } or { error }, same length as the search pattern. */
 function parseReplacePattern(findPat) {
-  const mode = document.getElementById('hex-find-mode')?.value || 'hex';
-  const raw = document.getElementById('hex-replace-input')?.value || '';
-  if (!raw.length) return null;
-
-  if (mode === 'ascii') {
-    const arr = latin1Bytes(raw);
-    if (!arr) return null;
-    return findPat && arr.length !== findPat.length ? null : arr;
-  }
-  const clean = raw.replace(/[^0-9a-fA-F]/g, '');
-  if (clean.length === 0 || clean.length % 2 !== 0) return null;
-  const out = [];
-  for (let i = 0; i < clean.length; i += 2) {
-    out.push(parseInt(clean.slice(i, i + 2), 16));
-  }
-  if (findPat && out.length !== findPat.length) return null;
-  return out;
+  const r = parseFieldBytes('hex-replace-input');
+  if (r.error) return { error: `Replace: ${r.error}` };
+  if (!r.bytes.length || r.bytes.length !== findPat.length) return { error: 'Same byte length required' };
+  return r;
 }
 
-function runFind() {
-  const pat = parseSearchPattern();
+function matchAt(buf, i, pat) {
+  for (let j = 0; j < pat.length; j++) if (buf[i + j] !== pat[j]) return false;
+  return true;
+}
+
+/** Calls onMatch(i) for each match starting in [start, end) (overlapping ones too). */
+function scanMatches(buf, pat, start, end, onMatch) {
+  const last = Math.min(end, buf.length - pat.length + 1);
+  for (let i = buf.indexOf(pat[0], start); i !== -1 && i < last; i = buf.indexOf(pat[0], i + 1)) {
+    if (matchAt(buf, i, pat)) onMatch(i);
+  }
+}
+
+/** First match at or after `from`, else -1. */
+function nextMatch(buf, pat, from) {
+  for (let i = buf.indexOf(pat[0], Math.max(0, from)); i !== -1 && i <= buf.length - pat.length; i = buf.indexOf(pat[0], i + 1)) {
+    if (matchAt(buf, i, pat)) return i;
+  }
+  return -1;
+}
+
+/** Last match at or before `from`, else -1. */
+function prevMatch(buf, pat, from) {
+  const start = Math.min(from, buf.length - pat.length);
+  // lastIndexOf with a negative index would count from the end: stop at 0.
+  for (let i = start < 0 ? -1 : buf.lastIndexOf(pat[0], start); i >= 0; i = i > 0 ? buf.lastIndexOf(pat[0], i - 1) : -1) {
+    if (matchAt(buf, i, pat)) return i;
+  }
+  return -1;
+}
+
+/**
+ * The search counts the matches without storing them (a 1-byte pattern can
+ * match millions of times) and navigates from the current one. The count
+ * runs in slices with a pause between them, so the window never freezes;
+ * a newer search (or another file) stops it.
+ */
+const FIND_SLICE = 4 * 1024 * 1024;
+let findGen = 0;
+
+function setFindButtons(enabled) {
+  ['btn-hex-find-prev', 'btn-hex-find-next', 'btn-hex-replace', 'btn-hex-replace-all'].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) b.disabled = !enabled;
+  });
+}
+
+function showFindPosition() {
   const status = document.getElementById('hex-find-status');
-  const prevBtn = document.getElementById('btn-hex-find-prev');
-  const nextBtn = document.getElementById('btn-hex-find-next');
-  const repBtn = document.getElementById('btn-hex-replace');
-  const repAllBtn = document.getElementById('btn-hex-replace-all');
+  if (status) status.textContent = `${(state.findMatchIdx + 1).toLocaleString('en-US')} / ${state.findCount.toLocaleString('en-US')}`;
+}
 
-  state.findMatches = [];
+/** Runs the search; selects the first match at or after `fromOffset`. Returns false if stopped by a newer search. */
+async function runFind(fromOffset = 0) {
+  const gen = ++findGen;
+  const status = document.getElementById('hex-find-status');
+  state.findCount = 0;
+  state.findAt = -1;
   state.findMatchIdx = -1;
+  setFindButtons(false);
 
-  if (!pat || !state.activeBytes.length) {
-    const raw = document.getElementById('hex-find-input')?.value || '';
-    const mode = document.getElementById('hex-find-mode')?.value || 'hex';
-    const nonLatin1 = mode === 'ascii' && raw.trim() && latin1Bytes(raw) === null;
-    if (status) status.textContent = nonLatin1 ? 'Characters must be single-byte (Latin-1)' : '';
-    [prevBtn, nextBtn, repBtn, repAllBtn].forEach((b) => b && (b.disabled = true));
-    return;
+  const raw = document.getElementById('hex-find-input')?.value || '';
+  const { bytes: pat, error } = parseSearchPattern();
+  if (!raw.trim() || !state.activeBytes.length || (pat && !pat.length)) {
+    if (status) status.textContent = '';
+    return true;
+  }
+  if (error) {
+    if (status) status.textContent = error.charAt(0).toUpperCase() + error.slice(1);
+    return true;
   }
 
   const buf = state.activeBytes;
-  const max = buf.length - pat.length;
-  for (let i = 0; i <= max; i++) {
-    let ok = true;
-    for (let j = 0; j < pat.length; j++) {
-      if (buf[i + j] !== pat[j]) {
-        ok = false;
-        break;
-      }
+  let count = 0;
+  let first = -1;
+  let at = -1;
+  let before = 0;
+  for (let start = 0; start < buf.length; start += FIND_SLICE) {
+    if (start > 0) {
+      if (status) status.textContent = `Searching… ${Math.floor((start / buf.length) * 100)}%`;
+      await new Promise((r) => setTimeout(r, 0));
+      if (gen !== findGen || buf !== state.activeBytes) return false;
     }
-    if (ok) state.findMatches.push(i);
+    scanMatches(buf, pat, start, start + FIND_SLICE, (i) => {
+      if (first < 0) first = i;
+      if (at < 0 && i >= fromOffset) {
+        at = i;
+        before = count;
+      }
+      count++;
+    });
   }
 
-  const has = state.findMatches.length > 0;
-  [prevBtn, nextBtn, repBtn, repAllBtn].forEach((b) => b && (b.disabled = !has));
-  if (has) {
-    state.findMatchIdx = 0;
-    setCursorOffset(state.findMatches[0], true);
-    if (status) status.textContent = `1 / ${state.findMatches.length}`;
-  } else if (status) {
-    status.textContent = '0 matches';
+  state.findCount = count;
+  if (!count) {
+    if (status) status.textContent = '0 matches';
+    return true;
   }
+  // Nothing after fromOffset: back to the first match.
+  state.findAt = at >= 0 ? at : first;
+  state.findMatchIdx = at >= 0 ? before : 0;
+  setFindButtons(true);
+  setCursorOffset(state.findAt, true);
+  showFindPosition();
+  return true;
 }
 
 // The search scans the whole file: wait for a short pause in typing
@@ -165,97 +215,103 @@ document.getElementById('hex-find-input')?.addEventListener('keydown', (e) => {
     runFind();
   }
 });
-document.getElementById('hex-find-mode')?.addEventListener('change', runFind);
+document.getElementById('hex-find-mode')?.addEventListener('change', () => runFind());
 
-document.getElementById('btn-hex-find-next')?.addEventListener('click', () => {
-  if (!state.findMatches.length) return;
-  state.findMatchIdx = (state.findMatchIdx + 1) % state.findMatches.length;
-  setCursorOffset(state.findMatches[state.findMatchIdx], true);
-  document.getElementById('hex-find-status').textContent = `${state.findMatchIdx + 1} / ${state.findMatches.length}`;
-});
-
-document.getElementById('btn-hex-find-prev')?.addEventListener('click', () => {
-  if (!state.findMatches.length) return;
-  state.findMatchIdx = (state.findMatchIdx - 1 + state.findMatches.length) % state.findMatches.length;
-  setCursorOffset(state.findMatches[state.findMatchIdx], true);
-  document.getElementById('hex-find-status').textContent = `${state.findMatchIdx + 1} / ${state.findMatches.length}`;
-});
-
-document.getElementById('btn-hex-replace')?.addEventListener('click', () => {
-  if (!state.activeBytes.length || !state.findMatches.length) return;
-  const findPat = parseSearchPattern();
-  const repPat = parseReplacePattern(findPat);
-  const status = document.getElementById('hex-find-status');
-  if (!findPat || !repPat) {
-    if (status) status.textContent = 'Same byte length required';
+/** Moves to the next (dir 1) or previous (dir -1) match, wrapping around. */
+function stepFind(dir) {
+  const { bytes: pat } = parseSearchPattern();
+  if (!state.findCount || !pat?.length) return;
+  const buf = state.activeBytes;
+  let i = dir > 0 ? nextMatch(buf, pat, state.findAt + 1) : prevMatch(buf, pat, state.findAt - 1);
+  let idx = state.findMatchIdx + dir;
+  if (i < 0) {
+    i = dir > 0 ? nextMatch(buf, pat, 0) : prevMatch(buf, pat, buf.length);
+    idx = dir > 0 ? 0 : state.findCount - 1;
+  }
+  if (i < 0) {
+    // The bytes were edited since the search: no match left.
+    runFind();
     return;
   }
+  state.findAt = i;
+  state.findMatchIdx = Math.max(0, Math.min(state.findCount - 1, idx));
+  setCursorOffset(i, true);
+  showFindPosition();
+}
 
-  const idx = state.findMatchIdx >= 0 ? state.findMatchIdx : 0;
-  const startOff = state.findMatches[idx];
+document.getElementById('btn-hex-find-next')?.addEventListener('click', () => stepFind(1));
+document.getElementById('btn-hex-find-prev')?.addEventListener('click', () => stepFind(-1));
+
+/** Search and replacement patterns, or null (the error is shown). */
+function replacePatterns() {
+  const status = document.getElementById('hex-find-status');
+  const find = parseSearchPattern();
+  const rep = find.error || !find.bytes.length ? { error: 'Nothing to search' } : parseReplacePattern(find.bytes);
+  const error = find.error || rep.error;
+  if (error) {
+    if (status) status.textContent = error.charAt(0).toUpperCase() + error.slice(1);
+    return null;
+  }
+  return { findPat: find.bytes, repPat: rep.bytes };
+}
+
+document.getElementById('btn-hex-replace')?.addEventListener('click', async () => {
+  if (!state.activeBytes.length || !state.findCount) return;
+  const pats = replacePatterns();
+  if (!pats) return;
+  const { findPat, repPat } = pats;
+  const status = document.getElementById('hex-find-status');
+  const startOff = state.findAt;
 
   // Results may be stale (byte modified, undo/redo since the search):
   // check that the pattern is still there before replacing.
-  const stillMatches =
-    startOff + findPat.length <= state.activeBytes.length &&
-    findPat.every((b, j) => state.activeBytes[startOff + j] === b);
+  const stillMatches = startOff >= 0 && startOff + findPat.length <= state.activeBytes.length && matchAt(state.activeBytes, startOff, findPat);
   if (!stillMatches) {
-    runFind();
-    if (status) status.textContent = state.findMatches.length ? 'Results refreshed — click Replace again' : '0 matches';
+    await runFind(Math.max(0, startOff));
+    if (status && state.findCount) status.textContent = 'Results refreshed — click Replace again';
     return;
   }
 
   writeBytesBatch(startOff, repPat);
-
-  runFind();
-  if (state.findMatches.length > 0) {
-    const nextIdx = idx % state.findMatches.length;
-    state.findMatchIdx = nextIdx;
-    setCursorOffset(state.findMatches[nextIdx], true);
-    if (status) status.textContent = `${nextIdx + 1} / ${state.findMatches.length}`;
-  }
   render2DView();
+  // Next match after the replaced one (or the first).
+  await runFind(startOff + 1);
 });
 
-document.getElementById('btn-hex-replace-all')?.addEventListener('click', () => {
-  if (!state.activeBytes.length || !state.findMatches.length) return;
-  const findPat = parseSearchPattern();
-  const repPat = parseReplacePattern(findPat);
+document.getElementById('btn-hex-replace-all')?.addEventListener('click', async () => {
+  if (!state.activeBytes.length || !state.findCount) return;
+  const pats = replacePatterns();
+  if (!pats) return;
+  const { findPat, repPat } = pats;
   const status = document.getElementById('hex-find-status');
-  if (!findPat || !repPat) {
-    if (status) status.textContent = 'Same byte length required';
-    return;
-  }
 
-  // Occurrences (not overlapping) first, then a single undo step over the
-  // zone they span.
+  // Occurrences (not overlapping): first and last are found first, then a
+  // single undo step over the zone they span. Positions are not stored.
   const buf = state.activeBytes;
   const patLen = findPat.length;
-  const matches = [];
-  for (let i = 0; i <= buf.length - patLen; ) {
-    let match = true;
-    for (let j = 0; j < patLen; j++) {
-      if (buf[i + j] !== findPat[j]) {
-        match = false;
-        break;
-      }
-    }
-    if (match) {
-      matches.push(i);
-      i += patLen;
-    } else {
-      i++;
-    }
-  }
-  if (matches.length) {
-    editZone(matches[0], matches[matches.length - 1] + patLen, () => {
-      for (const at of matches) for (let j = 0; j < patLen; j++) writeByte(at + j, repPat[j]);
+  const forEachMatch = (from, to, fn) => {
+    for (let i = nextMatch(buf, findPat, from); i !== -1 && i <= to; i = nextMatch(buf, findPat, i + patLen)) fn(i);
+  };
+  let first = -1;
+  let last = -1;
+  let replacedCount = 0;
+  forEachMatch(0, buf.length, (i) => {
+    if (first < 0) first = i;
+    last = i;
+    replacedCount++;
+  });
+  if (replacedCount) {
+    // Writing [i, i + patLen) never changes the bytes after it: the same
+    // matches are found again while writing.
+    editZone(first, last + patLen, () => {
+      forEachMatch(first, last, (at) => {
+        for (let j = 0; j < patLen; j++) writeByte(at + j, repPat[j]);
+      });
     });
   }
-  const replacedCount = matches.length;
-  runFind();
   render2DView();
-  if (status) status.textContent = `${replacedCount} replaced`;
+  await runFind();
+  if (status) status.textContent = `${replacedCount.toLocaleString('en-US')} replaced`;
   setStatus(`Replaced ${replacedCount} occurrence(s)`, 'ready');
 });
 

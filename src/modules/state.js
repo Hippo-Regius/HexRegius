@@ -11,6 +11,9 @@ export const state = {
   // Where the edited buffer was last saved (null = never saved since loading).
   // From then on, originalActiveBytes is the content of that file.
   savedPath: null,
+  // Incremented each time new files replace the loaded ones: an async result
+  // (save...) that ends after another load must not touch the new session.
+  loadId: 0,
   isSingleMode: false,
 
   baseBytes: new Uint8Array(0),
@@ -28,7 +31,9 @@ export const state = {
   undoStack: [],
   redoStack: [],
 
-  blocks: [],
+  blocks: [], // first difference blocks (see setBlocks in files.js)
+  blocksTotal: 0, // exact number of difference blocks
+  diffBins: [], // density of all the differences (minimap), 0-255 per bin
   maps: [],
   bookmarks: [],
   selectedBlockIdx: -1,
@@ -37,7 +42,10 @@ export const state = {
   cursorOffset: 0,
   cursorPane: 'hex',
   nibbleBuffer: '',
-  findMatches: [],
+  // Search results: number of matches, offset and index of the current one
+  // (positions are not stored: see runFind in hex-tools.js).
+  findCount: 0,
+  findAt: -1,
   findMatchIdx: -1,
 
   view2d: {

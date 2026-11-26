@@ -10,12 +10,31 @@ export function isEditedAt(off) {
   return off < state.activeBytes.length && state.activeBytes[off] !== state.originalActiveBytes[off];
 }
 
+/**
+ * Bytes the views can show and the cursor can reach: when comparing, the
+ * longer of File 1 / File 2 (the end of a longer File 1 is shown and counted
+ * as differences, so it must be reachable). Edits stay within File 2: they
+ * all go through editZone, which stops at its end.
+ */
+export function viewLength() {
+  const len2 = state.activeBytes.length;
+  return state.isSingleMode ? len2 : Math.max(state.baseBytes.length, len2);
+}
+
 /** Byte that differs between File 1 and File 2 (compare mode)? */
 export function isDiffAt(off) {
   const len1 = state.baseBytes.length;
   const len2 = state.activeBytes.length;
   if (state.isSingleMode || off < 0 || off >= Math.max(len1, len2)) return false;
   return off >= len1 || off >= len2 || state.activeBytes[off] !== state.baseBytes[off];
+}
+
+/** Number of bytes of the edited buffer that differ from `reference`. */
+export function countEdits(reference) {
+  const cur = state.activeBytes;
+  let n = 0;
+  for (let i = 0; i < cur.length; i++) if (cur[i] !== reference[i]) n++;
+  return n;
 }
 
 /**

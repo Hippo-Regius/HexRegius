@@ -9,8 +9,8 @@ import { state } from './state.js';
 // Sync with the Rust buffer.
 // The UI (state.activeBytes) is the single source of truth: edit, undo/redo,
 // replace and fill only happen here. The full buffer is sent to Rust right
-// before the operations that read it
-// (save, re-analysis, export).
+// before the operations that read it (re-analysis, export, apply, A2L).
+// Save sends its own snapshot with the path (cmd_save_edited_file).
 // ----------------------------------------------------------------------------
 export async function pushBufferToRust() {
   if (!state.activeBytes.length) return;

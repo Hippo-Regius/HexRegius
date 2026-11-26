@@ -15,7 +15,7 @@ import { state } from './state.js';
 import { escapeHtml, fmtHex, setStatus } from './utils.js';
 import { fileStorageKeys } from './bookmarks.js';
 import { pushBufferToRust } from './session.js';
-import { ensurePaneVisible } from './layout.js';
+import { ensurePaneVisible, openSidePanel } from './layout.js';
 import { setCursorOffset } from './hex-view.js';
 import { render2DView } from './view2d.js';
 import { render3DMap } from './view3d.js';
@@ -49,14 +49,23 @@ export function a2lEntryAt(offset) {
   return a2l?.byOffset.get(offset) || null;
 }
 
-const axisDef = (ax) =>
-  ax ? { name: ax.name === 'NO_INPUT_QUANTITY' ? '' : ax.name, factor: ax.scaling.factor || 1, add: ax.scaling.add, unit: ax.scaling.unit, decimals: ax.scaling.decimals } : null;
+/**
+ * Scaling of an A2L conversion. One HexRegius cannot apply (`physical`
+ * false: table, formula...) gives raw values, labelled "raw" instead of the
+ * physical unit: they are shown and typed as raw values, never converted.
+ */
+const scalingDef = (s) =>
+  s.physical === false
+    ? { factor: 1, add: 0, unit: 'raw', decimals: 0, rawOnly: true }
+    : { factor: s.factor || 1, add: s.add, unit: s.unit, decimals: s.decimals };
+
+const axisDef = (ax) => (ax ? { name: ax.name === 'NO_INPUT_QUANTITY' ? '' : ax.name, ...scalingDef(ax.scaling) } : null);
 
 /** Definition (name, scaling, axes scaling) given by the A2L at `offset`, or null. */
 export function a2lDefAt(offset) {
   const e = a2lEntryAt(offset);
   if (!e) return null;
-  const d = { name: e.name, factor: e.scaling.factor || 1, add: e.scaling.add, unit: e.scaling.unit, decimals: e.scaling.decimals, fromA2l: true };
+  const d = { name: e.name, ...scalingDef(e.scaling), fromA2l: true };
   const x = axisDef(e.col_axis);
   const y = axisDef(e.row_axis);
   if (x) d.x = x;
@@ -104,6 +113,16 @@ export async function importA2l(path, base = null, quiet = false) {
     await pushBufferToRust();
     const r = await invoke('cmd_import_a2l', { path, base });
     if (gen !== generation) return false;
+    if (r.base_candidates?.length > 1) {
+      // Several bases place the maps equally well, at different offsets:
+      // nothing is placed until the user picks one (see renderA2lList).
+      a2l = { path, base: null, baseDetected: true, entries: [], byOffset: new Map(), candidates: r.base_candidates };
+      remember();
+      refreshViews();
+      openSidePanel('side-a2l');
+      setStatus(`A2L ${nameOf(path)}: several base addresses fit this dump — choose the right one in the A2L panel`, 'error');
+      return true;
+    }
     const byOffset = new Map();
     // Maps and curves win over values / blocks at the same offset.
     const rank = { MAP: 0, CURVE: 1, VAL_BLK: 2, VALUE: 3 };
@@ -205,8 +224,22 @@ function renderA2lList() {
   searchEl?.classList.toggle('hidden', !a2l);
   const src = document.getElementById('a2l-source');
   if (src) src.textContent = a2l ? nameOf(a2l.path) : '';
-  if (baseEl && a2l && document.activeElement !== baseEl) baseEl.value = fmtHex(a2l.base, 8);
+  if (baseEl && a2l && document.activeElement !== baseEl) baseEl.value = a2l.base === null ? '' : fmtHex(a2l.base, 8);
   if (!listEl) return;
+
+  if (a2l?.candidates) {
+    listEl.innerHTML =
+      `<div class="empty-state compact"><span class="empty-sub">Several base addresses (ECU address of the first byte of the file) fit this dump equally well, each placing the maps at other offsets. Choose the right one:</span></div>` +
+      a2l.candidates
+        .map(
+          (b) => `<div class="map-card" data-base="${b}"><div class="map-card-top"><span class="map-name">Base ${fmtHex(b, 8)}</span></div></div>`
+        )
+        .join('');
+    listEl.querySelectorAll('.map-card[data-base]').forEach((card) => {
+      card.addEventListener('click', () => importA2l(a2l.path, Number(card.dataset.base)));
+    });
+    return;
+  }
 
   if (!a2l) {
     listEl.innerHTML = `<div class="empty-state compact"><span class="empty-sub">${
@@ -231,8 +264,11 @@ function renderA2lList() {
     shown
       .map((e, k) => {
         const dims = e.kind === 'VALUE' ? 'value' : `${e.rows}×${e.cols}`;
-        const unit = e.scaling.unit ? ` · ${escapeHtml(e.scaling.unit)}` : '';
-        return `<div class="map-card" data-k="${k}" title="${escapeHtml(e.description)}">
+        const raw = e.scaling.physical === false;
+        const unitText = raw ? 'raw' : e.scaling.unit;
+        const unit = unitText ? ` · ${escapeHtml(unitText)}` : '';
+        const tip = raw ? `${e.description}\nConversion ${e.scaling.unsupported} not supported: raw values` : e.description;
+        return `<div class="map-card" data-k="${k}" title="${escapeHtml(tip.trim())}">
         <div class="map-card-top"><span class="map-name">${escapeHtml(e.name)}</span><span class="amber">${dims}</span></div>
         <div class="map-card-sub"><span class="muted">${escapeHtml(e.description || e.kind)}</span><span><span class="cyan">${fmtHex(e.offset)}</span>${unit}</span></div>
       </div>`;

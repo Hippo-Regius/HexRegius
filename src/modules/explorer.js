@@ -17,7 +17,7 @@ const MAX_BLOCK_ROWS = 2000;
 
 export function renderBlocksTable() {
   const tbody = document.getElementById('blocks-tbody');
-  document.getElementById('block-count').textContent = String(state.blocks.length);
+  document.getElementById('block-count').textContent = state.blocksTotal.toLocaleString('en-US');
 
   if (state.blocks.length === 0) {
     tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">${
@@ -29,7 +29,7 @@ export function renderBlocksTable() {
   }
 
   const shown = state.blocks.length > MAX_BLOCK_ROWS ? state.blocks.slice(0, MAX_BLOCK_ROWS) : state.blocks;
-  const more = state.blocks.length - shown.length;
+  const more = Math.max(state.blocks.length, state.blocksTotal) - shown.length;
   tbody.innerHTML =
     shown
       .map((b, idx) => {
@@ -146,7 +146,7 @@ export function renderMapCards() {
           <span class="map-kind ${kind}" title="${mapTooltip(m, score)}">
             ${def ? `<span class="map-name">${escapeHtml(defTitle(def))}</span>` : `${escapeHtml(kindLabel)}${score ? ` · ${score}` : ''}`}
           </span>
-          <span>${compare && m.changed_bytes ? `<span class="pink" title="Bytes changed between File 1 and File 2${m.max_diff_pct ? ` — max ${m.max_diff_pct}%` : ''}">Δ ${m.changed_bytes} B</span> · ` : ''}${m.length} B</span>
+          <span>${compare && m.changed_bytes ? `<span class="pink" title="Bytes changed between File 1 and File 2${m.axes_changed ? ` (${m.axes_changed} in the header / axes: breakpoints changed)` : ''}${m.max_diff_pct ? ` — max ${m.max_diff_pct}%` : ''}">Δ ${m.changed_bytes} B${m.axes_changed ? ' · axes' : ''}</span> · ` : ''}${m.length} B</span>
         </div>
       </div>`;
     })

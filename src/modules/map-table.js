@@ -19,7 +19,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
-import { currentFormat, escapeHtml, fmtHex, isTextInput, parseFormat, setStatus, toSigned } from './utils.js';
+import { currentFormat, escapeHtml, fmtHex, isTextInput, parseFormat, pctChange, setStatus, toSigned } from './utils.js';
 import { a2lEntryAt } from './a2l.js';
 import { renderHexViewport, selRange, setCursorOffset, setRectSelection } from './hex-view.js';
 import { isEditedAt, writeBytesAt } from './edits.js';
@@ -110,12 +110,13 @@ function computeGrid() {
   const base = state.view3d.offset;
   const avail = Math.max(0, Math.floor((state.activeBytes.length - base) / step));
   const total = Math.min(Math.floor(state.view3d.length / step), avail);
-  if (total < 4) return null;
-  // A2L map shown exactly: its own size (curves have a single row).
+  // A2L map shown exactly: its own size (curves have a single row), even
+  // when short (a 3-point curve).
   const e = a2lEntryAt(base);
-  if (e && e.cols * e.rows === total && parseFormat(e.format).step === step) {
+  if (e && total > 0 && e.cols * e.rows === total && parseFormat(e.format).step === step) {
     return { base, step, endian, width, bits, float, cols: e.cols, rows: Math.min(MAX_ROWS, e.rows), map: zoneMap(), a2l: e };
   }
+  if (total < 4) return null;
   const requestedCols = Math.max(2, Math.min(128, Number(document.getElementById('cols-input')?.value) || 16));
   const cols = Math.max(2, Math.min(requestedCols, Math.floor(total / 2)));
   const rows = Math.max(2, Math.min(MAX_ROWS, Math.floor(total / cols)));
@@ -285,9 +286,10 @@ export function renderMapTable() {
     const pOrig = orig[i] === null ? null : toPhys(orig[i], def);
     const pRef = reference?.values[i] ?? null;
     if (show === 'f1') shown[i] = pOrig;
-    else if (show === 'pct') shown[i] = pOrig ? ((pCur - pOrig) / Math.abs(pOrig)) * 100 : 0;
+    // No percentage from 0: shown as "—" (see pctChange).
+    else if (show === 'pct') shown[i] = pctChange(pOrig, pCur);
     else if (show === 'refv') shown[i] = pRef;
-    else if (show === 'refpct') shown[i] = pRef === null || pCur === null ? null : pRef ? ((pCur - pRef) / Math.abs(pRef)) * 100 : 0;
+    else if (show === 'refpct') shown[i] = pctChange(pRef, pCur);
     else shown[i] = pCur;
     if (shown[i] !== null && Number.isFinite(shown[i])) {
       if (shown[i] < min) min = shown[i];

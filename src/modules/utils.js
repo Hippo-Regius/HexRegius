@@ -61,6 +61,22 @@ export function latin1Bytes(text) {
   return out;
 }
 
+/**
+ * Hex bytes typed or pasted by the user: the single grammar of paste, find
+ * and replace. Bytes are pairs of hex digits; 0x prefixes, spaces, commas,
+ * ; : and - are separators ("0xAA 0xBB", "AA,BB", "AABB" are all AA BB).
+ * Anything else is an error, never silently dropped (dropping the x of
+ * "0xAA" read it as 0A A…). Returns { bytes: number[] } or { error }.
+ */
+export function parseHexBytes(text) {
+  const cleaned = String(text).replace(/0x/gi, '').replace(/[\s,;:-]/g, '');
+  if (/[^0-9a-fA-F]/.test(cleaned)) return { error: 'not hex (digits 0-9 / A-F; spaces, commas and 0x prefixes are allowed)' };
+  if (cleaned.length % 2 !== 0) return { error: 'odd number of hex digits' };
+  const bytes = new Array(cleaned.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(cleaned.substr(i * 2, 2), 16);
+  return { bytes };
+}
+
 export function fmtBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -83,6 +99,16 @@ export function parseFormat(value = '16-bit LoHi') {
 /** Format chosen in the 3D / table toolbar. */
 export function currentFormat() {
   return parseFormat(document.getElementById('bit-mode')?.value || '16-bit LoHi');
+}
+
+/**
+ * Change from `a` to `b` in % of |a|, sign kept (-100 -> -50: +50 %;
+ * 100 -> 50: -50 %). null when `a` is 0 (no percentage exists) or a value
+ * is missing. Same convention as pct_change in engine.rs: every view uses it.
+ */
+export function pctChange(a, b) {
+  if (a === null || b === null || a === 0 || !Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return ((b - a) / Math.abs(a)) * 100;
 }
 
 /** Unsigned value of `bits` bits read as signed (two's complement). */

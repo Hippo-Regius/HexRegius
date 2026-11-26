@@ -4,7 +4,7 @@ import { state } from './state.js';
 import { fmtHex, setStatus } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
 import { selRange, setCursorOffset } from './hex-view.js';
-import { isDiffAt } from './edits.js';
+import { isDiffAt, viewLength } from './edits.js';
 import { follow3DToDiff } from './view3d.js';
 
 export function readSampleValue(buf, offset, width, endian) {
@@ -66,7 +66,14 @@ export function render2DMinimap() {
     ctx.fillRect(x, 2, mw, h - 4);
   }
 
-  if (!state.isSingleMode && state.blocks.length) {
+  if (!state.isSingleMode && state.blocksTotal > state.blocks.length && state.diffBins.length) {
+    // Only the first blocks were sent: the exact density map shows them all.
+    ctx.fillStyle = 'rgba(244, 63, 94, 0.65)';
+    const bw = w / state.diffBins.length;
+    state.diffBins.forEach((v, k) => {
+      if (v) ctx.fillRect(k * bw, h - 8, Math.max(2, bw), 6);
+    });
+  } else if (!state.isSingleMode && state.blocks.length) {
     ctx.fillStyle = 'rgba(244, 63, 94, 0.65)';
     for (const b of state.blocks) {
       const x = (b.offset / totalLen) * w;
@@ -449,7 +456,7 @@ function jumpTo2DDiff(direction) {
     return;
   }
 
-  state.view2d.startOffset = Math.max(0, Math.min(state.activeBytes.length - 1, target));
+  state.view2d.startOffset = Math.max(0, Math.min(viewLength() - 1, target));
   setCursorOffset(target, true);
   render2DView();
   render2DMinimap();
@@ -474,7 +481,7 @@ function applyNav2DOffsetInput() {
   const isHex = /^0x/i.test(raw) || (/^[0-9a-fA-F]+$/.test(raw) && !/^\d+$/.test(raw));
   const val = isHex ? parseInt(raw.replace(/^0x/i, ''), 16) : parseInt(raw, 10);
   if (!Number.isNaN(val)) {
-    const clamped = Math.max(0, Math.min(state.activeBytes.length - 1, val));
+    const clamped = Math.max(0, Math.min(viewLength() - 1, val));
     state.view2d.startOffset = clamped;
     render2DView();
     render2DMinimap();

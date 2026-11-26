@@ -27,10 +27,50 @@ pub struct EcuField {
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct EcuInfo {
+    /// ECU type as displayed ("Bosch EDC17C46", "EDC17C46"...).
     pub ecu_type: Option<String>,
+    /// Same ECU type as a comparison key, independent of how it was found
+    /// and displayed (see `family_key`): "EDC.17.C.46".
+    pub ecu_family: Option<String>,
     pub hw: Option<String>,
     pub sw: Option<String>,
     pub fields: Vec<EcuField>,
+}
+
+/// Comparison key of an ECU type: alphanumeric runs, split between letters
+/// and digits, upper case, without the maker name. "Bosch EDC17_C46",
+/// "EDC17C46" and "edc17 c46" all give "EDC.17.C.46"; "MED17_5_2" and
+/// "MED17.5.2" give "MED.17.5.2". Same rule as familyKey in ecu.js.
+pub fn family_key(ecu_type: &str) -> String {
+    const MAKERS: [&str; 5] = ["BOSCH", "SIEMENS", "CONTINENTAL", "DELPHI", "MARELLI"];
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for c in ecu_type.to_uppercase().chars() {
+        let same_kind = cur
+            .chars()
+            .last()
+            .is_none_or(|l| l.is_ascii_digit() == c.is_ascii_digit());
+        if (!c.is_ascii_alphanumeric() || !same_kind) && !cur.is_empty() {
+            parts.push(std::mem::take(&mut cur));
+        }
+        if c.is_ascii_alphanumeric() {
+            cur.push(c);
+        }
+    }
+    if !cur.is_empty() {
+        parts.push(cur);
+    }
+    parts.retain(|p| !MAKERS.contains(&p.as_str()));
+    parts.join(".")
+}
+
+/// Two ECU families that can be the same ECU: equal, or one is a less
+/// precise reading of the other ("EDC.17" vs "EDC.17.C.46": the type was
+/// only partly found). "EDC.17.C.6" vs "EDC.17.C.64" differ.
+pub fn same_family(a: &str, b: &str) -> bool {
+    let (x, y): (Vec<&str>, Vec<&str>) = (a.split('.').collect(), b.split('.').collect());
+    let n = x.len().min(y.len());
+    n > 0 && x[..n] == y[..n]
 }
 
 fn re(pattern: &str) -> Regex {
@@ -148,6 +188,7 @@ pub fn identify_ecu(buf: &[u8]) -> EcuInfo {
         info.ecu_type = Some(name.clone());
         push(&mut info, "type", "ECU", name, m.start());
     }
+    info.ecu_family = info.ecu_type.as_deref().map(family_key);
 
     // --- Bosch: HW 0281/0261, SW 1037/1039 ---------------------------------
     let bosch_hw = ranked(captures_at(&BOSCH_HW, buf, 1));
@@ -282,20 +323,26 @@ fn norm(v: &str) -> String {
 }
 
 /// Fields (ECU, HW, SW) found in both files but different.
-/// Same rule as the UI (main.js, compareEcu): a value missing on one
-/// side is not considered a difference.
+/// Same rule as the UI (ecu.js, compareEcu): a value missing on one
+/// side is not considered a difference, and the ECU type is compared by
+/// family (`same_family`), not by its displayed text.
 pub fn ecu_mismatches(a: &EcuInfo, b: &EcuInfo) -> Vec<(&'static str, String, String)> {
-    [
-        ("ECU", &a.ecu_type, &b.ecu_type),
-        ("HW", &a.hw, &b.hw),
-        ("SW", &a.sw, &b.sw),
-    ]
-    .into_iter()
-    .filter_map(|(label, x, y)| match (x, y) {
-        (Some(x), Some(y)) if norm(x) != norm(y) => Some((label, x.clone(), y.clone())),
-        _ => None,
-    })
-    .collect()
+    let mut out = Vec::new();
+    if let (Some(x), Some(y)) = (&a.ecu_type, &b.ecu_type) {
+        let fx = a.ecu_family.clone().unwrap_or_else(|| family_key(x));
+        let fy = b.ecu_family.clone().unwrap_or_else(|| family_key(y));
+        if !same_family(&fx, &fy) {
+            out.push(("ECU", x.clone(), y.clone()));
+        }
+    }
+    for (label, x, y) in [("HW", &a.hw, &b.hw), ("SW", &a.sw, &b.sw)] {
+        if let (Some(x), Some(y)) = (x, y)
+            && norm(x) != norm(y)
+        {
+            out.push((label, x.clone(), y.clone()));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -304,6 +351,33 @@ mod tests {
 
     fn place(buf: &mut [u8], off: usize, s: &str) {
         buf[off..off + s.len()].copy_from_slice(s.as_bytes());
+    }
+
+    #[test]
+    fn same_ecu_found_two_ways_is_no_mismatch() {
+        // Structured Bosch ident in one dump, generic family in the other.
+        let mut a = vec![0u8; 4096];
+        place(&mut a, 100, "34/1/EDC17_C46/5/P643//C643X5LA///");
+        let mut b = vec![0u8; 4096];
+        place(&mut b, 200, "EDC17C46");
+        let (ia, ib) = (identify_ecu(&a), identify_ecu(&b));
+        assert_eq!(ia.ecu_type.as_deref(), Some("Bosch EDC17C46"));
+        assert_eq!(ib.ecu_type.as_deref(), Some("EDC17C46"));
+        assert!(ecu_mismatches(&ia, &ib).is_empty());
+
+        assert_eq!(family_key("MED17_5_2"), family_key("MED17.5.2"));
+        assert!(same_family(
+            &family_key("EDC17"),
+            &family_key("Bosch EDC17_C46")
+        ));
+        assert!(!same_family(
+            &family_key("EDC17C6"),
+            &family_key("EDC17C64")
+        ));
+        assert!(!same_family(
+            &family_key("EDC17C46"),
+            &family_key("MED17.5.2")
+        ));
     }
 
     #[test]
@@ -370,6 +444,8 @@ mod tests {
     fn mismatch_only_when_both_sides_found() {
         let a = EcuInfo {
             ecu_type: Some("Bosch EDC17C46".into()),
+            // Not set: the comparison computes it from ecu_type.
+            ecu_family: None,
             hw: Some("03L907309R".into()),
             sw: Some("1037531635".into()),
             fields: vec![],

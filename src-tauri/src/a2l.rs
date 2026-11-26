@@ -304,6 +304,12 @@ pub struct Scaling {
     pub add: f64,
     pub unit: String,
     pub decimals: u32,
+    /// False when the A2L conversion is not supported here (tables, formulas,
+    /// non-linear RAT_FUNC...): the values are then raw values, shown and
+    /// edited as such, never with the A2L's physical unit.
+    pub physical: bool,
+    /// The unsupported conversion type (e.g. "TAB_VERB"), else empty.
+    pub unsupported: String,
 }
 
 impl Scaling {
@@ -313,6 +319,17 @@ impl Scaling {
             add: 0.0,
             unit: String::new(),
             decimals: 0,
+            physical: true,
+            unsupported: String::new(),
+        }
+    }
+
+    /// Raw values: the conversion `kind` cannot be applied (nor inverted).
+    fn unsupported(kind: &str) -> Self {
+        Self {
+            physical: false,
+            unsupported: kind.to_string(),
+            ..Self::raw()
         }
     }
 }
@@ -327,45 +344,56 @@ fn decimals_of(format: &str) -> u32 {
         .min(6)
 }
 
-/// COMPU_METHOD -> scaling (real = raw × factor + add). Conversions that
-/// are not linear (tables, formulas) give the raw values, with the unit.
+/// COMPU_METHOD -> scaling (real = raw × factor + add). Only conversions
+/// whose inverse is exact are applied (IDENTICAL, LINEAR, linear RAT_FUNC);
+/// any other (tables, formulas, non-linear RAT_FUNC, broken coefficients)
+/// gives raw values, flagged as such (`physical: false`, no unit).
 fn compu_method(b: &Block) -> Scaling {
     let a = &b.args;
     let kind = a.get(2).copied().unwrap_or("");
-    let mut s = Scaling {
+    let linear = |factor: f64, add: f64| Scaling {
+        factor,
+        add,
         decimals: a.get(3).map(|f| decimals_of(f)).unwrap_or(0),
         unit: unescape(a.get(4).copied().unwrap_or("")),
         ..Scaling::raw()
     };
+    let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
     match kind {
+        "IDENTICAL" => linear(1.0, 0.0),
         "LINEAR" => {
             let coeffs = b.after("COEFFS_LINEAR").unwrap_or(&[]);
-            let f = coeffs.first().and_then(|t| num(t)).unwrap_or(0.0);
-            let o = coeffs.get(1).and_then(|t| num(t)).unwrap_or(0.0);
-            if f != 0.0 {
-                s.factor = f;
-                s.add = o;
+            let v: Vec<f64> = coeffs.iter().take(2).filter_map(|t| num(t)).collect();
+            match v[..] {
+                [f, o] if f != 0.0 && finite(&v) => linear(f, o),
+                _ => Scaling::unsupported(kind),
             }
         }
         "RAT_FUNC" => {
             // raw = (a·p² + b·p + c) / (d·p² + e·p + f): linear when a = d = e = 0.
-            if let Some(c) = b.after("COEFFS") {
-                let v: Vec<f64> = c.iter().take(6).filter_map(|t| num(t)).collect();
-                if v.len() == 6
-                    && v[0] == 0.0
-                    && v[3] == 0.0
-                    && v[4] == 0.0
-                    && v[1] != 0.0
-                    && v[5] != 0.0
+            let v: Vec<f64> = b
+                .after("COEFFS")
+                .unwrap_or(&[])
+                .iter()
+                .take(6)
+                .filter_map(|t| num(t))
+                .collect();
+            match v[..] {
+                [pa, pb, pc, pd, pe, pf]
+                    if pa == 0.0
+                        && pd == 0.0
+                        && pe == 0.0
+                        && pb != 0.0
+                        && pf != 0.0
+                        && finite(&v) =>
                 {
-                    s.factor = v[5] / v[1];
-                    s.add = -v[2] / v[1];
+                    linear(pf / pb, -pc / pb)
                 }
+                _ => Scaling::unsupported(kind),
             }
         }
-        _ => {}
+        _ => Scaling::unsupported(if kind.is_empty() { "unknown" } else { kind }),
     }
-    s
 }
 
 #[derive(Debug, Clone)]
@@ -510,6 +538,10 @@ pub struct A2lImport {
     pub characteristics: usize,
     /// Maps outside the file, with an unsupported data type / layout, etc.
     pub skipped: usize,
+    /// Base not given and several bases place the maps equally well (at
+    /// different offsets): nothing is placed (`entries` empty), the user
+    /// chooses one of these and imports again with it. Empty otherwise.
+    pub base_candidates: Vec<u64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -818,8 +850,12 @@ impl Ctx<'_, '_> {
     }
 }
 
-/// Base (address of file offset 0) that puts the most addresses in the file.
-fn detect_base(addresses: &[u64], len: usize) -> u64 {
+/// Largest number of tied base addresses compared by placing the maps.
+const MAX_BASE_CANDIDATES: usize = 16;
+
+/// Bases (address of file offset 0) that put the most addresses in the file,
+/// lowest first. Several when the addresses fit the file in more than one way.
+fn best_bases(addresses: &[u64], len: usize) -> Vec<u64> {
     let mut candidates = vec![0u64];
     for a in addresses.iter().take(4000) {
         for mask in [0xFFFF_0000u64, 0xFFF0_0000, 0xFF00_0000, 0xF000_0000] {
@@ -834,19 +870,31 @@ fn detect_base(addresses: &[u64], len: usize) -> u64 {
             .filter(|a| **a >= base && ((**a - base) as usize) < len)
             .count()
     };
-    // Most addresses inside; on a tie, the lowest base.
-    candidates
+    let scored: Vec<(usize, u64)> = candidates.into_iter().map(|b| (inside(b), b)).collect();
+    let best = scored.iter().map(|s| s.0).max().unwrap_or(0);
+    scored
         .into_iter()
-        .map(|b| (inside(b), b))
-        .max_by(|x, y| x.0.cmp(&y.0).then(y.1.cmp(&x.1)))
-        .map(|(_, b)| b)
-        .unwrap_or(0)
+        .filter(|s| s.0 == best)
+        .map(|s| s.1)
+        .collect()
 }
 
 /// Reads the A2L text and places its maps in `buf`.
 pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, String> {
     let tokens = tokenize(text);
     let root = parse_blocks(&tokens)?;
+
+    // Each MODULE describes one ECU, with its own layouts, conversions and
+    // byte order: mixing two would read maps with the other ECU's formats.
+    let mut modules = Vec::new();
+    collect(&root, "MODULE", &mut modules);
+    if modules.len() > 1 {
+        return Err(format!(
+            "This A2L describes {} ECUs (MODULE blocks). HexRegius imports A2L files \
+             with a single module: use the A2L of this ECU only.",
+            modules.len()
+        ));
+    }
 
     let mut chars = Vec::new();
     collect(&root, "CHARACTERISTIC", &mut chars);
@@ -894,25 +942,63 @@ pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, St
         .filter_map(|c| c.args.get(3).and_then(|t| addr(t)))
         .collect();
     let base_detected = base.is_none();
-    let base = base.unwrap_or_else(|| detect_base(&addresses, buf.len()));
-
-    let ctx = Ctx {
+    let mut ctx = Ctx {
         buf,
-        base,
+        base: base.unwrap_or(0),
         big_endian,
         align,
         layouts,
         methods,
         axis_pts,
     };
-    let mut entries: Vec<A2lEntry> = chars.iter().filter_map(|c| ctx.characteristic(c)).collect();
+    let place = |ctx: &Ctx| -> Vec<A2lEntry> {
+        chars.iter().filter_map(|c| ctx.characteristic(c)).collect()
+    };
+
+    let mut base_candidates = Vec::new();
+    let mut entries = if base.is_some() {
+        place(&ctx)
+    } else {
+        // Bases tied on addresses inside the file: the one that places the
+        // most maps (point counts read from the dump must be plausible).
+        let mut best: Vec<(u64, Vec<A2lEntry>)> = Vec::new();
+        for b in best_bases(&addresses, buf.len())
+            .into_iter()
+            .take(MAX_BASE_CANDIDATES)
+        {
+            ctx.base = b;
+            let placed = place(&ctx);
+            match best.first().map(|x| x.1.len()) {
+                Some(n) if placed.len() < n => {}
+                Some(n) if placed.len() == n => best.push((b, placed)),
+                _ => best = vec![(b, placed)],
+            }
+        }
+        if best.len() > 1 && !best[0].1.is_empty() {
+            // Still tied: each base puts the maps at other offsets, all inside
+            // the file. Guessing could edit the wrong bytes: the user chooses.
+            base_candidates = best.iter().map(|x| x.0).collect();
+            ctx.base = best[0].0;
+            Vec::new()
+        } else {
+            // One best base (or none places anything: the lowest).
+            let (b, placed) = best.into_iter().next().unwrap_or((0, Vec::new()));
+            ctx.base = b;
+            placed
+        }
+    };
     entries.sort_by_key(|e| e.name.to_lowercase());
     Ok(A2lImport {
-        skipped: chars.len() - entries.len(),
+        skipped: if base_candidates.is_empty() {
+            chars.len() - entries.len()
+        } else {
+            0
+        },
         characteristics: chars.len(),
         entries,
-        base,
+        base: ctx.base,
         base_detected,
+        base_candidates,
     })
 }
 
@@ -1173,6 +1259,106 @@ mod tests {
         let r = import(a2l, &buf, Some(0)).unwrap();
         let names: Vec<&str> = r.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["FULL"]);
+    }
+
+    #[test]
+    fn unsupported_conversions_are_flagged_raw() {
+        // A table (raw 10 -> 50), a non-linear RAT_FUNC and a LINEAR without a
+        // factor cannot be applied: raw values, no physical unit.
+        let a2l = r#"
+/begin MODULE M ""
+ /begin COMPU_METHOD CM_TAB "" TAB_INTP "%5.1" "km/h" COMPU_TAB_REF T /end COMPU_METHOD
+ /begin COMPU_METHOD CM_RAT2 "" RAT_FUNC "%5.1" "bar" COEFFS 1 0 0 0 0 1 /end COMPU_METHOD
+ /begin COMPU_METHOD CM_LIN0 "" LINEAR "%5.1" "Nm" COEFFS_LINEAR 0 3 /end COMPU_METHOD
+ /begin COMPU_METHOD CM_LIN "" LINEAR "%5.2" "Nm" COEFFS_LINEAR 0.5 -10 /end COMPU_METHOD
+ /begin RECORD_LAYOUT RL FNC_VALUES 1 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin CHARACTERISTIC TAB "" VALUE 0x10 RL 0 CM_TAB 0 255 /end CHARACTERISTIC
+ /begin CHARACTERISTIC RAT2 "" VALUE 0x11 RL 0 CM_RAT2 0 255 /end CHARACTERISTIC
+ /begin CHARACTERISTIC LIN0 "" VALUE 0x12 RL 0 CM_LIN0 0 255 /end CHARACTERISTIC
+ /begin CHARACTERISTIC LIN "" VALUE 0x13 RL 0 CM_LIN 0 255 /end CHARACTERISTIC
+ /begin CHARACTERISTIC NONE "" VALUE 0x14 RL 0 NO_COMPU_METHOD 0 255 /end CHARACTERISTIC
+/end MODULE
+"#;
+        let r = import(a2l, &[0u8; 0x40], Some(0)).unwrap();
+        let s = |n: &str| &r.entries.iter().find(|e| e.name == n).unwrap().scaling;
+        for (name, kind) in [
+            ("TAB", "TAB_INTP"),
+            ("RAT2", "RAT_FUNC"),
+            ("LIN0", "LINEAR"),
+        ] {
+            let sc = s(name);
+            assert!(!sc.physical, "{name}");
+            assert_eq!(sc.unsupported, kind);
+            assert_eq!((sc.factor, sc.add, sc.unit.as_str()), (1.0, 0.0, ""));
+        }
+        let lin = s("LIN");
+        assert!(lin.physical && lin.unsupported.is_empty());
+        assert_eq!((lin.factor, lin.add, lin.unit.as_str()), (0.5, -10.0, "Nm"));
+        assert!(
+            s("NONE").physical,
+            "no conversion: raw values are the real ones"
+        );
+    }
+
+    #[test]
+    fn multi_module_files_are_refused() {
+        let a2l = r#"
+/begin PROJECT P ""
+ /begin MODULE ECU1 ""
+  /begin RECORD_LAYOUT RL FNC_VALUES 1 UWORD ROW_DIR DIRECT /end RECORD_LAYOUT
+  /begin CHARACTERISTIC A "" VALUE 0x10 RL 0 NO 0 1 /end CHARACTERISTIC
+ /end MODULE
+ /begin MODULE ECU2 ""
+  /begin RECORD_LAYOUT RL FNC_VALUES 1 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+  /begin CHARACTERISTIC B "" VALUE 0x20 RL 0 NO 0 1 /end CHARACTERISTIC
+ /end MODULE
+/end PROJECT
+"#;
+        let err = import(a2l, &[0u8; 0x40], Some(0)).unwrap_err();
+        assert!(err.contains("2 ECUs"), "{err}");
+    }
+
+    #[test]
+    fn ambiguous_base_is_not_guessed() {
+        // 0x20000-byte dump, one value at 0x80010040: bases 0x80000000 and
+        // 0x80010000 both put it inside the file, at offsets 0x10040 / 0x40.
+        let a2l = r#"
+/begin MODULE M ""
+ /begin RECORD_LAYOUT RL FNC_VALUES 1 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin CHARACTERISTIC V "" VALUE 0x80010040 RL 0 NO 0 255 /end CHARACTERISTIC
+/end MODULE
+"#;
+        let buf = vec![0u8; 0x20000];
+        let r = import(a2l, &buf, None).unwrap();
+        assert_eq!(r.base_candidates, vec![0x8000_0000, 0x8001_0000]);
+        assert!(
+            r.entries.is_empty(),
+            "nothing placed before the user chooses"
+        );
+        // The chosen base places it.
+        let r = import(a2l, &buf, Some(0x8001_0000)).unwrap();
+        assert!(r.base_candidates.is_empty());
+        assert_eq!(r.entries[0].offset, 0x40);
+    }
+
+    #[test]
+    fn tied_bases_are_settled_by_the_maps_they_place() {
+        // A curve whose point count is read from the dump: only the right
+        // base finds a plausible count (3 points; 0xFF elsewhere).
+        let a2l = r#"
+/begin MODULE M ""
+ /begin RECORD_LAYOUT RL NO_AXIS_PTS_X 1 UBYTE FNC_VALUES 2 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin CHARACTERISTIC C "" CURVE 0x80010040 RL 0 NO 0 255
+   /begin AXIS_DESCR STD_AXIS NQ NO 8 0 100 /end AXIS_DESCR
+ /end CHARACTERISTIC
+/end MODULE
+"#;
+        let mut buf = vec![0xFFu8; 0x20000];
+        buf[0x40] = 3;
+        let r = import(a2l, &buf, None).unwrap();
+        assert!(r.base_candidates.is_empty());
+        assert_eq!(r.base, 0x8001_0000);
+        assert_eq!(r.entries[0].offset, 0x41);
     }
 
     #[test]

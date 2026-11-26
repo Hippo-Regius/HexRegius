@@ -10,6 +10,17 @@ import { renderEcuInfo, showEcuMismatchDialog } from './ecu.js';
 import { countMapKinds, renderBlocksTable, renderMapCards, selectMap } from './explorer.js';
 import { finishLoadProgress, nextPaint, setLoadStage, startLoadProgress } from './load-progress.js';
 
+/**
+ * Difference blocks of an analysis (null: single file). Rust sends the first
+ * MAX_DIFF_BLOCKS only; blocksTotal is the exact count and diffBins the
+ * exact density map (minimap) of all the differences.
+ */
+function setBlocks(summary) {
+  state.blocks = (summary?.blocks || []).map(normalizeBlock);
+  state.blocksTotal = summary?.total_blocks ?? state.blocks.length;
+  state.diffBins = summary?.minimap_bins || [];
+}
+
 /** Map summary for the status bar: "3 maps detected, 5 potential". */
 function mapSummary() {
   const k = countMapKinds();
@@ -20,7 +31,7 @@ import { loadBookmarksForFile } from './bookmarks.js';
 import { loadMapDefsForFile } from './map-defs.js';
 import { loadA2lForFile } from './a2l.js';
 import { hexScroller, initHexEditor, renderHexViewport, setCursorOffset } from './hex-view.js';
-import { updateEditBadges } from './edits.js';
+import { countEdits, updateEditBadges } from './edits.js';
 import { render2DMinimap, render2DView } from './view2d.js';
 import { clear3DGroup, follow3DToDiff, render3DMap } from './view3d.js';
 import { maybeStartTour } from './tour.js';
@@ -234,6 +245,7 @@ async function runAnalysis(options = {}) {
     showWorkspace();
 
     committed = true;
+    state.loadId++;
     state.undoStack = [];
     state.redoStack = [];
     state.editedCount = 0;
@@ -241,7 +253,8 @@ async function runAnalysis(options = {}) {
     state.selAnchor = null;
     state.selectedBlockIdx = -1;
     state.selectedMapIdx = -1;
-    state.findMatches = [];
+    state.findCount = 0;
+    state.findAt = -1;
     state.findMatchIdx = -1;
     state.userPicked3DZMode = false;
     state.view3dFitKey = null;
@@ -266,7 +279,7 @@ async function runAnalysis(options = {}) {
         modeBadge.className = 'mode-badge single';
       }
 
-      state.blocks = [];
+      setBlocks(null);
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
 
       updateKpiTiles(summary);
@@ -285,7 +298,7 @@ async function runAnalysis(options = {}) {
         modeBadge.className = 'mode-badge compare';
       }
 
-      state.blocks = (summary.blocks || []).map(normalizeBlock);
+      setBlocks(summary);
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
 
       updateKpiTiles(summary);
@@ -293,7 +306,7 @@ async function runAnalysis(options = {}) {
       document.getElementById('btn-apply-diff').disabled = false;
 
       setStatus(
-        `Compared ${state.file1Name} vs ${state.file2Name} — ${state.blocks.length} diff blocks, ${mapSummary()}`,
+        `Compared ${state.file1Name} vs ${state.file2Name} — ${state.blocksTotal.toLocaleString('en-US')} diff blocks, ${mapSummary()}`,
         'ready'
       );
     }
@@ -456,7 +469,7 @@ function updateKpiTiles(summary) {
     return;
   }
   const diff = summary.total_diff_bytes ?? summary.diff_bytes ?? 0;
-  const zones = state.blocks.length;
+  const zones = state.blocksTotal;
   const sim = summary.similarity_pct ?? 100;
   setTile(
     'kpi-bytes',
@@ -493,17 +506,25 @@ document.getElementById('btn-hex-save')?.addEventListener('click', async () => {
   });
   if (!outPath) return;
 
+  if (state.analyzing) return;
+
   try {
-    await pushBufferToRust();
-    await invoke('cmd_save_edited_file', {
-      savePath: outPath,
+    // The bytes written are this snapshot, sent with the path in one call:
+    // edits made while the file is written stay counted as unsaved.
+    const snapshot = new Uint8Array(state.activeBytes);
+    const loadId = state.loadId;
+    await invoke('cmd_save_edited_file', snapshot, {
+      headers: { 'x-save-path': encodeURIComponent(outPath) },
     });
-    state.originalActiveBytes = new Uint8Array(state.activeBytes);
+    // Other files were opened meanwhile: the save does not concern them.
+    if (state.loadId !== loadId) return;
+    state.originalActiveBytes = snapshot;
     state.savedPath = outPath;
-    state.editedCount = 0;
+    state.editedCount = countEdits(snapshot);
     updateEditBadges();
     renderHexViewport();
-    setStatus(`Saved edited binary to ${outPath.split(/[\\/]/).pop()}`, 'ready');
+    const later = state.editedCount ? ` — ${state.editedCount} byte(s) edited during the save are not saved yet` : '';
+    setStatus(`Saved edited binary to ${outPath.split(/[\\/]/).pop()}${later}`, later ? 'idle' : 'ready');
   } catch (err) {
     setStatus(`Save error: ${err}`, 'error');
   }
@@ -518,7 +539,7 @@ document.getElementById('btn-hex-sync')?.addEventListener('click', async () => {
     if (state.isSingleMode) {
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
     } else {
-      state.blocks = (summary.blocks || []).map(normalizeBlock);
+      setBlocks(summary);
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
       renderBlocksTable();
     }

@@ -29,24 +29,32 @@ const FILTERS = [{ name: 'HexRegius project', extensions: ['hxr'] }];
 const nameOf = (p) => String(p).split(/[\\/]/).pop();
 const fileInfo = (path, bytes) => ({ path, size: bytes.length, hash: fnv1a32(bytes) });
 
+/**
+ * Runs of unchanged bytes up to this length are kept inside a run of edits:
+ * one run costs ~40 characters of JSON, an unchanged byte 2. Without it,
+ * scattered edits (one byte in two) made projects bigger than what
+ * cmd_read_project accepts. Rewriting an unchanged byte restores nothing new.
+ */
+const RUN_GAP = 16;
+
 /** Bytes changed from the loaded / saved file, as runs { offset, hex }. */
-function editRuns() {
-  const cur = state.activeBytes;
-  const orig = state.originalActiveBytes;
+export function editRuns(cur = state.activeBytes, orig = state.originalActiveBytes) {
   const runs = [];
   let start = -1;
-  const flush = (end) => {
+  let lastChanged = -1;
+  const flush = () => {
     if (start < 0) return;
-    const hex = Array.from(cur.subarray(start, end), (b) => b.toString(16).padStart(2, '0')).join('');
+    const hex = Array.from(cur.subarray(start, lastChanged + 1), (b) => b.toString(16).padStart(2, '0')).join('');
     runs.push({ offset: start, hex });
     start = -1;
   };
   for (let i = 0; i < cur.length; i++) {
-    if (cur[i] !== orig[i]) {
-      if (start < 0) start = i;
-    } else flush(i);
+    if (cur[i] === orig[i]) continue;
+    if (start >= 0 && i - lastChanged - 1 > RUN_GAP) flush();
+    if (start < 0) start = i;
+    lastChanged = i;
   }
-  flush(cur.length);
+  flush();
   return runs;
 }
 
@@ -89,8 +97,8 @@ export async function saveProject() {
   const path = /\.hxr$/i.test(out) ? out : `${out}.hxr`;
   try {
     const project = buildProject();
+    const edits = state.editedCount;
     await invoke('cmd_write_project', { path, contents: JSON.stringify(project, null, 1) });
-    const edits = project.edits.reduce((n, r) => n + r.hex.length / 2, 0);
     setStatus(
       `Project saved: ${nameOf(path)} (${Object.keys(project.mapDefs).length} definition(s), ${project.bookmarks.length} bookmark(s), ${edits} edited byte(s))`,
       'ready'
@@ -125,16 +133,13 @@ function applyEditRuns(runs) {
     lo = Math.min(lo, r.offset);
     hi = Math.max(hi, r.offset + r.hex.length / 2);
   }
-  let written = 0;
-  editZone(lo, hi, () => {
+  return editZone(lo, hi, () => {
     for (const r of valid) {
       for (let k = 0; k < r.hex.length / 2 && r.offset + k < len; k++) {
         writeByte(r.offset + k, parseInt(r.hex.substr(k * 2, 2), 16));
-        written++;
       }
     }
   });
-  return written;
 }
 
 function restoreView(v) {

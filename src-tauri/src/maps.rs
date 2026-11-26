@@ -262,6 +262,7 @@ fn header_map_at(buf: &[u8], off: usize) -> Option<Found> {
                 signed,
                 col_axis: Some(col_axis),
                 row_axis: Some(row_axis),
+                axes_changed: 0,
             },
         });
     }
@@ -389,6 +390,7 @@ fn blind_map_at(buf: &[u8], le: &[u16], be: &[u16], off: usize, free_end: usize)
             signed: false,
             col_axis: None,
             row_axis: None,
+            axes_changed: 0,
         },
     })
 }

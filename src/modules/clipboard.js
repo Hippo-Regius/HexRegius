@@ -1,7 +1,7 @@
 // Copy / paste in the hex editor.
 
 import { state } from './state.js';
-import { fmtBytes, fmtHex, latin1Bytes, setStatus } from './utils.js';
+import { fmtBytes, fmtHex, latin1Bytes, parseHexBytes, setStatus } from './utils.js';
 import { hexScroller, isOffsetSelected, renderHexViewport, selRange, setCursorOffset, updateSelectionInfo } from './hex-view.js';
 import { writeBytesBatch } from './edits.js';
 import { render2DView } from './view2d.js';
@@ -55,13 +55,11 @@ function parseClipboardBytes(text) {
     const bytes = latin1Bytes(text);
     return bytes ? { bytes } : { error: 'Paste: text contains characters that are not single-byte (Latin-1)' };
   }
-  const cleaned = text.replace(/0x/gi, '').replace(/[\s,;:\-]/g, '');
-  if (!cleaned.length) return { error: 'Paste: clipboard is empty' };
-  if (/[^0-9a-fA-F]/.test(cleaned)) return { error: 'Paste: clipboard is not hex (switch to the ASCII column to paste text)' };
-  if (cleaned.length % 2 !== 0) return { error: 'Paste: odd number of hex digits' };
-  const bytes = new Uint8Array(cleaned.length / 2);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(cleaned.substr(i * 2, 2), 16);
-  return { bytes };
+  // Same grammar as find / replace (parseHexBytes).
+  const { bytes, error } = parseHexBytes(text);
+  if (error) return { error: error.startsWith('not hex') ? 'Paste: clipboard is not hex (switch to the ASCII column to paste text)' : `Paste: ${error}` };
+  if (!bytes.length) return { error: 'Paste: clipboard is empty' };
+  return { bytes: Uint8Array.from(bytes) };
 }
 
 function pasteText(text) {

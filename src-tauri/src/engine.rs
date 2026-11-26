@@ -64,6 +64,16 @@ pub struct DiffBlock {
     /// Maps with a header: offset of the axis giving the row breakpoints
     /// (`suggested_rows` 16-bit values).
     pub row_axis: Option<usize>,
+    /// Compare mode, maps with a header: bytes changed in the header and the
+    /// axes (breakpoints). Counted in `changed_bytes` too.
+    pub axes_changed: usize,
+}
+
+/// Change from `a` to `b` in % of |a| (sign kept: -100 -> -50 is +50 %,
+/// 100 -> 50 is -50 %). None when `a` is 0: no percentage exists.
+/// Same convention as pctChange in utils.js.
+pub(crate) fn pct_change(a: f64, b: f64) -> Option<f64> {
+    (a != 0.0).then(|| (b - a) / a.abs() * 100.0)
 }
 
 #[derive(Serialize)]
@@ -73,7 +83,10 @@ pub struct CompareSummary {
     pub file2_size: usize,
     pub total_diff_bytes: usize,
     pub similarity_pct: f64,
+    /// The first MAX_DIFF_BLOCKS difference blocks (`total_blocks` gives the
+    /// exact count; every difference is in the counters and `minimap_bins`).
     pub blocks: Vec<DiffBlock>,
+    pub total_blocks: usize,
     pub map_candidates: Vec<DiffBlock>,
     pub minimap_bins: Vec<u8>,
     /// ECU identification of File 1 (or of the single file).
@@ -282,6 +295,10 @@ pub fn write_file_safely(path: &Path, data: &[u8]) -> Result<(), String> {
     let sibling =
         |suffix: &str| -> PathBuf { path.with_file_name(format!("{}{}", file_name, suffix)) };
 
+    // One write at a time: two saves to the same file (or its .bak) must not
+    // interleave. Writes are short, so serializing all of them costs nothing.
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
     if path.is_file() {
         let bak = sibling(".bak");
         if !bak.exists() {
@@ -290,13 +307,12 @@ pub fn write_file_safely(path: &Path, data: &[u8]) -> Result<(), String> {
         }
     }
 
-    let tmp = sibling(".hexregius-tmp");
-    let write_tmp = || -> std::io::Result<()> {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()
-    };
-    if let Err(e) = write_tmp() {
+    let (tmp, mut file) = create_temp_sibling(path, &file_name)
+        .map_err(|e| format!("Failed to save {}: {}", path.display(), e))?;
+    let written = file.write_all(data).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written {
+        // Only the temporary file created above is removed.
         let _ = fs::remove_file(&tmp);
         return Err(format!("Failed to save {}: {}", path.display(), e));
     }
@@ -305,6 +321,37 @@ pub fn write_file_safely(path: &Path, data: &[u8]) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
         format!("Failed to save {}: {}", path.display(), e)
     })
+}
+
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Creates a new temporary file next to `path`, with a name no other file
+/// has (`create_new`: an existing file is never opened, truncated or removed).
+fn create_temp_sibling(path: &Path, file_name: &str) -> std::io::Result<(PathBuf, fs::File)> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..100 {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(
+            "{}.{}-{}.hexregius-tmp",
+            file_name,
+            std::process::id(),
+            n
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(f) => return Ok((tmp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free name for the temporary file",
+    ))
 }
 
 /// Extensions Windows runs, installs or loads as code: HexRegius never
@@ -499,6 +546,15 @@ fn block_map_score(bytes: &[u8], cols: usize, rows: usize) -> (f64, bool, bool) 
         })
 }
 
+/// Difference blocks listed in a CompareSummary. Two unrelated files (or
+/// one byte in four changed) give millions of blocks: building, sending and
+/// keeping them all took gigabytes, while the UI lists 2000. Counters,
+/// similarity and the minimap stay exact; ◀ Diff / Diff ▶ reach every
+/// difference (they read the buffers).
+pub(crate) const MAX_DIFF_BLOCKS: usize = 20_000;
+/// Map-sized blocks still built past MAX_DIFF_BLOCKS (map suggestions).
+const MAX_LATE_MAP_BLOCKS: usize = 3000;
+
 pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareSummary {
     if single_file_mode {
         let (map_candidates, minimap_bins) = detect_single_file_maps(f2);
@@ -509,6 +565,7 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
             total_diff_bytes: 0,
             similarity_pct: 100.0,
             blocks: Vec::new(),
+            total_blocks: 0,
             map_candidates,
             minimap_bins,
             file1_ecu: identify_ecu(f2),
@@ -520,7 +577,10 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
     let min_len = f1.len().min(f2.len());
 
     let mut total_diff_bytes = 0usize;
+    let mut total_blocks = 0usize;
     let mut blocks = Vec::new();
+    // Map-sized blocks found after the MAX_DIFF_BLOCKS listed ones.
+    let mut late_map_blocks: Vec<DiffBlock> = Vec::new();
     let mut bin_diffs = vec![0usize; MINIMAP_BINS];
     let mut i = 0usize;
 
@@ -562,6 +622,15 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
             }
 
             let len = end - start;
+            total_blocks += 1;
+            i = end;
+            let (cols, rows, is_map) = guess_grid_dimensions(len);
+            // Past MAX_DIFF_BLOCKS, only map-sized blocks are still built
+            // (modified_maps may suggest them); the others are only counted.
+            let listed = blocks.len() < MAX_DIFF_BLOCKS;
+            if !listed && !(is_map && late_map_blocks.len() < MAX_LATE_MAP_BLOCKS) {
+                continue;
+            }
             let f1_slice = if start < f1.len() {
                 &f1[start..end.min(f1.len())]
             } else {
@@ -582,7 +651,6 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
                 }
             }
 
-            let (cols, rows, is_map) = guess_grid_dimensions(len);
             // A block of the right size is only a "real" map if its surface is smooth.
             let (map_score, map_be, smooth_map) = if is_map {
                 block_map_score(f2_slice, cols, rows)
@@ -590,7 +658,7 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
                 (0.0, false, false)
             };
 
-            blocks.push(DiffBlock {
+            let block = DiffBlock {
                 offset: start,
                 length: len,
                 file1_hex: format_hex_preview(f1_slice, 16),
@@ -613,9 +681,13 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
                 signed: false,
                 col_axis: None,
                 row_axis: None,
-            });
-
-            i = end;
+                axes_changed: 0,
+            };
+            if listed {
+                blocks.push(block);
+            } else {
+                late_map_blocks.push(block);
+            }
         } else {
             i += 1;
         }
@@ -646,7 +718,12 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
         (((max_len - total_diff_bytes) as f64 / max_len as f64) * 10000.0).round() / 100.0
     };
 
-    let map_candidates = modified_maps(f1, f2, &blocks);
+    let map_blocks: Vec<&DiffBlock> = blocks
+        .iter()
+        .chain(&late_map_blocks)
+        .filter(|b| b.is_map_candidate)
+        .collect();
+    let map_candidates = modified_maps(f1, f2, &map_blocks);
 
     CompareSummary {
         single_file_mode: false,
@@ -655,6 +732,7 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
         total_diff_bytes,
         similarity_pct,
         blocks,
+        total_blocks,
         map_candidates,
         minimap_bins,
         file1_ecu: identify_ecu(f1),
@@ -668,39 +746,49 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
 ///    difference, with the number of modified bytes and the max deviation in %.
 /// 2. Map-sized difference blocks that fall outside all of these maps
 ///    are still suggested (as before), so nothing is lost.
-fn modified_maps(f1: &[u8], f2: &[u8], blocks: &[DiffBlock]) -> Vec<DiffBlock> {
+///
+/// `map_blocks`: the map-sized difference blocks.
+fn modified_maps(f1: &[u8], f2: &[u8], map_blocks: &[&DiffBlock]) -> Vec<DiffBlock> {
     let reference = if f1.len() >= 64 { f1 } else { f2 };
     let (maps, _) = detect_single_file_maps(reference);
     let min_len = f1.len().min(f2.len());
     let max_len = f1.len().max(f2.len());
-    // Blocks are sorted by offset: find the first block that ends after `a`.
-    let overlaps_block = |a: usize, b: usize| {
-        let i = blocks.partition_point(|blk| blk.offset + blk.length <= a);
-        blocks.get(i).is_some_and(|blk| blk.offset < b)
+    let changed_in = |a: usize, b: usize| {
+        (a..b.min(max_len))
+            .filter(|&k| k >= min_len || f1[k] != f2[k])
+            .count()
     };
-
     let mut out: Vec<DiffBlock> = Vec::new();
     for mut m in maps {
         let end = (m.offset + m.length).min(max_len);
-        if !overlaps_block(m.offset, end) {
+        // Maps with a header: the dimensions and both axes come right before
+        // the values. A changed breakpoint changes the map even when no
+        // value does.
+        let head = match (m.col_axis, m.row_axis) {
+            (Some(c), Some(r)) => c.min(r).saturating_sub(4),
+            _ => m.offset,
+        };
+        let values_changed = changed_in(m.offset, end);
+        let axes_changed = changed_in(head, m.offset);
+        if values_changed + axes_changed == 0 {
             continue;
         }
-        let changed = (m.offset..end)
-            .filter(|&k| k >= min_len || f1[k] != f2[k])
-            .count();
-        if changed == 0 {
-            continue;
-        }
-        // Max deviation in % between the 16-bit values of File 1 and File 2
+        // Max deviation in % between the 16-bit values of File 1 and File 2,
+        // read signed when the map is (see pct_change).
+        let read = |buf: &[u8], k: usize| {
+            let v = read_u16_at(buf, k, m.big_endian);
+            if m.signed { v as i16 as f64 } else { v as f64 }
+        };
         let mut max_pct = 0.0f64;
         let mut k = m.offset;
         while k + 1 < end.min(min_len) {
-            let a = read_u16_at(f1, k, m.big_endian) as f64;
-            let b = read_u16_at(f2, k, m.big_endian) as f64;
-            max_pct = max_pct.max((b - a).abs() / a.max(1.0) * 100.0);
+            if let Some(p) = pct_change(read(f1, k), read(f2, k)) {
+                max_pct = max_pct.max(p.abs());
+            }
             k += 2;
         }
-        m.changed_bytes = changed;
+        m.changed_bytes = values_changed + axes_changed;
+        m.axes_changed = axes_changed;
         m.max_diff_pct = (max_pct * 10.0).round() / 10.0;
         m.file2_hex = format_hex_preview(&f2[m.offset.min(f2.len())..end.min(f2.len())], 16);
         out.push(m);
@@ -710,10 +798,10 @@ fn modified_maps(f1: &[u8], f2: &[u8], blocks: &[DiffBlock]) -> Vec<DiffBlock> {
         maps.iter()
             .any(|m| b.offset < m.offset + m.length && b.offset + b.length > m.offset)
     };
-    let extra: Vec<DiffBlock> = blocks
+    let extra: Vec<DiffBlock> = map_blocks
         .iter()
-        .filter(|b| b.is_map_candidate && !inside_modified(b, &out))
-        .cloned()
+        .filter(|b| !inside_modified(b, &out))
+        .map(|b| (*b).clone())
         .collect();
     out.extend(extra);
     out.sort_by_key(|m| m.offset);
@@ -834,15 +922,33 @@ mod tests {
         write_file_safely(&p, &[3, 3, 3]).unwrap();
         assert_eq!(fs::read(&p).unwrap(), vec![3, 3, 3]);
         assert_eq!(fs::read(d.join("ecu.bin.bak")).unwrap(), vec![1, 1, 1]);
+        let leftovers: Vec<_> = fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.ends_with(".hexregius-tmp"))
+            .collect();
         assert!(
-            !d.join("ecu.bin.hexregius-tmp").exists(),
-            "temp file must be gone"
+            leftovers.is_empty(),
+            "temp file must be gone: {leftovers:?}"
         );
 
         // New file: no .bak.
         let n = d.join("new.bin");
         write_file_safely(&n, &[9]).unwrap();
         assert!(!d.join("new.bin.bak").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn safe_write_never_touches_an_existing_temp_name() {
+        // A user file that happens to have the old fixed temp name must survive.
+        let d = temp_dir("tmpname");
+        let p = d.join("ecu.bin");
+        let other = d.join("ecu.bin.hexregius-tmp");
+        fs::write(&other, b"user data").unwrap();
+        write_file_safely(&p, &[1, 2, 3]).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), vec![1, 2, 3]);
+        assert_eq!(fs::read(&other).unwrap(), b"user data");
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -1115,6 +1221,95 @@ mod tests {
             mm.changed_bytes
         );
         assert!(mm.max_diff_pct > 0.0);
+    }
+
+    #[test]
+    fn axis_only_change_is_a_modified_map() {
+        // One breakpoint of the column axis changed (still increasing), no value.
+        let mut f1 = vec![0u8; 8192];
+        let m = with_header(16, 12, false);
+        f1[1000..1000 + m.len()].copy_from_slice(&m);
+        let mut f2 = f1.clone();
+        let col_axis = 1000 + 4;
+        let bp = col_axis + 3 * 2; // 4th breakpoint: 1250 -> 1260
+        f2[bp..bp + 2].copy_from_slice(&1260u16.to_le_bytes());
+
+        let s = analyze_buffers(&f1, &f2, false);
+        assert_eq!(s.total_diff_bytes, 1);
+        let mm = s
+            .map_candidates
+            .iter()
+            .find(|x| x.method == "header")
+            .expect("map with a changed axis must be listed");
+        assert_eq!(mm.offset, 1000 + 4 + 16 * 2 + 12 * 2);
+        assert_eq!((mm.changed_bytes, mm.axes_changed), (1, 1));
+    }
+
+    #[test]
+    fn diff_blocks_are_capped_counters_are_not() {
+        // One byte in four changed: 50 000 isolated blocks.
+        let f1 = vec![0u8; 200_000];
+        let mut f2 = f1.clone();
+        for k in (0..f2.len()).step_by(4) {
+            f2[k] = 1;
+        }
+        let s = analyze_buffers(&f1, &f2, false);
+        assert_eq!(s.total_blocks, 50_000);
+        assert_eq!(s.blocks.len(), MAX_DIFF_BLOCKS);
+        assert_eq!(s.total_diff_bytes, 50_000);
+        assert!(
+            s.minimap_bins.iter().all(|&b| b > 0),
+            "minimap covers every block"
+        );
+    }
+
+    #[test]
+    fn percent_change_keeps_sign_and_zero_reference() {
+        assert_eq!(pct_change(-100.0, -50.0), Some(50.0));
+        assert_eq!(pct_change(100.0, 50.0), Some(-50.0));
+        assert_eq!(pct_change(0.0, 7.0), None);
+    }
+
+    #[test]
+    fn signed_maps_percent_is_read_signed() {
+        // Signed header map: one cell -100 -> -50 is a 50 % change (read as
+        // u16, 65436 -> 65486 gave ~0.1 %).
+        let w = |v: i16| v.to_le_bytes();
+        let (cols, rows) = (9usize, 13usize);
+        let mut m = Vec::new();
+        m.extend_from_slice(&w(cols as i16));
+        m.extend_from_slice(&w(rows as i16));
+        for c in 0..cols {
+            m.extend_from_slice(&w((500 + c * 250) as i16));
+        }
+        for r in 0..rows {
+            m.extend_from_slice(&w((20 + r * 10) as i16));
+        }
+        let data = m.len();
+        for r in 0..rows {
+            for c in 0..cols {
+                m.extend_from_slice(&w(-400 + (r * 30 + c * 20) as i16));
+            }
+        }
+        let mut f1 = vec![0u8; 4096];
+        f1[500..500 + m.len()].copy_from_slice(&m);
+        let (maps, _) = detect_single_file_maps(&f1);
+        let found = maps
+            .iter()
+            .find(|x| x.method == "header")
+            .expect("header map");
+        assert!(found.signed, "test map must be read signed");
+        // Cell (r=5, c=0) is -400 + 150 = -250; make it -125 (+50 %).
+        let cell = 500 + data + (5 * cols) * 2;
+        let mut f2 = f1.clone();
+        f2[cell..cell + 2].copy_from_slice(&w(-125));
+        let s = analyze_buffers(&f1, &f2, false);
+        let mm = s
+            .map_candidates
+            .iter()
+            .find(|x| x.method == "header")
+            .unwrap();
+        assert_eq!(mm.max_diff_pct, 50.0);
     }
 
     #[test]

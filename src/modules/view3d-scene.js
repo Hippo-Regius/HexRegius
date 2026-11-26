@@ -5,12 +5,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { state } from './state.js';
-import { currentFormat, escapeHtml, fmtHex, setStatus, toSigned } from './utils.js';
+import { currentFormat, escapeHtml, fmtHex, pctChange, setStatus, toSigned } from './utils.js';
 import { isOffsetSelected, selRange, setCursorOffset } from './hex-view.js';
 import { isEditedAt } from './edits.js';
 import { readSampleValue } from './view2d.js';
 import { FLOAT_DISPLAY, axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys } from './map-defs.js';
 import { zoneAxes, zoneSigned } from './map-table.js';
+import { a2lEntryAt } from './a2l.js';
+
+const EMPTY_HINT = 'Pick a map in the Maps panel or click "Cursor".';
 
 let scene3d, camera3d, renderer3d, controls3d, mesh3d;
 let group3d = null;
@@ -404,7 +407,7 @@ function showTooltip3D(pick, clientX, clientY) {
   const pa = toPhys(a, def3d);
   const pb = toPhys(b, def3d);
   const delta = pb - pa;
-  const pct = pa !== 0 ? (delta / Math.abs(pa)) * 100 : 0;
+  const pct = pctChange(pa, pb);
   // The tooltip is HTML: units and axis names (A2L, projects) are escaped.
   const unit = def3d?.unit ? ` ${escapeHtml(def3d.unit)}` : '';
   const val = (p) => `${fmtPhys(p, def3d)}${unit}`;
@@ -423,7 +426,7 @@ function showTooltip3D(pick, clientX, clientY) {
   } else {
     lines.push(`F1 ${val(pa)}${hex(a)}`);
     lines.push(`<span class="amber">F2 ${val(pb)}${hex(b)}</span>`);
-    lines.push(`Δ ${delta >= 0 ? '+' : ''}${fmtPhys(delta, def3d)}${unit} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`);
+    lines.push(`Δ ${delta >= 0 ? '+' : ''}${fmtPhys(delta, def3d)}${unit} (${pct === null ? 'no % from 0' : `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`})`);
   }
   if (marks[i] === 2) lines.push('<span class="amber">edited</span>');
   tip.innerHTML = lines.join('<br>');
@@ -580,6 +583,8 @@ export function draw3DMap() {
   const badge = document.getElementById('map3d-badge');
   const legend = document.getElementById('map3d-legend');
 
+  const emptyHint = empty?.querySelector('.empty-sub');
+  if (emptyHint) emptyHint.textContent = EMPTY_HINT;
   if (!state.activeBytes.length) {
     empty?.classList.remove('hidden');
     return;
@@ -605,15 +610,24 @@ export function draw3DMap() {
 
   const baseOff = state.view3d.offset;
   const availSamples = Math.max(0, Math.floor((state.activeBytes.length - baseOff) / step));
-  if (availSamples < 4) {
+  // Samples of the zone itself: the surface never reads past it (a 3-point
+  // curve must not borrow the next item's value to make a 2×2 surface).
+  const totalSamples = Math.min(Math.floor(state.view3d.length / step), availSamples);
+  // A2L curve: one row of values, not a surface.
+  const a2lItem = a2lEntryAt(baseOff);
+  const curve = a2lItem && a2lItem.rows === 1 && a2lItem.cols * a2lItem.rows === totalSamples;
+  if (totalSamples < 4 || curve) {
+    if (emptyHint && availSamples >= 4) {
+      emptyHint.textContent = curve
+        ? `${a2lItem.name} is a curve (one row of values): see it in the Table view.`
+        : 'This zone is too short for a 3D surface: see it in the Table view.';
+    }
     empty?.classList.remove('hidden');
     if (badge) badge.classList.add('hidden');
     if (legend) legend.classList.add('hidden');
     document.getElementById('map3d-files')?.classList.add('hidden');
     return;
   }
-
-  const totalSamples = Math.min(Math.floor(state.view3d.length / step), availSamples);
   const cols = Math.max(2, Math.min(requestedCols, Math.floor(totalSamples / 2)));
   const rows = Math.max(2, Math.min(256, Math.floor(totalSamples / cols)));
   const n = rows * cols;
@@ -659,7 +673,8 @@ export function draw3DMap() {
     const b = p2[i];
     if (zMode === 'file1') z[i] = a;
     else if (zMode === 'diff_abs') z[i] = b - a;
-    else if (zMode === 'diff_pct') z[i] = a !== 0 ? ((b - a) / a) * 100 : 0;
+    // Same sign convention as the table (pctChange); no % from 0: drawn flat.
+    else if (zMode === 'diff_pct') z[i] = pctChange(a, b) ?? 0;
     else z[i] = b;
   }
   if (zMode === 'both') zGhost = p1;

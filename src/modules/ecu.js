@@ -46,16 +46,38 @@ function normEcu(v) {
 }
 
 /**
+ * Comparison key of an ECU type (same rule as family_key in ecu_id.rs):
+ * "Bosch EDC17_C46" and "EDC17C46" both give "EDC.17.C.46".
+ */
+function familyKey(v) {
+  const makers = new Set(['BOSCH', 'SIEMENS', 'CONTINENTAL', 'DELPHI', 'MARELLI']);
+  return (String(v || '').toUpperCase().match(/[A-Z]+|[0-9]+/g) || []).filter((p) => !makers.has(p)).join('.');
+}
+
+/** Same family, or one is a less precise reading of the other (same_family in ecu_id.rs). */
+function sameFamily(a, b) {
+  const x = a.split('.');
+  const y = b.split('.');
+  const n = Math.min(x.length, y.length);
+  return n > 0 && x.slice(0, n).every((p, k) => p === y[k]);
+}
+
+/**
  * Compares the identification of both files. A row is "different" only
  * if the value is found on both sides and doesn't match (a reference
- * missing on one side is no proof of a difference).
+ * missing on one side is no proof of a difference). The ECU type is
+ * compared by family, not by the text shown (which depends on how it was found).
  */
 function compareEcu(f1, f2) {
   if (!f1 || !f2) return { rows: [], mismatch: false };
   const rows = ECU_COMPARE_FIELDS.map(([key, label]) => {
     const v1 = f1[key] || null;
     const v2 = f2[key] || null;
-    const differs = !!v1 && !!v2 && normEcu(v1) !== normEcu(v2);
+    const same =
+      key === 'ecu_type'
+        ? sameFamily(f1.ecu_family || familyKey(v1), f2.ecu_family || familyKey(v2))
+        : normEcu(v1) === normEcu(v2);
+    const differs = !!v1 && !!v2 && !same;
     return { label, v1, v2, differs };
   });
   return { rows, mismatch: rows.some((r) => r.differs) };

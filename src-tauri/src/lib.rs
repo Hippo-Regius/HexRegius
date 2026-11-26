@@ -92,15 +92,31 @@ fn cmd_sync_target_buffer(
     buf.sync_target(data.clone())
 }
 
-/// Saves the edited buffer (sent just before through cmd_sync_target_buffer).
+/// Saves the edited buffer. The body is the raw snapshot of the UI buffer to
+/// write, the `x-save-path` header the destination (percent-encoded). Bytes
+/// and path come in one call: what is written is exactly the snapshot the UI
+/// then records as saved, whatever other command runs in the meantime.
 /// The write waits for the disk (fsync): it runs outside the lock and off
 /// the main thread, so the window never freezes.
 #[tauri::command]
 async fn cmd_save_edited_file(
-    save_path: String,
+    request: tauri::ipc::Request<'_>,
     state: State<'_, AppState>,
 ) -> Result<EditorStatus, String> {
-    let (data, generation) = state.0.lock().map_err(lock_err)?.save_data(&save_path)?;
+    let InvokeBody::Raw(snapshot) = request.body() else {
+        return Err("Expected raw binary body".to_string());
+    };
+    let save_path = request
+        .headers()
+        .get("x-save-path")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| "Missing save path".to_string())
+        .and_then(percent_decode)?;
+    let (data, generation) = {
+        let mut buf = state.0.lock().map_err(lock_err)?;
+        buf.sync_target(snapshot.clone())?;
+        buf.save_data(&save_path)?
+    };
     let path = save_path.clone();
     let data =
         blocking(move || engine::write_file_safely(Path::new(&path), &data).map(|()| data)).await?;
@@ -203,7 +219,7 @@ async fn export_comparison_report(
     }
     out.push_str(&format!("Different bytes: {}\n", summary.total_diff_bytes));
     out.push_str(&format!("Similarity: {:.2} %\n", summary.similarity_pct));
-    out.push_str(&format!("Diff blocks: {}\n", summary.blocks.len()));
+    out.push_str(&format!("Diff blocks: {}\n", summary.total_blocks));
     out.push_str(&format!(
         "Modified maps: {}\n\n",
         summary.map_candidates.len()
@@ -225,9 +241,36 @@ async fn export_comparison_report(
             }
         ));
     }
+    if summary.total_blocks > summary.blocks.len() {
+        out.push_str(&format!(
+            "... {} more difference block(s) not listed (first {} only).\n",
+            summary.total_blocks - summary.blocks.len(),
+            summary.blocks.len()
+        ));
+    }
 
     std::fs::write(&output_path, out)
         .map_err(|e| format!("Cannot export report to {}: {}", output_path, e))
+}
+
+/// Decodes a percent-encoded UTF-8 string (encodeURIComponent on the JS side:
+/// IPC headers only carry ASCII, Windows paths do not).
+fn percent_decode(s: &str) -> Result<String, String> {
+    let invalid = || "Invalid save path".to_string();
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = s.get(i + 1..i + 3).ok_or_else(invalid)?;
+            out.push(u8::from_str_radix(hex, 16).map_err(|_| invalid())?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| invalid())
 }
 
 fn target_matches_disk(path: &str, target: &[u8]) -> bool {
@@ -330,10 +373,25 @@ async fn cmd_read_project(path: String) -> Result<String, String> {
     .await
 }
 
+/// A project accepted for writing must open again: same limit as cmd_read_project.
+fn check_project_size(len: usize) -> Result<(), String> {
+    if len as u64 > MAX_PROJECT_BYTES {
+        return Err(format!(
+            "the project would be {} MB, more than the {} MB a project can hold \
+             (too many unsaved edits). Save the edited binary first, then the project.",
+            len.div_ceil(1024 * 1024),
+            MAX_PROJECT_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(())
+}
+
 /// Writes a project file (.hxr), keeping a .bak of the first version.
+/// Refused (nothing written) if it could not be read back.
 #[tauri::command]
 async fn cmd_write_project(path: String, contents: String) -> Result<(), String> {
     check_project_ext(&path)?;
+    check_project_size(contents.len())?;
     blocking(move || engine::write_file_safely(Path::new(&path), contents.as_bytes())).await
 }
 
@@ -400,4 +458,26 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_path_header_is_decoded() {
+        assert_eq!(
+            percent_decode("C%3A%5CDumps%5Cmo%CC%88d%C3%A9%20v2.bin").unwrap(),
+            "C:\\Dumps\\mo\u{308}dé v2.bin"
+        );
+        assert!(percent_decode("bad%2").is_err());
+        assert!(percent_decode("bad%zz").is_err());
+        assert!(percent_decode("%FF").is_err(), "not UTF-8");
+    }
+
+    #[test]
+    fn projects_written_are_projects_readable() {
+        assert!(check_project_size(MAX_PROJECT_BYTES as usize).is_ok());
+        assert!(check_project_size(MAX_PROJECT_BYTES as usize + 1).is_err());
+    }
 }
