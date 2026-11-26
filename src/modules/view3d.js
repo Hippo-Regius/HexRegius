@@ -66,6 +66,29 @@ window.addEventListener('hexregius:cursor', () => {
   follow3DToCursor();
 });
 
+/**
+ * Format of a map found by the engine (detected map or difference block):
+ * 8-bit when it holds one byte per cell, else 16-bit in its byte order.
+ */
+function engineMapFormat(m) {
+  if (m.length === m.rows * m.cols) return '8-bit';
+  return `16-bit ${m.big_endian ? 'HiLo' : 'LoHi'}`;
+}
+
+/**
+ * Shows an engine map in its own format: the 3D / table "Format" and the 2D
+ * byte order. Read in another format (the 8-bit or float of an A2L map shown
+ * before, the other byte order), its values were wrong, and the table wrote
+ * them in that format.
+ */
+export function applyMapFormat(m) {
+  const endian = m.big_endian ? 'HiLo' : 'LoHi';
+  state.view2d.endian = endian;
+  document.querySelectorAll('#endian-2d-group .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.endian === endian));
+  const bitMode = document.getElementById('bit-mode');
+  if (bitMode) bitMode.value = engineMapFormat(m);
+}
+
 export function schedule3DRefresh() {
   if (!state.has3d) return;
   const pane = document.getElementById('pane-3d');
@@ -128,6 +151,7 @@ export function follow3DToCursor() {
       state.view3d = { offset: map.offset, length: map.length, cols, rows, label: `${fmtHex(map.offset)} • ${rows}×${cols}` };
       const colsInput = document.getElementById('cols-input');
       if (colsInput) colsInput.value = String(cols);
+      applyMapFormat(map);
       render3DMap();
       return;
     }
@@ -158,6 +182,7 @@ export function follow3DToDiff(offset, block = null) {
       label: `Diff ${fmtHex(block.offset)} • ${block.rows}×${block.cols}`,
     };
     document.getElementById('cols-input').value = String(block.cols);
+    applyMapFormat(block);
     render3DMap();
     return;
   }

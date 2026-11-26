@@ -35,5 +35,7 @@ opt-level = 3
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# Not "abort": a panic in the work run by `blocking` (lib.rs) then becomes an
+# error message instead of closing the app with the unsaved edits.
+panic = "unwind"
 strip = true

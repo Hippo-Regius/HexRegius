@@ -19,13 +19,17 @@ export async function pushBufferToRust() {
 
 export async function confirmDiscardEdits() {
   if (state.editedCount === 0) return true;
+  const question = `${state.editedCount} edited byte(s) are not saved and will be lost. Continue?`;
   try {
-    return await ask(`${state.editedCount} edited byte(s) are not saved and will be lost. Continue?`, {
-      title: 'Unsaved changes',
-      kind: 'warning',
-    });
+    return await ask(question, { title: 'Unsaved changes', kind: 'warning' });
   } catch {
-    return true;
+    // Dialog unavailable: the webview's own confirm box. Never discard the
+    // edits without an answer (they can still be saved, then the window closed).
+    try {
+      return window.confirm(question);
+    } catch {
+      return false;
+    }
   }
 }
 

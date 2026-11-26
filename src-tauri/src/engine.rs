@@ -8,6 +8,32 @@ use std::sync::Mutex;
 
 pub(crate) const MINIMAP_BINS: usize = 1024;
 
+/// Largest file opened. ECU dumps are a few MB (16 MB for the biggest
+/// flashes): a bigger file is not a dump, and reading and analyzing it would
+/// take all the memory (several copies are kept, here and in the UI).
+pub(crate) const MAX_DUMP_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Reads a dump, refusing files bigger than MAX_DUMP_BYTES.
+/// `label` names the file in the messages ("File 1", "The target file"...).
+pub(crate) fn read_dump(path: &str, label: &str) -> Result<Vec<u8>, String> {
+    read_limited(path, label, MAX_DUMP_BYTES)
+}
+
+fn read_limited(path: &str, label: &str, max: u64) -> Result<Vec<u8>, String> {
+    let cannot = |e: std::io::Error| format!("Cannot read {} ({}): {}", label, path, e);
+    let size = fs::metadata(path).map_err(cannot)?.len();
+    if size > max {
+        return Err(format!(
+            "{} ({}) is too large: {} MB. HexRegius opens files up to {} MB.",
+            label,
+            path,
+            size.div_ceil(1024 * 1024),
+            max / (1024 * 1024)
+        ));
+    }
+    fs::read(path).map_err(cannot)
+}
+
 #[derive(Serialize, Clone)]
 pub struct DiffBlock {
     pub offset: usize,
@@ -82,6 +108,9 @@ pub struct EditorBuffer {
     pub base_target_bytes: Vec<u8>,
     pub saved_target_bytes: Vec<u8>,
     pub target_bytes: Vec<u8>,
+    /// Incremented by every `install`: a save that ends after other files
+    /// were opened must not mark them as saved.
+    pub generation: u64,
 }
 
 pub struct AppState(pub Mutex<EditorBuffer>);
@@ -103,11 +132,10 @@ pub struct LoadedFiles {
 
 impl LoadedFiles {
     pub fn read(file1_path: &str, file2_path: Option<&str>) -> Result<Self, String> {
-        let f1 = fs::read(file1_path)
-            .map_err(|e| format!("Cannot read File 1 ({}): {}", file1_path, e))?;
+        let f1 = read_dump(file1_path, "File 1")?;
         let (p2, f2) = match file2_path {
             Some(p2) if !p2.trim().is_empty() => {
-                let f2 = fs::read(p2).map_err(|e| format!("Cannot read File 2 ({}): {}", p2, e))?;
+                let f2 = read_dump(p2, "File 2")?;
                 (Some(p2.to_string()), Some(f2))
             }
             _ => (None, None),
@@ -159,6 +187,7 @@ impl EditorBuffer {
     /// Installs files that were already read (see `LoadedFiles`).
     pub fn install(&mut self, files: LoadedFiles) {
         self.loaded = true;
+        self.generation += 1;
         self.file1_path = files.file1_path;
         self.saved_path.clear();
         match (files.file2_path, files.file2_bytes) {
@@ -211,7 +240,10 @@ impl EditorBuffer {
         Ok(self.status())
     }
 
-    pub fn save_edited_file(&mut self, save_path: &str) -> Result<EditorStatus, String> {
+    /// Bytes to write for a save to `save_path` (File 1 is never overwritten
+    /// while comparing), with the generation to give back to `saved`. The
+    /// write itself happens outside the lock.
+    pub fn save_data(&self, save_path: &str) -> Result<(Vec<u8>, u64), String> {
         if !self.loaded {
             return Err("No binary loaded".into());
         }
@@ -221,10 +253,17 @@ impl EditorBuffer {
         {
             return Err("Cannot overwrite File 1 while comparing. Choose a different file.".into());
         }
-        write_file_safely(Path::new(save_path), &self.target_bytes)?;
-        self.saved_target_bytes = self.target_bytes.clone();
-        self.saved_path = save_path.to_string();
-        Ok(self.status())
+        Ok((self.target_bytes.clone(), self.generation))
+    }
+
+    /// Records that `data` (from `save_data`) was written to `save_path`,
+    /// unless other files were opened in the meantime.
+    pub fn saved(&mut self, save_path: &str, data: Vec<u8>, generation: u64) -> EditorStatus {
+        if generation == self.generation {
+            self.saved_target_bytes = data;
+            self.saved_path = save_path.to_string();
+        }
+        self.status()
     }
 }
 
@@ -234,6 +273,7 @@ impl EditorBuffer {
 /// - the data is written to a temporary file next to it, flushed to
 ///   disk, then the temporary file replaces the target in one step (rename).
 pub fn write_file_safely(path: &Path, data: &[u8]) -> Result<(), String> {
+    check_not_executable(path)?;
     let file_name = path
         .file_name()
         .ok_or_else(|| format!("Invalid file path: {}", path.display()))?
@@ -265,6 +305,95 @@ pub fn write_file_safely(path: &Path, data: &[u8]) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
         format!("Failed to save {}: {}", path.display(), e)
     })
+}
+
+/// Extensions Windows runs, installs or loads as code: HexRegius never
+/// writes them (a dump, a report or a project has no reason to be one).
+const EXECUTABLE_EXTENSIONS: &[&str] = &[
+    "exe",
+    "com",
+    "scr",
+    "pif",
+    "bat",
+    "cmd",
+    "ps1",
+    "psm1",
+    "psd1",
+    "ps1xml",
+    "vb",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "ws",
+    "wsc",
+    "sct",
+    "hta",
+    "msi",
+    "msp",
+    "mst",
+    "msu",
+    "msc",
+    "lnk",
+    "url",
+    "website",
+    "scf",
+    "dll",
+    "ocx",
+    "sys",
+    "drv",
+    "cpl",
+    "reg",
+    "inf",
+    "chm",
+    "hlp",
+    "jar",
+    "shb",
+    "shs",
+    "gadget",
+    "application",
+    "appref-ms",
+    "xbap",
+    "settingcontent-ms",
+    "library-ms",
+    "search-ms",
+    "diagcab",
+    "appx",
+    "appxbundle",
+    "msix",
+    "msixbundle",
+    "appinstaller",
+    "xll",
+    "py",
+    "pyw",
+    "pyz",
+    "pyzw",
+];
+
+/// Refuses a path whose extension is executable (see EXECUTABLE_EXTENSIONS).
+pub(crate) fn check_not_executable(path: &Path) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    // "name:stream" is an alternate data stream of "name": not a file name.
+    if name.contains(':') {
+        return Err(format!("Invalid file name: {}", name));
+    }
+    // Windows drops trailing dots and spaces: "run.bat." and "run.bat " are run.bat.
+    let ext = Path::new(name.trim_end_matches(['.', ' ']))
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if EXECUTABLE_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(format!(
+            "HexRegius does not write .{} files: choose another extension",
+            ext
+        ));
+    }
+    Ok(())
 }
 
 /// Compares two paths, resolving case / `..` / links (on Windows,
@@ -674,9 +803,19 @@ mod tests {
         );
     }
 
+    /// New empty folder for a test. Unique per call (time-stamped): a folder
+    /// left by an earlier run (its removal can fail while an antivirus scans
+    /// the files, and Windows reuses process ids) must not end up in a test.
     fn temp_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("hexregius-test-{}-{}", tag, std::process::id()));
-        let _ = fs::remove_dir_all(&d);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |t| t.as_nanos());
+        let d = std::env::temp_dir().join(format!(
+            "hexregius-test-{}-{}-{}",
+            tag,
+            std::process::id(),
+            nanos
+        ));
         fs::create_dir_all(&d).unwrap();
         d
     }
@@ -708,18 +847,72 @@ mod tests {
     }
 
     #[test]
+    fn never_writes_executable_files() {
+        let d = temp_dir("exe");
+        // Windows drops trailing dots / spaces ("run2.bat." is run2.bat) and
+        // reads "name:stream" as an alternate stream: refused as well.
+        for name in [
+            "run.bat",
+            "x.EXE",
+            "a.Cmd",
+            "s.ps1",
+            "l.lnk",
+            "run2.bat.",
+            "run3.cmd ",
+            "run4.vbs. .",
+            "dump.bin:stream",
+        ] {
+            let p = d.join(name);
+            assert!(
+                write_file_safely(&p, &[0]).is_err(),
+                "{name} must be refused"
+            );
+        }
+        assert!(write_file_safely(&d.join("ok.bin"), &[0]).is_ok());
+        assert!(write_file_safely(&d.join("noext"), &[0]).is_ok());
+        let mut names: Vec<String> = fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["noext", "ok.bin"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn save_refuses_file1_and_tracks_saved_path() {
         let d = temp_dir("save");
         let f1 = d.join("ori.bin");
         fs::write(&f1, [0, 0]).unwrap();
         let mut b = loaded(&[0, 0], &[0, 1]);
         b.file1_path = f1.to_string_lossy().to_string();
-        assert!(b.save_edited_file(&b.file1_path.to_uppercase()).is_err());
+        assert!(b.save_data(&b.file1_path.to_uppercase()).is_err());
 
-        let out = d.join("mod.bin");
-        let st = b.save_edited_file(&out.to_string_lossy()).unwrap();
+        let out = d.join("mod.bin").to_string_lossy().to_string();
+        let (data, generation) = b.save_data(&out).unwrap();
+        write_file_safely(Path::new(&out), &data).unwrap();
+        let st = b.saved(&out, data, generation);
         assert!(!st.dirty);
-        assert_eq!(b.saved_path, out.to_string_lossy());
+        assert_eq!(b.saved_path, out);
+
+        // A save that ends after other files were opened changes nothing.
+        let (data, generation) = b.save_data(&out).unwrap();
+        b.generation += 1;
+        b.saved_path.clear();
+        b.saved(&out, data, generation);
+        assert!(b.saved_path.is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn files_too_large_are_not_read() {
+        let d = temp_dir("big");
+        let p = d.join("dump.bin");
+        fs::write(&p, [0u8; 10]).unwrap();
+        let p = p.to_string_lossy().to_string();
+        assert_eq!(read_limited(&p, "File 1", 10).unwrap().len(), 10);
+        let err = read_limited(&p, "File 1", 9).unwrap_err();
+        assert!(err.contains("too large"), "{err}");
         let _ = fs::remove_dir_all(&d);
     }
 

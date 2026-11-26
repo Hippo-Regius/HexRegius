@@ -5,12 +5,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { state } from './state.js';
-import { currentFormat, fmtHex, setStatus } from './utils.js';
+import { currentFormat, escapeHtml, fmtHex, setStatus, toSigned } from './utils.js';
 import { isOffsetSelected, selRange, setCursorOffset } from './hex-view.js';
 import { isEditedAt } from './edits.js';
 import { readSampleValue } from './view2d.js';
 import { FLOAT_DISPLAY, axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys } from './map-defs.js';
-import { zoneAxes } from './map-table.js';
+import { zoneAxes, zoneSigned } from './map-table.js';
 
 let scene3d, camera3d, renderer3d, controls3d, mesh3d;
 let group3d = null;
@@ -394,21 +394,27 @@ function showTooltip3D(pick, clientX, clientY) {
   const a = v1[i];
   const b = v2[i];
   // Raw value in hex (not for float zones: the hex of a float says nothing).
-  const hex = (v) => (cell3d.float ? '' : ` (0x${Math.round(v).toString(16).toUpperCase().padStart(step * 2, '0')})`);
+  // Signed values: the bytes as stored (-1 -> 0xFFFF).
+  const hex = (v) => {
+    if (cell3d.float) return '';
+    const raw = v < 0 ? v + 2 ** cell3d.bits : v;
+    return ` (0x${Math.round(raw).toString(16).toUpperCase().padStart(step * 2, '0')})`;
+  };
   // Real values (definition), raw in hex.
   const pa = toPhys(a, def3d);
   const pb = toPhys(b, def3d);
   const delta = pb - pa;
   const pct = pa !== 0 ? (delta / Math.abs(pa)) * 100 : 0;
-  const unit = def3d?.unit ? ` ${def3d.unit}` : '';
+  // The tooltip is HTML: units and axis names (A2L, projects) are escaped.
+  const unit = def3d?.unit ? ` ${escapeHtml(def3d.unit)}` : '';
   const val = (p) => `${fmtPhys(p, def3d)}${unit}`;
 
   const lines = [`<span class="cyan">${fmtHex(off)}</span> • R${pick.r} C${pick.c}`];
   const { axes } = cell3d;
   if (axes?.col || axes?.row) {
     const at = [];
-    if (axes.row) at.push(`${axisLabel(def3d?.y, 'Y')} ${fmtAxis(axes.row[pick.r], def3d?.y)}`);
-    if (axes.col) at.push(`${axisLabel(def3d?.x, 'X')} ${fmtAxis(axes.col[pick.c], def3d?.x)}`);
+    if (axes.row) at.push(`${escapeHtml(axisLabel(def3d?.y, 'Y'))} ${fmtAxis(axes.row[pick.r], def3d?.y)}`);
+    if (axes.col) at.push(`${escapeHtml(axisLabel(def3d?.x, 'X'))} ${fmtAxis(axes.col[pick.c], def3d?.x)}`);
     lines.push(`<span class="muted">${at.join(' · ')}</span>`);
   }
   if (state.isSingleMode) {
@@ -621,10 +627,17 @@ export function draw3DMap() {
   const v2 = new Float64Array(n);
   const marks = new Uint8Array(n);
 
+  // Signed values as in the table (A2L / engine signedness, or its "Signed"
+  // box): read as unsigned, -1 was drawn as 65535.
+  const signed = zoneSigned();
+  const read = (buf, off) => {
+    const v = readSampleValue(buf, off, sampleWidth, endian) ?? 0;
+    return signed ? toSigned(v, fmt.bits) : v;
+  };
   for (let i = 0; i < n; i++) {
     const off = baseOff + i * step;
-    const a = readSampleValue(state.baseBytes, off, sampleWidth, endian) ?? 0;
-    const b = readSampleValue(state.activeBytes, off, sampleWidth, endian) ?? 0;
+    const a = read(state.baseBytes, off);
+    const b = read(state.activeBytes, off);
     v1[i] = a;
     v2[i] = b;
     let edited = false;
@@ -758,7 +771,7 @@ export function draw3DMap() {
   const axes = { col: za?.col?.length === cols ? za.col : null, row: za?.row?.length === rows ? za.row : null };
   addAxes3D({ rows, cols, cell, W, D, H, minZ, maxZ, zMode, axes });
 
-  cell3d = { rows, cols, step, baseOff, v1, v2, z, marks, zMode, cell, W, D, H, minZ, maxZ, axes, float: fmt.float };
+  cell3d = { rows, cols, step, baseOff, v1, v2, z, marks, zMode, cell, W, D, H, minZ, maxZ, axes, float: fmt.float, bits: fmt.bits };
   state.has3d = true;
 
   const fitKey = `${rows}x${cols}x${heightScale}`;

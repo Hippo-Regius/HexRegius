@@ -8,6 +8,9 @@ export const state = {
   file2Path: null,
   file1Name: '',
   file2Name: '',
+  // Where the edited buffer was last saved (null = never saved since loading).
+  // From then on, originalActiveBytes is the content of that file.
+  savedPath: null,
   isSingleMode: false,
 
   baseBytes: new Uint8Array(0),

@@ -32,50 +32,76 @@ export function writeByte(off, val) {
   return true;
 }
 
-/** Writes a run of bytes as a single undo step. Returns the batch. */
+/**
+ * Runs `write` (which changes bytes of [start, end) through writeByte) as a
+ * single undo step. The step is a copy of the zone before and after, cut to
+ * the bytes that changed: 2 bytes per byte whatever the operation (fill,
+ * paste, replace all, project...), instead of one object per byte, which
+ * took hundreds of MB on large zones.
+ * Undo / redo restore the whole zone: the steps are undone in reverse order,
+ * so the bytes of the zone that the step did not change hold the same value
+ * before and after it. Returns the number of bytes changed.
+ */
+export function editZone(start, end, write) {
+  const buf = state.activeBytes;
+  const lo = Math.max(0, start);
+  const hi = Math.min(buf.length, end);
+  if (lo >= hi) return 0;
+  const before = buf.slice(lo, hi);
+  write();
+  let first = -1;
+  let last = -1;
+  let changed = 0;
+  for (let k = 0; k < before.length; k++) {
+    if (buf[lo + k] !== before[k]) {
+      if (first < 0) first = k;
+      last = k;
+      changed++;
+    }
+  }
+  if (!changed) return 0;
+  state.undoStack.push({
+    off: lo + first,
+    before: before.slice(first, last + 1),
+    after: buf.slice(lo + first, lo + last + 1),
+  });
+  state.redoStack = [];
+  updateEditBadges();
+  return changed;
+}
+
+/** Writes a run of bytes as a single undo step. Returns the number of bytes changed. */
 export function writeBytesBatch(startOff, values) {
-  const batch = [];
-  for (let j = 0; j < values.length; j++) {
-    const off = startOff + j;
-    if (off >= state.activeBytes.length) break;
-    const oldVal = state.activeBytes[off];
-    if (writeByte(off, values[j])) batch.push({ off, oldVal, newVal: values[j] });
-  }
-  if (batch.length) {
-    state.undoStack.push(batch);
-    state.redoStack = [];
-    updateEditBadges();
-  }
-  return batch;
+  const end = Math.min(state.activeBytes.length, startOff + values.length);
+  return editZone(startOff, end, () => {
+    for (let off = Math.max(0, startOff); off < end; off++) writeByte(off, values[off - startOff]);
+  });
 }
 
 /**
- * Writes scattered bytes ([{ off, val }]) as a single undo step
- * (map table: a selection of cells). Returns the batch.
+ * Writes scattered bytes ([{ off, val }]) as a single undo step (map table:
+ * a selection of cells). Returns the number of bytes changed.
  */
 export function writeBytesAt(writes) {
-  const batch = [];
-  for (const { off, val } of writes) {
-    if (off < 0 || off >= state.activeBytes.length) continue;
-    const oldVal = state.activeBytes[off];
-    if (writeByte(off, val)) batch.push({ off, oldVal, newVal: val });
+  const len = state.activeBytes.length;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const { off } of writes) {
+    if (off < 0 || off >= len) continue;
+    if (off < lo) lo = off;
+    if (off > hi) hi = off;
   }
-  if (batch.length) {
-    state.undoStack.push(batch);
-    state.redoStack = [];
-    updateEditBadges();
-  }
-  return batch;
+  if (lo > hi) return 0;
+  return editZone(lo, hi + 1, () => {
+    for (const { off, val } of writes) {
+      if (off >= 0 && off < len) writeByte(off, val);
+    }
+  });
 }
 
-export function applyByteEdit(off, newVal, recordUndo = true) {
-  const oldVal = state.activeBytes[off];
-  if (!writeByte(off, newVal)) return;
-  if (recordUndo) {
-    state.undoStack.push([{ off, oldVal, newVal }]);
-    state.redoStack = [];
-  }
-  updateEditBadges();
+/** Edits one byte (hex editor typing) as an undo step. */
+export function applyByteEdit(off, newVal) {
+  writeBytesBatch(off, [newVal]);
 }
 
 export function updateEditBadges() {
@@ -98,26 +124,24 @@ export function updateEditBadges() {
 }
 
 export function undoEdit() {
-  const batch = state.undoStack.pop();
-  if (!batch) return;
-  for (let i = batch.length - 1; i >= 0; i--) {
-    writeByte(batch[i].off, batch[i].oldVal);
-  }
-  state.redoStack.push(batch);
+  const step = state.undoStack.pop();
+  if (!step) return;
+  const { off, before } = step;
+  for (let k = 0; k < before.length; k++) writeByte(off + k, before[k]);
+  state.redoStack.push(step);
   updateEditBadges();
-  setCursorOffset(batch[0].off, true);
+  setCursorOffset(off, true);
   render2DView();
 }
 
 export function redoEdit() {
-  const batch = state.redoStack.pop();
-  if (!batch) return;
-  for (const { off, newVal } of batch) {
-    writeByte(off, newVal);
-  }
-  state.undoStack.push(batch);
+  const step = state.redoStack.pop();
+  if (!step) return;
+  const { off, after } = step;
+  for (let k = 0; k < after.length; k++) writeByte(off + k, after[k]);
+  state.undoStack.push(step);
   updateEditBadges();
-  setCursorOffset(batch[batch.length - 1].off, true);
+  setCursorOffset(off + after.length - 1, true);
   render2DView();
 }
 

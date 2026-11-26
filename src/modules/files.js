@@ -33,9 +33,11 @@ const fileName = (p) => String(p).split(/[\\/]/).pop();
  * screen, recent files and drag & drop. Asks for confirmation if there are
  * unsaved edits; on failure, the previous files stay displayed.
  * Returns true if loading succeeded.
+ * options.confirmed: the caller already asked about unsaved edits.
  */
 export async function openFiles(path1, path2 = null, options = {}) {
-  if (!path1 || state.analyzing || !(await confirmDiscardEdits())) return false;
+  if (!path1 || state.analyzing) return false;
+  if (!options.confirmed && !(await confirmDiscardEdits())) return false;
   const prev = { p1: state.file1Path, n1: state.file1Name, p2: state.file2Path, n2: state.file2Name };
   state.file1Path = path1;
   state.file1Name = fileName(path1);
@@ -125,6 +127,14 @@ document.getElementById('btn-file2')?.addEventListener('click', async () => {
       filters: [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 'rom', 'ecu', '*'] }],
     });
     if (typeof selected === 'string') {
+      if (state.analyzing) return;
+      // Files already open: compare at once (as for File 1), so File 2 shown
+      // in the top bar is always the loaded one (projects, save, ECU panel).
+      // openFiles asks about unsaved edits and keeps the old files on failure.
+      if (state.activeBytes.length) {
+        await openFiles(state.file1Path, selected);
+        return;
+      }
       state.file2Path = selected;
       state.file2Name = selected.split(/[\\/]/).pop();
       updateFileButtonsUI();
@@ -199,6 +209,9 @@ async function runAnalysis(options = {}) {
   setStatus('Analyzing binary file(s)...', 'busy');
   setAnalyzing(true);
   startLoadProgress(state.file1Name, state.file2Path ? state.file2Name : '');
+  // Set once the new files replace the old ones in the UI: a later error
+  // only concerns the display (see the catch).
+  let committed = false;
 
   try {
     const summary = await invoke('cmd_load_binaries', {
@@ -220,9 +233,11 @@ async function runAnalysis(options = {}) {
     // Leave the home screen before drawing (the views need a size).
     showWorkspace();
 
+    committed = true;
     state.undoStack = [];
     state.redoStack = [];
     state.editedCount = 0;
+    state.savedPath = null;
     state.selAnchor = null;
     state.selectedBlockIdx = -1;
     state.selectedMapIdx = -1;
@@ -233,6 +248,10 @@ async function runAnalysis(options = {}) {
     state.has3d = false;
     const findSt = document.getElementById('hex-find-status');
     if (findSt) findSt.textContent = '';
+    // New files start in the default format; the first map shown then sets
+    // its own (applyMapFormat). After a swap, restoreView keeps the one in use.
+    const bitMode = document.getElementById('bit-mode');
+    if (bitMode && !options.keepView) bitMode.value = '16-bit LoHi';
 
     const modeBadge = document.getElementById('mode-badge');
 
@@ -337,6 +356,13 @@ async function runAnalysis(options = {}) {
     return true;
   } catch (err) {
     console.error(err);
+    if (committed) {
+      // The new files are loaded (Rust and UI): only the display failed.
+      // Their names must stay, or a save / a project would mix the old names
+      // with the new content.
+      setStatus(`Files loaded, but the display failed: ${err}`, 'error');
+      return true;
+    }
     setStatus(`Error: ${err}`, 'error');
     return false;
   } finally {
@@ -355,6 +381,8 @@ function captureView() {
     info2dMap: document.getElementById('info-2d-map')?.textContent ?? '',
     view3d: { ...state.view3d },
     colsInput: document.getElementById('cols-input')?.value,
+    format: document.getElementById('bit-mode')?.value,
+    view2dEndian: state.view2d.endian,
     has3d: state.has3d,
     userPicked3DZMode: state.userPicked3DZMode,
     view3dFitKey: state.view3dFitKey,
@@ -365,6 +393,12 @@ function captureView() {
 
 /** Restores the view captured by captureView after a reload. */
 function restoreView(v) {
+  // Same files: same format and 2D byte order as before the swap (the first
+  // map selected while loading set its own).
+  const bitMode = document.getElementById('bit-mode');
+  if (bitMode && v.format) bitMode.value = v.format;
+  state.view2d.endian = v.view2dEndian;
+  document.querySelectorAll('#endian-2d-group .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.endian === v.view2dEndian));
   state.userPicked3DZMode = v.userPicked3DZMode;
   // Same framing key: the 3D camera is not re-framed.
   state.view3dFitKey = v.view3dFitKey;
@@ -465,6 +499,7 @@ document.getElementById('btn-hex-save')?.addEventListener('click', async () => {
       savePath: outPath,
     });
     state.originalActiveBytes = new Uint8Array(state.activeBytes);
+    state.savedPath = outPath;
     state.editedCount = 0;
     updateEditBadges();
     renderHexViewport();

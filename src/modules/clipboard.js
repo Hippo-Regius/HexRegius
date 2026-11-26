@@ -75,7 +75,7 @@ function pasteText(text) {
   const start = sel ? sel[0] : state.cursorOffset;
   const room = state.activeBytes.length - start;
   const written = Math.min(bytes.length, room);
-  const batch = writeBytesBatch(start, bytes.subarray ? bytes.subarray(0, written) : bytes.slice(0, written));
+  const changed = writeBytesBatch(start, bytes.subarray ? bytes.subarray(0, written) : bytes.slice(0, written));
 
   setCursorOffset(Math.min(start + written - 1, state.activeBytes.length - 1), true);
   state.selAnchor = written > 1 ? start : null;
@@ -83,7 +83,7 @@ function pasteText(text) {
   renderHexViewport();
   render2DView();
   setStatus(
-    `Pasted ${written} byte(s) at ${fmtHex(start)} (${batch.length} changed)` +
+    `Pasted ${written} byte(s) at ${fmtHex(start)} (${changed} changed)` +
       (written < bytes.length ? ` — ${bytes.length - written} byte(s) beyond end of file ignored` : ''),
     written < bytes.length ? 'error' : 'ready'
   );

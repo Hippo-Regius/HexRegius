@@ -129,7 +129,7 @@ getCurrentWebview()
       overlay?.classList.add('hidden');
       const files = (paths || []).filter(Boolean);
       // A project (.hxr): opened as a project.
-      if (files.length === 1 && /.hxr$/i.test(files[0])) {
+      if (files.length === 1 && /\.hxr$/i.test(files[0])) {
         openProject(files[0]);
         return;
       }

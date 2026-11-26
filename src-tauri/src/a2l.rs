@@ -15,6 +15,28 @@
 use serde::Serialize;
 use std::collections::HashMap;
 
+/// Largest number of breakpoints of an axis. Real axes have a few dozen:
+/// a larger count comes from a broken A2L or a wrong base address.
+const MAX_AXIS_PTS: usize = 1024;
+/// Largest number of values of a characteristic (the table must stay usable).
+const MAX_ITEMS: usize = 65_536;
+
+/// Deepest /begin nesting accepted. Real A2L files stay around 5 levels
+/// (PROJECT > MODULE > CHARACTERISTIC > AXIS_DESCR, a few more in IF_DATA);
+/// the block tree is walked (and dropped) recursively, so a broken or
+/// crafted file must not nest without limit.
+const MAX_DEPTH: usize = 64;
+
+/// Number of points read from the A2L text or the dump, if it is plausible.
+fn point_count(v: f64) -> Option<usize> {
+    (v.fract() == 0.0 && (1.0..=MAX_AXIS_PTS as f64).contains(&v)).then_some(v as usize)
+}
+
+/// Text of an A2L string token: \" and "" stand for a quote.
+fn unescape(s: &str) -> String {
+    s.replace("\"\"", "\"").replace("\\\"", "\"")
+}
+
 // ---------------------------------------------------------------------------
 // Tokens and blocks
 // ---------------------------------------------------------------------------
@@ -40,13 +62,17 @@ fn tokenize(text: &str) -> Vec<&str> {
                 i += 1;
             }
         } else if c == b'"' {
+            // Inside a string, \" and "" stand for a quote (ASAP2): the
+            // string only ends on a single quote.
             let start = i + 1;
             i += 1;
-            while i < b.len() && b[i] != b'"' {
-                if b[i] == b'\\' {
-                    i += 1;
+            while i < b.len() {
+                match b[i] {
+                    b'\\' => i += 2,
+                    b'"' if b.get(i + 1) == Some(&b'"') => i += 2,
+                    b'"' => break,
+                    _ => i += 1,
                 }
-                i += 1;
             }
             out.push(text.get(start..i.min(b.len())).unwrap_or(""));
             i += 1;
@@ -77,12 +103,15 @@ impl<'a> Block<'a> {
     }
 }
 
-fn parse_blocks<'a>(tokens: &[&'a str]) -> Block<'a> {
+fn parse_blocks<'a>(tokens: &[&'a str]) -> Result<Block<'a>, String> {
     let mut stack: Vec<Block<'a>> = vec![Block::default()];
     let mut i = 0;
     while i < tokens.len() {
         match tokens[i] {
             "/begin" if i + 1 < tokens.len() => {
+                if stack.len() > MAX_DEPTH {
+                    return Err("Invalid A2L file: blocks nested too deeply".to_string());
+                }
                 stack.push(Block {
                     kind: tokens[i + 1],
                     ..Default::default()
@@ -112,7 +141,7 @@ fn parse_blocks<'a>(tokens: &[&'a str]) -> Block<'a> {
             parent.children.push(done);
         }
     }
-    stack.pop().unwrap_or_default()
+    Ok(stack.pop().unwrap_or_default())
 }
 
 /// All blocks of a kind, at any depth.
@@ -179,6 +208,15 @@ impl DType {
     fn signed(self) -> bool {
         matches!(self, Self::I8 | Self::I16 | Self::I32)
     }
+    /// Index of the data type's alignment in ALIGN_KEYWORDS.
+    fn align_class(self) -> usize {
+        match self {
+            Self::U8 | Self::I8 => 0,
+            Self::U16 | Self::I16 => 1,
+            Self::U32 | Self::I32 => 2,
+            Self::F32 => 3,
+        }
+    }
     /// HexRegius format name (see parseFormat in utils.js).
     fn format(self) -> &'static str {
         match self {
@@ -210,13 +248,54 @@ impl DType {
     }
 }
 
-/// Size of a RESERVED item (BYTE / WORD / LONG).
-fn reserved_size(t: &str) -> usize {
+/// Data names of the types that are not read (FncValues / axes of these
+/// types are skipped, see `record_layout`).
+const OTHER_DATA_TYPES: [&str; 4] = ["A_UINT64", "A_INT64", "FLOAT16_IEEE", "FLOAT64_IEEE"];
+
+/// Alignment keywords (MOD_COMMON, RECORD_LAYOUT), one per DType::align_class.
+const ALIGN_KEYWORDS: [&str; 4] = [
+    "ALIGNMENT_BYTE",
+    "ALIGNMENT_WORD",
+    "ALIGNMENT_LONG",
+    "ALIGNMENT_FLOAT32_IEEE",
+];
+
+/// ALIGNMENT_xxx values among a block's own tokens (None: not given).
+fn read_alignments(args: &[&str]) -> [Option<usize>; 4] {
+    ALIGN_KEYWORDS.map(|kw| {
+        let k = args.iter().position(|t| *t == kw)?;
+        args.get(k + 1)?.parse().ok()
+    })
+}
+
+/// Data type of a RESERVED item (BYTE / WORD / LONG).
+fn reserved_type(t: &str) -> Option<DType> {
     match t {
-        "WORD" => 2,
-        "LONG" => 4,
-        _ => 1,
+        "BYTE" => Some(DType::U8),
+        "WORD" => Some(DType::U16),
+        "LONG" => Some(DType::U32),
+        _ => None,
     }
+}
+
+/// Positioned RECORD_LAYOUT items that are not read: rescale axes, and the
+/// Z / 4th / 5th axes (CUBOID and bigger, never imported). Their size is
+/// not known here.
+fn is_unread_item(kw: &str) -> bool {
+    const AXIS_ITEMS: [&str; 7] = [
+        "NO_AXIS_PTS_",
+        "AXIS_PTS_",
+        "SRC_ADDR_",
+        "RIP_ADDR_",
+        "OFFSET_",
+        "SHIFT_OP_",
+        "DIST_OP_",
+    ];
+    kw.starts_with("AXIS_RESCALE_")
+        || kw.starts_with("NO_RESCALE_")
+        || AXIS_ITEMS
+            .iter()
+            .any(|p| matches!(kw.strip_prefix(p), Some("Z" | "4" | "5")))
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -255,7 +334,7 @@ fn compu_method(b: &Block) -> Scaling {
     let kind = a.get(2).copied().unwrap_or("");
     let mut s = Scaling {
         decimals: a.get(3).map(|f| decimals_of(f)).unwrap_or(0),
-        unit: a.get(4).copied().unwrap_or("").to_string(),
+        unit: unescape(a.get(4).copied().unwrap_or("")),
         ..Scaling::raw()
     };
     match kind {
@@ -294,7 +373,7 @@ enum Item {
     NoAxisPts(char, DType),
     AxisPts(char, DType),
     FncValues(DType, bool), // column_dir
-    Skip(usize),
+    Skip(DType),            // item not read (addresses, reserved bytes...)
     FixNoAxisPts(char, usize),
 }
 
@@ -302,76 +381,91 @@ enum Item {
 struct Layout {
     items: Vec<Item>, // positioned items, in memory order
     fixed: Vec<Item>, // FIX_NO_AXIS_PTS_X / Y (no position)
+    /// ALIGNMENT_xxx of the layout itself: overrides MOD_COMMON.
+    align: [Option<usize>; 4],
+    /// STATIC_RECORD_LAYOUT / STATIC_ADDRESS_OFFSETS: memory is reserved for
+    /// the maximum number of axis points.
+    static_layout: bool,
+    /// An item this import cannot place (rescale axes, unread data type,
+    /// pointer addressing, values mixed with the axes...): every item after
+    /// it would be misplaced, so the maps using this layout are skipped.
+    unsupported: bool,
 }
 
 fn record_layout(b: &Block) -> Layout {
     let a = &b.args;
     let mut positioned: Vec<(u32, Item)> = Vec::new();
-    let mut fixed = Vec::new();
+    let mut layout = Layout {
+        align: read_alignments(a),
+        ..Default::default()
+    };
     let mut i = 1; // a[0] = name
     while i < a.len() {
         let kw = a[i];
         let pos = a.get(i + 1).and_then(|t| t.parse::<u32>().ok());
         let dtype = a.get(i + 2).and_then(|t| DType::parse(t));
         let axis = kw.chars().last().unwrap_or('X');
-        match kw {
+        // Positioned item (None: cannot be placed) and its number of tokens.
+        let (item, len) = match kw {
             "FNC_VALUES" => {
-                if let (Some(p), Some(d)) = (pos, dtype) {
-                    let column_dir = a.get(i + 3).is_some_and(|t| *t == "COLUMN_DIR");
-                    positioned.push((p, Item::FncValues(d, column_dir)));
-                }
-                i += 5;
-                continue;
+                let mode = a.get(i + 3).copied();
+                let column_dir = mode == Some("COLUMN_DIR");
+                // ALTERNATE_xxx (values mixed with the axes) and pointer
+                // addressing are not read.
+                let ok = matches!(mode, Some("ROW_DIR" | "COLUMN_DIR"))
+                    && a.get(i + 4) == Some(&"DIRECT");
+                let item = dtype.filter(|_| ok).map(|d| Item::FncValues(d, column_dir));
+                (item, 5)
             }
-            "NO_AXIS_PTS_X" | "NO_AXIS_PTS_Y" => {
-                if let (Some(p), Some(d)) = (pos, dtype) {
-                    positioned.push((p, Item::NoAxisPts(axis, d)));
-                }
-                i += 3;
-                continue;
-            }
+            "NO_AXIS_PTS_X" | "NO_AXIS_PTS_Y" => (dtype.map(|d| Item::NoAxisPts(axis, d)), 3),
             "AXIS_PTS_X" | "AXIS_PTS_Y" => {
-                if let (Some(p), Some(d)) = (pos, dtype) {
-                    positioned.push((p, Item::AxisPts(axis, d)));
-                }
-                i += 5;
-                continue;
+                // Breakpoints stored backwards (INDEX_DECR) and pointer
+                // addressing are not read.
+                let ok = a.get(i + 3) == Some(&"INDEX_INCR") && a.get(i + 4) == Some(&"DIRECT");
+                (dtype.filter(|_| ok).map(|d| Item::AxisPts(axis, d)), 5)
             }
+            "RESERVED" => {
+                let size = a.get(i + 2).and_then(|t| reserved_type(t));
+                (size.map(Item::Skip), 3)
+            }
+            "SRC_ADDR_X" | "SRC_ADDR_Y" | "RIP_ADDR_X" | "RIP_ADDR_Y" | "RIP_ADDR_W"
+            | "OFFSET_X" | "OFFSET_Y" | "SHIFT_OP_X" | "SHIFT_OP_Y" | "DIST_OP_X" | "DIST_OP_Y"
+            | "IDENTIFICATION" => (dtype.map(Item::Skip), 3),
             "FIX_NO_AXIS_PTS_X" | "FIX_NO_AXIS_PTS_Y" => {
-                if let Some(n) = a.get(i + 1).and_then(|t| t.parse::<usize>().ok()) {
-                    fixed.push(Item::FixNoAxisPts(axis, n));
+                match a.get(i + 1).and_then(|t| num(t)).and_then(point_count) {
+                    Some(n) => layout.fixed.push(Item::FixNoAxisPts(axis, n)),
+                    None => layout.unsupported = true,
                 }
                 i += 2;
                 continue;
             }
-            "RESERVED" => {
-                if let Some(p) = pos {
-                    positioned.push((
-                        p,
-                        Item::Skip(reserved_size(a.get(i + 2).copied().unwrap_or(""))),
-                    ));
-                }
-                i += 3;
+            "STATIC_RECORD_LAYOUT" | "STATIC_ADDRESS_OFFSETS" => {
+                layout.static_layout = true;
+                i += 1;
                 continue;
             }
-            "SRC_ADDR_X" | "SRC_ADDR_Y" | "RIP_ADDR_X" | "RIP_ADDR_Y" | "RIP_ADDR_W"
-            | "OFFSET_X" | "OFFSET_Y" | "SHIFT_OP_X" | "SHIFT_OP_Y" | "DIST_OP_X" | "DIST_OP_Y"
-            | "IDENTIFICATION" => {
-                if let (Some(p), Some(d)) = (pos, dtype) {
-                    positioned.push((p, Item::Skip(d.size())));
+            _ => {
+                // Another item with a position and a data type: not read,
+                // so its size is unknown.
+                let typed = a
+                    .get(i + 2)
+                    .is_some_and(|t| DType::parse(t).is_some() || OTHER_DATA_TYPES.contains(t));
+                if is_unread_item(kw) || (pos.is_some() && typed) {
+                    layout.unsupported = true;
                 }
-                i += 3;
+                i += 1;
                 continue;
             }
-            _ => {}
+        };
+        match (pos, item) {
+            (Some(p), Some(it)) => positioned.push((p, it)),
+            _ => layout.unsupported = true,
         }
-        i += 1;
+        i += len;
     }
     positioned.sort_by_key(|(p, _)| *p);
-    Layout {
-        items: positioned.into_iter().map(|(_, it)| it).collect(),
-        fixed,
-    }
+    layout.items = positioned.into_iter().map(|(_, it)| it).collect();
+    layout
 }
 
 // ---------------------------------------------------------------------------
@@ -426,7 +520,7 @@ struct Ctx<'a, 'b> {
     buf: &'b [u8],
     base: u64,
     big_endian: bool,
-    align: HashMap<usize, usize>, // data size -> alignment
+    align: [usize; 4], // MOD_COMMON alignments, see ALIGN_KEYWORDS
     layouts: HashMap<&'a str, Layout>,
     methods: HashMap<&'a str, Scaling>,
     axis_pts: HashMap<&'a str, &'b Block<'a>>,
@@ -444,8 +538,10 @@ impl Ctx<'_, '_> {
             .filter(|o| *o < self.buf.len())
     }
 
-    fn aligned(&self, address: u64, cur: usize, size: usize) -> usize {
-        let a = *self.align.get(&size).unwrap_or(&size);
+    /// `cur` moved to the alignment of `d` (the layout's own, else MOD_COMMON's).
+    fn aligned(&self, layout: &Layout, address: u64, cur: usize, d: DType) -> usize {
+        let k = d.align_class();
+        let a = layout.align[k].unwrap_or(self.align[k]);
         if a <= 1 {
             return cur;
         }
@@ -467,6 +563,9 @@ impl Ctx<'_, '_> {
         let a = &b.args;
         let address = addr(a.get(2)?)?;
         let layout = self.layouts.get(a.get(4)?)?;
+        if layout.unsupported {
+            return None;
+        }
         let max = a.get(7).and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
         let big = self.endian_of(b);
         let start = self.offset_of(address)?;
@@ -482,15 +581,18 @@ impl Ctx<'_, '_> {
         for it in &layout.items {
             match it {
                 Item::NoAxisPts(_, d) => {
-                    cur = self.aligned(address, cur, d.size());
-                    let v = d.read(self.buf, start + cur, big)? as usize;
-                    if v > 0 && (max == 0 || v <= max) {
-                        n = v;
-                    }
+                    cur = self.aligned(layout, address, cur, *d);
+                    // A count that does not fit the A2L (wrong base address,
+                    // other software): the axis is not guessed.
+                    n = point_count(d.read(self.buf, start + cur, big)?)
+                        .filter(|v| max == 0 || *v <= max)?;
                     cur += d.size();
                 }
                 Item::AxisPts(_, d) => {
-                    cur = self.aligned(address, cur, d.size());
+                    if n == 0 || n > MAX_AXIS_PTS {
+                        return None;
+                    }
+                    cur = self.aligned(layout, address, cur, *d);
                     let raw: Option<Vec<f64>> = (0..n)
                         .map(|k| d.read(self.buf, start + cur + k * d.size(), big))
                         .collect();
@@ -500,7 +602,7 @@ impl Ctx<'_, '_> {
                         scaling: self.scaling(a.get(6).copied().unwrap_or("")),
                     });
                 }
-                Item::Skip(s) => cur += s,
+                Item::Skip(d) => cur = self.aligned(layout, address, cur, *d) + d.size(),
                 _ => {}
             }
         }
@@ -513,61 +615,79 @@ impl Ctx<'_, '_> {
         let kind = a.get(2).copied()?;
         let address = addr(a.get(3)?)?;
         let layout = self.layouts.get(a.get(4)?)?;
+        if layout.unsupported {
+            return None;
+        }
         let scaling = self.scaling(a.get(6).copied().unwrap_or(""));
         let big = self.endian_of(b);
         let start = self.offset_of(address)?;
 
-        // Axes described in the characteristic: X then Y.
+        // Axes described in the characteristic: X then Y. `maxes`: their
+        // MaxAxisPoints; `counts`: their number of points when the A2L gives
+        // it (shared or fixed axis), else MaxAxisPoints.
         let descr: Vec<&Block> = b
             .children
             .iter()
             .filter(|c| c.kind == "AXIS_DESCR")
             .collect();
+        let mut maxes = [0usize; 2];
         let mut counts = [0usize; 2];
         let mut axes: [Option<A2lAxis>; 2] = [None, None];
         for (k, d) in descr.iter().take(2).enumerate() {
             let da = &d.args;
-            counts[k] = da.get(3).and_then(|t| t.parse::<usize>().ok()).unwrap_or(0);
+            maxes[k] = da
+                .get(3)
+                .and_then(|t| num(t))
+                .and_then(point_count)
+                .unwrap_or(0);
+            counts[k] = maxes[k];
             let ax_scaling = self.scaling(da.get(2).copied().unwrap_or(""));
             let ax_name = da.get(1).copied().unwrap_or("").to_string();
-            if let Some(r) = d.after("AXIS_PTS_REF").and_then(|t| t.first()) {
-                if let Some(mut ax) = self.shared_axis(r) {
+            let axis_with = |raw: Vec<f64>| A2lAxis {
+                name: ax_name.clone(),
+                raw,
+                scaling: ax_scaling.clone(),
+            };
+            axes[k] = Some(match da.first().copied() {
+                // Shared axis: its number of points is the map's size along
+                // this axis. Unreadable: the map would only be guessed.
+                Some("COM_AXIS" | "RES_AXIS") => {
+                    let r = d.after("AXIS_PTS_REF")?.first()?;
+                    let mut ax = self.shared_axis(r)?;
                     counts[k] = ax.raw.len();
                     if ax.name.is_empty() || ax.name == "NO_INPUT_QUANTITY" {
                         ax.name = ax_name.clone();
                     }
-                    axes[k] = Some(ax);
+                    ax
                 }
-            } else if let Some(p) = d.after("FIX_AXIS_PAR") {
-                let v: Vec<f64> = p.iter().take(3).filter_map(|t| num(t)).collect();
-                if v.len() == 3 {
-                    counts[k] = v[2] as usize;
-                    let step = 2f64.powf(v[1]);
-                    axes[k] = Some(A2lAxis {
-                        name: ax_name.clone(),
-                        raw: (0..counts[k]).map(|i| v[0] + i as f64 * step).collect(),
-                        scaling: ax_scaling.clone(),
-                    });
+                Some("FIX_AXIS") => {
+                    if let Some(p) = d.after("FIX_AXIS_PAR") {
+                        let v: Vec<f64> = p.iter().take(3).filter_map(|t| num(t)).collect();
+                        let [first, shift, count] = v[..] else {
+                            return None;
+                        };
+                        counts[k] = point_count(count)?;
+                        let step = 2f64.powf(shift);
+                        axis_with((0..counts[k]).map(|i| first + i as f64 * step).collect())
+                    } else if let Some(p) = d.after("FIX_AXIS_PAR_DIST") {
+                        let v: Vec<f64> = p.iter().take(3).filter_map(|t| num(t)).collect();
+                        let [first, dist, count] = v[..] else {
+                            return None;
+                        };
+                        counts[k] = point_count(count)?;
+                        axis_with((0..counts[k]).map(|i| first + i as f64 * dist).collect())
+                    } else {
+                        // FIX_AXIS_PAR_LIST (not read): MaxAxisPoints points.
+                        axis_with(Vec::new())
+                    }
                 }
-            } else if let Some(p) = d.after("FIX_AXIS_PAR_DIST") {
-                let v: Vec<f64> = p.iter().take(3).filter_map(|t| num(t)).collect();
-                if v.len() == 3 {
-                    counts[k] = v[2] as usize;
-                    axes[k] = Some(A2lAxis {
-                        name: ax_name.clone(),
-                        raw: (0..counts[k]).map(|i| v[0] + i as f64 * v[1]).collect(),
-                        scaling: ax_scaling.clone(),
-                    });
-                }
-            }
-            // Inline axis (STD_AXIS): read below with the layout.
-            if axes[k].is_none() {
-                axes[k] = Some(A2lAxis {
-                    name: ax_name,
-                    raw: Vec::new(),
-                    scaling: ax_scaling,
-                });
-            }
+                // Breakpoints in the characteristic's own record: read below
+                // with the layout.
+                Some("STD_AXIS") => axis_with(Vec::new()),
+                // CURVE_AXIS (breakpoints in another curve) or unknown: the
+                // number of points is not known here.
+                _ => return None,
+            });
         }
         for it in &layout.fixed {
             if let Item::FixNoAxisPts(ax, n) = it {
@@ -586,10 +706,13 @@ impl Ctx<'_, '_> {
                     .and_then(|t| t.parse::<usize>().ok())
                     .or_else(|| {
                         let m = b.after("MATRIX_DIM")?;
-                        let d: Vec<usize> =
-                            m.iter().take(3).filter_map(|t| t.parse().ok()).collect();
-                        Some(d.iter().filter(|v| **v > 0).product())
-                    })?;
+                        m.iter()
+                            .take(3)
+                            .filter_map(|t| t.parse::<usize>().ok())
+                            .filter(|v| *v > 0)
+                            .try_fold(1usize, |acc, v| acc.checked_mul(v))
+                    })
+                    .filter(|n| (1..=MAX_ITEMS).contains(n))?;
                 (n, 1)
             }
             _ => return None,
@@ -600,21 +723,24 @@ impl Ctx<'_, '_> {
         for it in &layout.items {
             match it {
                 Item::NoAxisPts(ax, d) => {
-                    cur = self.aligned(address, cur, d.size());
-                    let v = d.read(self.buf, start + cur, big)? as usize;
+                    cur = self.aligned(layout, address, cur, *d);
                     let (n, max) = if *ax == 'X' {
-                        (&mut nx, counts[0])
+                        (&mut nx, maxes[0])
                     } else {
-                        (&mut ny, counts[1])
+                        (&mut ny, maxes[1])
                     };
-                    if v > 0 && (max == 0 || v <= max) {
-                        *n = v;
-                    }
+                    // A count that does not fit the A2L (wrong base address,
+                    // other software): the map is not guessed.
+                    *n = point_count(d.read(self.buf, start + cur, big)?)
+                        .filter(|v| max == 0 || *v <= max)?;
                     cur += d.size();
                 }
                 Item::AxisPts(ax, d) => {
-                    cur = self.aligned(address, cur, d.size());
+                    cur = self.aligned(layout, address, cur, *d);
                     let (k, n) = if *ax == 'X' { (0, nx) } else { (1, ny) };
+                    if n > MAX_AXIS_PTS {
+                        return None;
+                    }
                     let raw: Option<Vec<f64>> = (0..n)
                         .map(|i| d.read(self.buf, start + cur + i * d.size(), big))
                         .collect();
@@ -624,17 +750,40 @@ impl Ctx<'_, '_> {
                     cur += n * d.size();
                 }
                 Item::FncValues(d, column_dir) => {
-                    cur = self.aligned(address, cur, d.size());
+                    cur = self.aligned(layout, address, cur, *d);
                     values = Some((cur, *d, *column_dir));
-                    cur += nx * ny * d.size();
+                    let items = nx.checked_mul(ny).filter(|n| *n <= MAX_ITEMS)?;
+                    cur += items * d.size();
                 }
-                Item::Skip(s) => cur += s,
+                Item::Skip(d) => cur = self.aligned(layout, address, cur, *d) + d.size(),
                 Item::FixNoAxisPts(..) => {}
             }
         }
         let (vcur, dtype, column_dir) = values?;
         if nx == 0 || ny == 0 || start + cur > self.buf.len() {
             return None;
+        }
+        // Static layout: memory is reserved for the maximum number of points;
+        // with fewer points, the items are not where they are computed here.
+        let axes_used = match kind {
+            "CURVE" => 1,
+            "MAP" => 2,
+            _ => 0,
+        };
+        if layout.static_layout && (0..axes_used).any(|k| [nx, ny][k] != maxes[k]) {
+            return None;
+        }
+        // A masked value is a few bits of a byte / word (codeword flags):
+        // shown and edited as the whole value, the other bits would change
+        // too. Skipped, unless the mask covers the whole value.
+        if let Some(m) = b.after("BIT_MASK") {
+            let full = u64::MAX >> (64 - 8 * dtype.size());
+            if m.first()
+                .and_then(|t| addr(t))
+                .is_none_or(|v| v & full != full)
+            {
+                return None;
+            }
         }
         // Axes whose breakpoints could not be found: none.
         let mut x_axis = axes[0].take().filter(|a| a.raw.len() == nx);
@@ -654,7 +803,7 @@ impl Ctx<'_, '_> {
         };
         Some(A2lEntry {
             name,
-            description: a.get(1).copied().unwrap_or("").to_string(),
+            description: unescape(a.get(1).copied().unwrap_or("")),
             kind: kind.to_string(),
             offset: start + vcur,
             cols,
@@ -697,7 +846,7 @@ fn detect_base(addresses: &[u64], len: usize) -> u64 {
 /// Reads the A2L text and places its maps in `buf`.
 pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, String> {
     let tokens = tokenize(text);
-    let root = parse_blocks(&tokens);
+    let root = parse_blocks(&tokens)?;
 
     let mut chars = Vec::new();
     collect(&root, "CHARACTERISTIC", &mut chars);
@@ -706,24 +855,17 @@ pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, St
     }
 
     let mut big_endian = false;
-    let mut align: HashMap<usize, usize> = HashMap::from([(1, 1), (2, 2), (4, 4)]);
+    // ASAP2 defaults: BYTE 1, WORD 2, LONG 4, FLOAT32_IEEE 4.
+    let mut align = [1, 2, 4, 4];
     let mut commons = Vec::new();
     collect(&root, "MOD_COMMON", &mut commons);
     if let Some(mc) = commons.first() {
         if let Some(t) = mc.after("BYTE_ORDER").and_then(|t| t.first()) {
             big_endian = matches!(*t, "MSB_FIRST" | "BIG_ENDIAN");
         }
-        for (kw, size) in [
-            ("ALIGNMENT_BYTE", 1),
-            ("ALIGNMENT_WORD", 2),
-            ("ALIGNMENT_LONG", 4),
-        ] {
-            if let Some(v) = mc
-                .after(kw)
-                .and_then(|t| t.first())
-                .and_then(|t| t.parse().ok())
-            {
-                align.insert(size, v);
+        for (k, v) in read_alignments(&mc.args).into_iter().enumerate() {
+            if let Some(v) = v {
+                align[k] = v;
             }
         }
     }
@@ -858,11 +1000,198 @@ mod tests {
     }
 
     #[test]
+    fn absurd_sizes_are_skipped_not_allocated() {
+        // Broken A2L: huge fixed axis, huge VAL_BLK, MAP whose counts come from
+        // a dump region of 0xFFFF values. None may crash or freeze: skipped.
+        let a2l = r#"
+/begin MODULE M ""
+ /begin RECORD_LAYOUT RL_W FNC_VALUES 1 UWORD ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin RECORD_LAYOUT RL_MAP
+   NO_AXIS_PTS_X 1 UWORD
+   NO_AXIS_PTS_Y 2 UWORD
+   FNC_VALUES 3 UWORD ROW_DIR DIRECT
+ /end RECORD_LAYOUT
+ /begin CHARACTERISTIC BIG_AXIS "" CURVE 0x0 RL_W 0 NO 0 1
+   /begin AXIS_DESCR FIX_AXIS NQ NO 4000000000000 0 1 FIX_AXIS_PAR 0 1 4000000000000 /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC BIG_BLK "" VAL_BLK 0x0 RL_W 0 NO 0 1 MATRIX_DIM 4294967295 4294967295 4294967295 /end CHARACTERISTIC
+ /begin CHARACTERISTIC FF_MAP "" MAP 0x0 RL_MAP 0 NO 0 1
+   /begin AXIS_DESCR STD_AXIS NQ NO 0 0 1 /end AXIS_DESCR
+   /begin AXIS_DESCR STD_AXIS NQ NO 0 0 1 /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC OK "" VALUE 0x0 RL_W 0 NO 0 1 /end CHARACTERISTIC
+/end MODULE
+"#;
+        let r = import(a2l, &vec![0xFFu8; 0x400], Some(0)).unwrap();
+        let names: Vec<&str> = r.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["OK"]);
+        assert_eq!(r.skipped, 3);
+    }
+
+    #[test]
+    fn bit_masked_values_are_skipped() {
+        // Codeword flag (one bit of a byte): editing it as a byte would also
+        // change the other bits. A full mask changes nothing: kept.
+        let a2l = r#"
+/begin MODULE M ""
+ /begin RECORD_LAYOUT RL_B FNC_VALUES 1 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin CHARACTERISTIC CW_FLAG "" VALUE 0x10 RL_B 0 NO 0 1 BIT_MASK 0x04 /end CHARACTERISTIC
+ /begin CHARACTERISTIC CW_FULL "" VALUE 0x11 RL_B 0 NO 0 255 BIT_MASK 0xFF /end CHARACTERISTIC
+/end MODULE
+"#;
+        let r = import(a2l, &[0u8; 0x40], Some(0)).unwrap();
+        let names: Vec<&str> = r.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["CW_FULL"]);
+        assert_eq!(r.skipped, 1);
+    }
+
+    #[test]
+    fn doubled_quotes_stay_inside_strings() {
+        // "" is a quote inside a string: the arguments after it keep their place.
+        let a2l = r#"
+/begin MODULE M ""
+ /begin COMPU_METHOD CM "Torque ""limited"" value" LINEAR "%6.1" "Nm" COEFFS_LINEAR 0.1 0 /end COMPU_METHOD
+ /begin RECORD_LAYOUT RL FNC_VALUES 1 UWORD ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin CHARACTERISTIC ECO "the ""eco"" switch" VALUE 0x10 RL 0 CM 0 100 /end CHARACTERISTIC
+/end MODULE
+"#;
+        let r = import(a2l, &[0u8; 0x40], Some(0)).unwrap();
+        assert_eq!(r.entries.len(), 1);
+        let e = &r.entries[0];
+        assert_eq!(e.description, r#"the "eco" switch"#);
+        assert_eq!(e.scaling.unit, "Nm");
+        assert!((e.scaling.factor - 0.1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn layouts_with_unread_items_are_skipped() {
+        // Each layout holds an item whose size or meaning is not read here
+        // (rescale axis, breakpoints stored backwards, 64-bit float axis,
+        // unknown item): the values after it would be misplaced.
+        let a2l = r#"
+/begin MODULE M ""
+ /begin RECORD_LAYOUT RL_RESCALE NO_RESCALE_X 1 UBYTE FNC_VALUES 2 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin RECORD_LAYOUT RL_DECR NO_AXIS_PTS_X 1 UBYTE AXIS_PTS_X 2 UBYTE INDEX_DECR DIRECT FNC_VALUES 3 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin RECORD_LAYOUT RL_F64 NO_AXIS_PTS_X 1 UBYTE AXIS_PTS_X 2 FLOAT64_IEEE INDEX_INCR DIRECT FNC_VALUES 3 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin RECORD_LAYOUT RL_NEW NEW_ITEM_X 1 UWORD FNC_VALUES 2 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin CHARACTERISTIC A "" CURVE 0x40 RL_RESCALE 0 NO 0 255
+   /begin AXIS_DESCR FIX_AXIS NQ NO 4 0 100 FIX_AXIS_PAR 0 0 4 /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC B "" CURVE 0x40 RL_DECR 0 NO 0 255
+   /begin AXIS_DESCR STD_AXIS NQ NO 4 0 100 /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC C "" CURVE 0x40 RL_F64 0 NO 0 255
+   /begin AXIS_DESCR STD_AXIS NQ NO 4 0 100 /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC D "" CURVE 0x40 RL_NEW 0 NO 0 255
+   /begin AXIS_DESCR FIX_AXIS NQ NO 4 0 100 FIX_AXIS_PAR 0 0 4 /end AXIS_DESCR
+ /end CHARACTERISTIC
+/end MODULE
+"#;
+        let mut buf = vec![0u8; 0x100];
+        buf[0x40] = 4; // NO_AXIS_PTS_X of B and C
+        let r = import(a2l, &buf, Some(0)).unwrap();
+        let names: Vec<&str> = r.entries.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.is_empty(), "{names:?}");
+        assert_eq!(r.skipped, 4);
+    }
+
+    #[test]
+    fn axis_sizes_are_never_guessed() {
+        // Missing shared axis, curve axis, and a point count read from the
+        // dump above MaxAxisPoints: skipped, not placed with MaxAxisPoints.
+        let a2l = r#"
+/begin MODULE M ""
+ /begin RECORD_LAYOUT RL_V FNC_VALUES 1 UWORD ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin RECORD_LAYOUT RL_C NO_AXIS_PTS_X 1 UBYTE FNC_VALUES 2 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin CHARACTERISTIC COM "" MAP 0x40 RL_V 0 NO 0 65535
+   /begin AXIS_DESCR COM_AXIS NQ NO 16 0 8000 AXIS_PTS_REF MISSING_AXIS /end AXIS_DESCR
+   /begin AXIS_DESCR FIX_AXIS NQ NO 4 0 100 FIX_AXIS_PAR 0 0 4 /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC CRV_AX "" CURVE 0x40 RL_V 0 NO 0 65535
+   /begin AXIS_DESCR CURVE_AXIS NQ NO 8 0 100 CURVE_AXIS_REF OTHER /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC TOO_MANY "" CURVE 0x80 RL_C 0 NO 0 255
+   /begin AXIS_DESCR STD_AXIS NQ NO 4 0 100 /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC FITS "" CURVE 0x90 RL_C 0 NO 0 255
+   /begin AXIS_DESCR STD_AXIS NQ NO 4 0 100 /end AXIS_DESCR
+ /end CHARACTERISTIC
+/end MODULE
+"#;
+        let mut buf = vec![0u8; 0x100];
+        buf[0x80] = 9; // 9 points, MaxAxisPoints 4
+        buf[0x90] = 3;
+        let r = import(a2l, &buf, Some(0)).unwrap();
+        let names: Vec<&str> = r.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["FITS"]);
+        assert_eq!((r.entries[0].cols, r.entries[0].rows), (3, 1));
+    }
+
+    #[test]
+    fn record_layout_alignment_overrides_mod_common() {
+        // WORD values aligned on 2 bytes by MOD_COMMON, packed by the layout.
+        let a2l = r#"
+/begin MODULE M ""
+ /begin MOD_COMMON "" ALIGNMENT_WORD 2 /end MOD_COMMON
+ /begin RECORD_LAYOUT RL_ALIGNED NO_AXIS_PTS_X 1 UBYTE FNC_VALUES 2 UWORD ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin RECORD_LAYOUT RL_PACKED NO_AXIS_PTS_X 1 UBYTE FNC_VALUES 2 UWORD ROW_DIR DIRECT ALIGNMENT_WORD 1 /end RECORD_LAYOUT
+ /begin CHARACTERISTIC ALIGNED "" CURVE 0x40 RL_ALIGNED 0 NO 0 65535
+   /begin AXIS_DESCR STD_AXIS NQ NO 4 0 100 /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC PACKED "" CURVE 0x50 RL_PACKED 0 NO 0 65535
+   /begin AXIS_DESCR STD_AXIS NQ NO 4 0 100 /end AXIS_DESCR
+ /end CHARACTERISTIC
+/end MODULE
+"#;
+        let mut buf = vec![0u8; 0x100];
+        buf[0x40] = 4;
+        buf[0x50] = 4;
+        let r = import(a2l, &buf, Some(0)).unwrap();
+        let off = |n: &str| r.entries.iter().find(|e| e.name == n).unwrap().offset;
+        assert_eq!((off("ALIGNED"), off("PACKED")), (0x42, 0x51));
+    }
+
+    #[test]
+    fn static_layouts_with_fewer_points_are_skipped() {
+        // Memory reserved for MaxAxisPoints (4): with 3 points, the values
+        // do not follow the 3 breakpoints.
+        let a2l = r#"
+/begin MODULE M ""
+ /begin RECORD_LAYOUT RL_S NO_AXIS_PTS_X 1 UBYTE AXIS_PTS_X 2 UBYTE INDEX_INCR DIRECT FNC_VALUES 3 UBYTE ROW_DIR DIRECT STATIC_RECORD_LAYOUT /end RECORD_LAYOUT
+ /begin CHARACTERISTIC FULL "" CURVE 0x40 RL_S 0 NO 0 255
+   /begin AXIS_DESCR STD_AXIS NQ NO 4 0 100 /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC SHORT "" CURVE 0x60 RL_S 0 NO 0 255
+   /begin AXIS_DESCR STD_AXIS NQ NO 4 0 100 /end AXIS_DESCR
+ /end CHARACTERISTIC
+/end MODULE
+"#;
+        let mut buf = vec![0u8; 0x100];
+        buf[0x40] = 4;
+        buf[0x60] = 3;
+        let r = import(a2l, &buf, Some(0)).unwrap();
+        let names: Vec<&str> = r.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["FULL"]);
+    }
+
+    #[test]
+    fn deeply_nested_blocks_are_refused() {
+        // The block tree is walked and dropped recursively: a crafted file
+        // must give an error, not a stack overflow (the whole app would close).
+        let text = "/begin X ".repeat(100_000);
+        assert!(import(&text, &[0u8; 16], None).is_err());
+    }
+
+    #[test]
     fn tokenizer_handles_strings_and_comments() {
         let t = tokenize(
             r#"/begin X "a b" // c
  0x10 /* d */ /end X"#,
         );
         assert_eq!(t, vec!["/begin", "X", "a b", "0x10", "/end", "X"]);
+        // "" and \" inside a string, empty string.
+        let t = tokenize(r#"X "a ""b"" \"c\"" "" Y"#);
+        assert_eq!(t, vec!["X", r#"a ""b"" \"c\""#, "", "Y"]);
     }
 }

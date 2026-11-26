@@ -19,7 +19,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
-import { currentFormat, escapeHtml, fmtHex, isTextInput, parseFormat, setStatus } from './utils.js';
+import { currentFormat, escapeHtml, fmtHex, isTextInput, parseFormat, setStatus, toSigned } from './utils.js';
 import { a2lEntryAt } from './a2l.js';
 import { renderHexViewport, selRange, setCursorOffset, setRectSelection } from './hex-view.js';
 import { isEditedAt, writeBytesAt } from './edits.js';
@@ -122,11 +122,6 @@ function computeGrid() {
   return { base, step, endian, width, bits, float, cols, rows, map: zoneMap() };
 }
 
-function toSigned(raw, bits) {
-  const half = 2 ** (bits - 1);
-  return raw >= half ? raw - 2 * half : raw;
-}
-
 function valueAt(buf, g, i, signed) {
   const raw = readSampleValue(buf, g.base + i * g.step, g.width, g.endian);
   if (raw === null) return null;
@@ -196,6 +191,24 @@ export function zoneAxes() {
   return g ? axesOf(g) : null;
 }
 
+/** Key of a grid's zone: a new zone resets the selection and the "Signed" box. */
+const zoneKeyOf = (g) => `${g.base}:${state.view3d.length}:${g.cols}:${g.rows}:${g.step}`;
+
+/** Signedness the A2L or the engine gives for a grid's zone. */
+const defaultSigned = (g) => !!(g.a2l ? g.a2l.signed : g.map?.signed);
+
+/**
+ * Values of the zone shown read as signed? The "Signed" box once the table
+ * has shown this zone (the user may have changed it), else what the A2L or
+ * the engine says. Shared with the 3D, so both show the same values.
+ */
+export function zoneSigned() {
+  const g = computeGrid();
+  if (!g || g.float) return false;
+  if (signedEl && zoneKeyOf(g) === lastZoneKey) return signedEl.checked;
+  return defaultSigned(g);
+}
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
@@ -247,11 +260,11 @@ export function renderMapTable() {
   }
   const g = grid;
 
-  const zoneKey = `${g.base}:${state.view3d.length}:${g.cols}:${g.rows}:${g.step}`;
+  const zoneKey = zoneKeyOf(g);
   if (zoneKey !== lastZoneKey) {
     lastZoneKey = zoneKey;
     anchor = focus = lin = null;
-    if (signedEl) signedEl.checked = !!(g.a2l ? g.a2l.signed : g.map?.signed);
+    if (signedEl) signedEl.checked = defaultSigned(g);
   }
   if (signedEl) signedEl.disabled = !!g.float;
   const signed = !!signedEl?.checked && !g.float;
@@ -510,12 +523,12 @@ function applyToSelection(compute, label) {
     }
     writes.push(...encodeValue(g, i, nv));
   }
-  const batch = writeBytesAt(writes);
+  const changed = writeBytesAt(writes);
   renderMapTable();
   renderHexViewport();
   render2DView();
   const cells = idx.length;
-  if (!batch.length) setStatus(`Table: no value changed (${cells} cell${cells > 1 ? 's' : ''})`, 'idle');
+  if (!changed) setStatus(`Table: no value changed (${cells} cell${cells > 1 ? 's' : ''})`, 'idle');
   else
     setStatus(
       `Table: ${label} on ${cells} cell${cells > 1 ? 's' : ''}${clamped ? ` — ${clamped} clamped to ${fmtPhys(toPhys(lo, g.def), g.def)}…${fmtPhys(toPhys(hi, g.def), g.def)}` : ''}`,
@@ -667,7 +680,7 @@ function pasteCells() {
       writes.push(...encodeValue(g, r * g.cols + c, nv));
     }
   }
-  const batch = writeBytesAt(writes);
+  const changed = writeBytesAt(writes);
   renderHexViewport();
   render2DView();
   renderMapTable();
@@ -679,7 +692,7 @@ function pasteCells() {
   if (cut) notes.push('cut at the edge of the map');
   if (clamped) notes.push(`${clamped} clamped to ${fmtPhys(toPhys(lo, g.def), g.def)}…${fmtPhys(toPhys(hi, g.def), g.def)}`);
   setStatus(
-    batch.length
+    changed
       ? `Table: pasted ${n} cell${n > 1 ? 's' : ''}${notes.length ? ` — ${notes.join(', ')}` : ''}`
       : `Table: pasted ${n} cell${n > 1 ? 's' : ''}, no value changed`,
     cut || clamped ? 'idle' : 'ready'
@@ -890,7 +903,12 @@ function buildCsv() {
   const commaDecimal = (1.5).toLocaleString().includes(',');
   const sep = commaDecimal ? ';' : ',';
   const num = (text) => (commaDecimal ? text.replace('.', ',') : text);
-  const cell = (text) => (/[";,\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
+  // Text cell. A text starting with = + - @ would be run as a formula by Excel
+  // (the map name may come from a shared project): a ' makes it plain text.
+  const cell = (text) => {
+    const t = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+    return /[";,\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
 
   const what = { pct: 'Δ % vs F1', f1: 'F1', refv: `Reference: ${reference?.label}`, refpct: `Δ % vs ${reference?.label}` }[g.show] || '';
   const corner = [g.def && g.def !== FLOAT_DISPLAY ? defTitle(g.def) : 'Raw values', what, fmtHex(g.base)].filter(Boolean).join(' · ');
@@ -925,7 +943,7 @@ async function exportCsv() {
   if (!/\.csv$/i.test(outPath)) outPath += '.csv';
   try {
     await invoke('cmd_export_map_csv', { outputPath: outPath, contents: buildCsv() });
-    setStatus(`Map exported to ${outPath.split(/[\/]/).pop()}`, 'ready');
+    setStatus(`Map exported to ${outPath.split(/[\\/]/).pop()}`, 'ready');
   } catch (err) {
     setStatus(`Export failed: ${err}`, 'error');
   }

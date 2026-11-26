@@ -500,7 +500,7 @@ hexScroller?.addEventListener('keydown', (e) => {
     state.nibbleBuffer += e.key.toUpperCase();
     if (state.nibbleBuffer.length === 2) {
       const val = parseInt(state.nibbleBuffer, 16);
-      applyByteEdit(state.cursorOffset, val, true);
+      applyByteEdit(state.cursorOffset, val);
       state.nibbleBuffer = '';
       setCursorOffset(state.cursorOffset + 1, true);
       render2DView();
@@ -513,7 +513,7 @@ hexScroller?.addEventListener('keydown', (e) => {
     // A character outside Latin-1 (e.g. '€') doesn't fit in one byte: ignore it
     // instead of writing a truncated byte.
     if (code > 0xff) return;
-    applyByteEdit(state.cursorOffset, code, true);
+    applyByteEdit(state.cursorOffset, code);
     setCursorOffset(state.cursorOffset + 1, true);
     render2DView();
   }

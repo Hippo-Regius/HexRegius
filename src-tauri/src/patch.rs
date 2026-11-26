@@ -41,6 +41,20 @@ pub struct PatchPlan {
     /// ECU fields (ECU / HW / SW) that differ between ORI and the target.
     pub ecu_mismatches: Vec<(String, String, String)>,
     pub target_ecu: EcuInfo,
+    /// Fingerprint of ORI + MOD + target: the write is refused if it changed
+    /// since the user confirmed this plan.
+    pub fingerprint: String,
+}
+
+/// Fingerprint of the three buffers (same process only: DefaultHasher::new
+/// uses fixed keys, which is all a check between two calls needs).
+fn fingerprint(ori: &[u8], modded: &[u8], target: &[u8]) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    ori.hash(&mut h);
+    modded.hash(&mut h);
+    target.hash(&mut h);
+    format!("{:016x}", h.finish())
 }
 
 fn zones(ori: &[u8], modded: &[u8]) -> Vec<Zone> {
@@ -87,6 +101,7 @@ pub fn apply_diff(
         target_size: target.len(),
         ecu_mismatches: Vec::new(),
         target_ecu: identify_ecu(target),
+        fingerprint: fingerprint(ori, modded, target),
     };
     for z in zones(ori, modded) {
         let range = z.start..z.end;
@@ -165,6 +180,24 @@ mod tests {
         assert_eq!(out[200], target[200]);
         assert_eq!(out[250], 0xAA);
         assert_eq!(plan.conflict_zones[0].offset, 200);
+    }
+
+    #[test]
+    fn fingerprint_follows_every_buffer() {
+        let ori = buf(64);
+        let mut m = ori.clone();
+        m[5] ^= 1;
+        let (_, a) = apply_diff(&ori, &m, &ori).unwrap();
+        let (_, b) = apply_diff(&ori, &m, &ori).unwrap();
+        assert_eq!(a.fingerprint, b.fingerprint);
+        let mut t = ori.clone();
+        t[40] ^= 1;
+        let (_, c) = apply_diff(&ori, &m, &t).unwrap();
+        assert_ne!(a.fingerprint, c.fingerprint, "target changed");
+        let mut m2 = m.clone();
+        m2[6] ^= 1;
+        let (_, d) = apply_diff(&ori, &m2, &ori).unwrap();
+        assert_ne!(a.fingerprint, d.fingerprint, "MOD changed");
     }
 
     #[test]

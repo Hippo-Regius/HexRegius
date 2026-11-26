@@ -53,7 +53,7 @@ async function applyDiff() {
     setStatus('Checking the target file…', 'busy');
     // The MOD is the editor buffer (edits included).
     await pushBufferToRust();
-    const plan = await invoke('cmd_apply_diff', { targetPath: target, outputPath: null });
+    const plan = await invoke('cmd_apply_diff', { targetPath: target, outputPath: null, expected: null });
     const text = summaryText(plan, target);
 
     if (!plan.applied) {
@@ -80,7 +80,10 @@ async function applyDiff() {
       setStatus('Apply: cancelled', 'idle');
       return;
     }
-    await invoke('cmd_apply_diff', { targetPath: target, outputPath: out });
+    // Same buffer as the check (edits made meanwhile are sent too), and the
+    // fingerprint of the confirmed plan: Rust writes nothing if anything changed.
+    await pushBufferToRust();
+    await invoke('cmd_apply_diff', { targetPath: target, outputPath: out, expected: plan.fingerprint });
     setStatus(
       `Applied ${plural(plan.applied, 'zone')} to ${nameOf(out)}${plan.conflicts ? ` — ${plural(plan.conflicts, 'zone')} skipped` : ''}`,
       warn ? 'idle' : 'ready'

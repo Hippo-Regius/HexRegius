@@ -21,6 +21,18 @@ fn lock_err<T>(_: T) -> String {
     "State lock poisoned".to_string()
 }
 
+/// Runs CPU / disk heavy work on the blocking thread pool, so the async
+/// runtime that serves the other commands is never held up.
+async fn blocking<T, F>(work: F) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("Background task failed: {}", e))?
+}
+
 /// Returns a buffer already loaded in AppState (avoids reading the disk again).
 #[tauri::command]
 fn cmd_get_loaded_buffer(which: String, state: State<'_, AppState>) -> Result<Response, String> {
@@ -48,9 +60,13 @@ async fn cmd_load_binaries(
 ) -> Result<CompareSummary, String> {
     // Stages sent to the UI loading bar (load-progress.js).
     let _ = app.emit("load-progress", "read");
-    let files = LoadedFiles::read(&file1_path, file2_path.as_deref())?;
-    let _ = app.emit("load-progress", "analyze");
-    let summary = files.analyze();
+    let (files, summary) = blocking(move || {
+        let files = LoadedFiles::read(&file1_path, file2_path.as_deref())?;
+        let _ = app.emit("load-progress", "analyze");
+        let summary = files.analyze();
+        Ok((files, summary))
+    })
+    .await?;
     state.0.lock().map_err(lock_err)?.install(files);
     Ok(summary)
 }
@@ -59,7 +75,7 @@ async fn cmd_load_binaries(
 #[tauri::command]
 async fn cmd_reanalyze_buffer(state: State<'_, AppState>) -> Result<CompareSummary, String> {
     let (f1, target, single) = state.0.lock().map_err(lock_err)?.analysis_input()?;
-    Ok(analyze_buffers(&f1, &target, single))
+    blocking(move || Ok(analyze_buffers(&f1, &target, single))).await
 }
 
 /// Receives the edited buffer from the UI (raw binary body, no JSON) and
@@ -76,13 +92,23 @@ fn cmd_sync_target_buffer(
     buf.sync_target(data.clone())
 }
 
+/// Saves the edited buffer (sent just before through cmd_sync_target_buffer).
+/// The write waits for the disk (fsync): it runs outside the lock and off
+/// the main thread, so the window never freezes.
 #[tauri::command]
-fn cmd_save_edited_file(
+async fn cmd_save_edited_file(
     save_path: String,
     state: State<'_, AppState>,
 ) -> Result<EditorStatus, String> {
-    let mut buf = state.0.lock().map_err(lock_err)?;
-    buf.save_edited_file(&save_path)
+    let (data, generation) = state.0.lock().map_err(lock_err)?.save_data(&save_path)?;
+    let path = save_path.clone();
+    let data =
+        blocking(move || engine::write_file_safely(Path::new(&path), &data).map(|()| data)).await?;
+    Ok(state
+        .0
+        .lock()
+        .map_err(lock_err)?
+        .saved(&save_path, data, generation))
 }
 
 /// Exports a text comparison report of the loaded buffers (File 1 vs
@@ -92,6 +118,12 @@ async fn export_comparison_report(
     output_path: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    let is_txt = Path::new(&output_path)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+    if !is_txt {
+        return Err("The report file must have the .txt extension".to_string());
+    }
     let (f1, target, file1_path, file2_path, edited, saved_path) = {
         let buf = state.0.lock().map_err(lock_err)?;
         if !buf.loaded || buf.single_file_mode {
@@ -106,7 +138,8 @@ async fn export_comparison_report(
             buf.saved_path.clone(),
         )
     };
-    let summary = analyze_buffers(&f1, &target, false);
+    let (summary, target) =
+        blocking(move || Ok((analyze_buffers(&f1, &target, false), target))).await?;
 
     let name_of = |p: &str| {
         Path::new(p)
@@ -204,7 +237,7 @@ fn target_matches_disk(path: &str, target: &[u8]) -> bool {
 /// Writes a map exported from the table (CSV text built by map-table.js) to
 /// the path chosen in the save dialog. Only .csv files.
 #[tauri::command]
-fn cmd_export_map_csv(output_path: String, contents: String) -> Result<(), String> {
+async fn cmd_export_map_csv(output_path: String, contents: String) -> Result<(), String> {
     let is_csv = Path::new(&output_path)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
@@ -212,18 +245,24 @@ fn cmd_export_map_csv(output_path: String, contents: String) -> Result<(), Strin
         return Err("The export file must have the .csv extension".to_string());
     }
     // UTF-8 BOM: Excel then reads the units (°, λ...) correctly.
-    std::fs::write(&output_path, format!("\u{FEFF}{contents}"))
-        .map_err(|e| format!("Cannot export map to {}: {}", output_path, e))
+    blocking(move || {
+        std::fs::write(&output_path, format!("\u{FEFF}{contents}"))
+            .map_err(|e| format!("Cannot export map to {}: {}", output_path, e))
+    })
+    .await
 }
 
 /// Applies the changes File 1 -> File 2 (the editor buffer, edits included)
 /// to another file of the same ECU / software. Without `output_path`: only
 /// reports what would be done; with it: also writes the patched file there
-/// (never over File 1 or File 2).
+/// (never over File 1 or File 2). `expected`: fingerprint of the plan the
+/// user confirmed; nothing is written if the ORI, the MOD or the target
+/// changed since then.
 #[tauri::command]
 async fn cmd_apply_diff(
     target_path: String,
     output_path: Option<String>,
+    expected: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<patch::PatchPlan, String> {
     let (ori, modded, f1_path, f2_path) = {
@@ -238,18 +277,26 @@ async fn cmd_apply_diff(
             buf.file2_path.clone(),
         )
     };
-    let target =
-        std::fs::read(&target_path).map_err(|e| format!("Cannot read {}: {}", target_path, e))?;
-    let (patched, plan) = patch::apply_diff(&ori, &modded, &target)?;
-    if let Some(out) = output_path {
-        if engine::same_file(&out, &f1_path) || engine::same_file(&out, &f2_path) {
-            return Err(
-                "Choose another file name: File 1 and File 2 are never overwritten".to_string(),
-            );
+    blocking(move || {
+        let target = engine::read_dump(&target_path, "The target file")?;
+        let (patched, plan) = patch::apply_diff(&ori, &modded, &target)?;
+        if let Some(out) = output_path {
+            if expected.as_deref().is_some_and(|e| e != plan.fingerprint) {
+                return Err(
+                    "The files changed since the check: nothing was written. Run Apply again."
+                        .to_string(),
+                );
+            }
+            if engine::same_file(&out, &f1_path) || engine::same_file(&out, &f2_path) {
+                return Err(
+                    "Choose another file name: File 1 and File 2 are never overwritten".to_string(),
+                );
+            }
+            engine::write_file_safely(Path::new(&out), &patched)?;
         }
-        engine::write_file_safely(Path::new(&out), &patched)?;
-    }
-    Ok(plan)
+        Ok(plan)
+    })
+    .await
 }
 
 /// Largest project file read (a project holds paths, definitions and the
@@ -269,22 +316,25 @@ fn check_project_ext(path: &str) -> Result<(), String> {
 
 /// Reads a project file (.hxr, JSON built by project.js).
 #[tauri::command]
-fn cmd_read_project(path: String) -> Result<String, String> {
+async fn cmd_read_project(path: String) -> Result<String, String> {
     check_project_ext(&path)?;
-    let size = std::fs::metadata(&path)
-        .map_err(|e| format!("Cannot read {}: {}", path, e))?
-        .len();
-    if size > MAX_PROJECT_BYTES {
-        return Err(format!("{} is too large to be a HexRegius project", path));
-    }
-    std::fs::read_to_string(&path).map_err(|e| format!("Cannot read {}: {}", path, e))
+    blocking(move || {
+        let size = std::fs::metadata(&path)
+            .map_err(|e| format!("Cannot read {}: {}", path, e))?
+            .len();
+        if size > MAX_PROJECT_BYTES {
+            return Err(format!("{} is too large to be a HexRegius project", path));
+        }
+        std::fs::read_to_string(&path).map_err(|e| format!("Cannot read {}: {}", path, e))
+    })
+    .await
 }
 
-/// Writes a project file (.hxr), keeping a .bak of the previous version.
+/// Writes a project file (.hxr), keeping a .bak of the first version.
 #[tauri::command]
-fn cmd_write_project(path: String, contents: String) -> Result<(), String> {
+async fn cmd_write_project(path: String, contents: String) -> Result<(), String> {
     check_project_ext(&path)?;
-    engine::write_file_safely(Path::new(&path), contents.as_bytes())
+    blocking(move || engine::write_file_safely(Path::new(&path), contents.as_bytes())).await
 }
 
 /// Largest A2L file read.
@@ -298,15 +348,6 @@ async fn cmd_import_a2l(
     base: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<a2l::A2lImport, String> {
-    let size = std::fs::metadata(&path)
-        .map_err(|e| format!("Cannot read {}: {}", path, e))?
-        .len();
-    if size > MAX_A2L_BYTES {
-        return Err(format!("{} is too large for an A2L file", path));
-    }
-    let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {}: {}", path, e))?;
-    // A2L files are often Latin-1: invalid UTF-8 bytes only touch descriptions.
-    let text = String::from_utf8_lossy(&bytes);
     let buf = {
         let b = state.0.lock().map_err(lock_err)?;
         if !b.loaded {
@@ -314,7 +355,19 @@ async fn cmd_import_a2l(
         }
         b.target_bytes.clone()
     };
-    a2l::import(&text, &buf, base)
+    blocking(move || {
+        let size = std::fs::metadata(&path)
+            .map_err(|e| format!("Cannot read {}: {}", path, e))?
+            .len();
+        if size > MAX_A2L_BYTES {
+            return Err(format!("{} is too large for an A2L file", path));
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {}: {}", path, e))?;
+        // A2L files are often Latin-1: invalid UTF-8 bytes only touch descriptions.
+        let text = String::from_utf8_lossy(&bytes);
+        a2l::import(&text, &buf, base)
+    })
+    .await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

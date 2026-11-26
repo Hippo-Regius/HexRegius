@@ -4,7 +4,7 @@ import { state } from './state.js';
 import { toggleSidePanel } from './layout.js';
 import { fmtHex, latin1Bytes, setStatus } from './utils.js';
 import { hexScroller, refreshOffsetRadix, renderHexViewport, setCursorOffset } from './hex-view.js';
-import { updateEditBadges, writeByte, writeBytesBatch } from './edits.js';
+import { editZone, writeByte, writeBytesBatch } from './edits.js';
 import { render2DView } from './view2d.js';
 
 function jumpToInputOffset() {
@@ -227,37 +227,32 @@ document.getElementById('btn-hex-replace-all')?.addEventListener('click', () => 
     return;
   }
 
-  const batch = [];
-  let replacedCount = 0;
+  // Occurrences (not overlapping) first, then a single undo step over the
+  // zone they span.
+  const buf = state.activeBytes;
   const patLen = findPat.length;
-  let i = 0;
-  while (i <= state.activeBytes.length - patLen) {
+  const matches = [];
+  for (let i = 0; i <= buf.length - patLen; ) {
     let match = true;
     for (let j = 0; j < patLen; j++) {
-      if (state.activeBytes[i + j] !== findPat[j]) {
+      if (buf[i + j] !== findPat[j]) {
         match = false;
         break;
       }
     }
     if (match) {
-      for (let j = 0; j < patLen; j++) {
-        const off = i + j;
-        const oldVal = state.activeBytes[off];
-        const newVal = repPat[j];
-        if (writeByte(off, newVal)) batch.push({ off, oldVal, newVal });
-      }
-      replacedCount++;
+      matches.push(i);
       i += patLen;
     } else {
       i++;
     }
   }
-
-  if (batch.length) {
-    state.undoStack.push(batch);
-    state.redoStack = [];
-    updateEditBadges();
+  if (matches.length) {
+    editZone(matches[0], matches[matches.length - 1] + patLen, () => {
+      for (const at of matches) for (let j = 0; j < patLen; j++) writeByte(at + j, repPat[j]);
+    });
   }
+  const replacedCount = matches.length;
   runFind();
   render2DView();
   if (status) status.textContent = `${replacedCount} replaced`;
@@ -266,12 +261,16 @@ document.getElementById('btn-hex-replace-all')?.addEventListener('click', () => 
 
 document.getElementById('btn-hex-fill')?.addEventListener('click', () => {
   if (!state.activeBytes.length) return;
-  const fromVal = parseInt((document.getElementById('hex-fill-from')?.value || '').replace(/^0x/i, ''), 16);
-  const toVal = parseInt((document.getElementById('hex-fill-to')?.value || '').replace(/^0x/i, ''), 16);
+  // Offsets in the chosen base (Hex / Dec, as "Go to"; 0x forces hex), the
+  // byte always in hex. They used to be read in hex even in Dec mode:
+  // "1000" filled from 0x1000.
+  const fromVal = parseOffset(document.getElementById('hex-fill-from')?.value || '', state.offsetRadix);
+  const toVal = parseOffset(document.getElementById('hex-fill-to')?.value || '', state.offsetRadix);
   const byteVal = parseInt((document.getElementById('hex-fill-byte')?.value || '00').trim(), 16);
 
   if (Number.isNaN(fromVal) || Number.isNaN(toVal) || Number.isNaN(byteVal)) {
-    setStatus('Fill: invalid offset or byte value (hex expected)', 'error');
+    const base = state.offsetRadix === 'dec' ? 'decimal' : 'hex';
+    setStatus(`Fill: invalid offset (${base}) or byte value (hex)`, 'error');
     return;
   }
   // A value > 0xFF used to be truncated on screen but rejected by Rust:
@@ -287,10 +286,10 @@ document.getElementById('btn-hex-fill')?.addEventListener('click', () => {
     return;
   }
 
-  const batch = writeBytesBatch(start, new Uint8Array(end - start + 1).fill(byteVal));
-  if (batch.length) {
+  const changed = writeBytesBatch(start, new Uint8Array(end - start + 1).fill(byteVal));
+  if (changed) {
     renderHexViewport();
     render2DView();
-    setStatus(`Filled ${batch.length} bytes with 0x${byteVal.toString(16).toUpperCase().padStart(2, '0')}`, 'ready');
+    setStatus(`Filled ${changed} bytes with 0x${byteVal.toString(16).toUpperCase().padStart(2, '0')}`, 'ready');
   }
 });

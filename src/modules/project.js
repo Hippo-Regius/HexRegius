@@ -13,13 +13,14 @@ import { setStatus } from './utils.js';
 import { fnv1a32, importBookmarks } from './bookmarks.js';
 import { exportMapDefs, importMapDefs } from './map-defs.js';
 import { renderHexViewport, setCursorOffset } from './hex-view.js';
-import { writeBytesAt } from './edits.js';
+import { editZone, writeByte } from './edits.js';
 import { render2DView } from './view2d.js';
 import { render3DMap } from './view3d.js';
 import { isTableMode, setMapView } from './map-table.js';
 import { openFiles } from './files.js';
 import { showContextMenu } from './context-menu.js';
 import { a2lSource, importA2l } from './a2l.js';
+import { confirmDiscardEdits } from './session.js';
 
 const FORMAT = 'hexregius-project';
 const VERSION = 1;
@@ -50,8 +51,12 @@ function editRuns() {
 }
 
 function buildProject() {
-  // The edited file: File 2 when comparing, else File 1.
-  const target = fileInfo(state.isSingleMode ? state.file1Path : state.file2Path, state.originalActiveBytes);
+  // The edited file: File 2 when comparing, else File 1. After a "Save as",
+  // originalActiveBytes is the saved file: the project points to it, so the
+  // edits made before the save come back with it (the runs below only hold
+  // the edits made since).
+  const edited = state.savedPath || (state.isSingleMode ? state.file1Path : state.file2Path);
+  const target = fileInfo(edited, state.originalActiveBytes);
   return {
     format: FORMAT,
     version: VERSION,
@@ -107,17 +112,29 @@ function parseProject(text) {
   return p;
 }
 
-/** Writes the saved edit runs (one undo step). Returns the number of bytes. */
+/** Writes the saved edit runs (one undo step). Returns the number of bytes written. */
 function applyEditRuns(runs) {
-  const writes = [];
-  for (const r of Array.isArray(runs) ? runs : []) {
-    if (!Number.isInteger(r?.offset) || typeof r.hex !== 'string' || !/^([0-9a-f]{2})*$/i.test(r.hex)) continue;
-    for (let k = 0; k < r.hex.length / 2; k++) {
-      writes.push({ off: r.offset + k, val: parseInt(r.hex.substr(k * 2, 2), 16) });
-    }
+  const len = state.activeBytes.length;
+  const valid = (Array.isArray(runs) ? runs : []).filter(
+    (r) => Number.isInteger(r?.offset) && r.offset >= 0 && r.offset < len && typeof r.hex === 'string' && /^([0-9a-f]{2})*$/i.test(r.hex)
+  );
+  if (!valid.length) return 0;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const r of valid) {
+    lo = Math.min(lo, r.offset);
+    hi = Math.max(hi, r.offset + r.hex.length / 2);
   }
-  writeBytesAt(writes);
-  return writes.length;
+  let written = 0;
+  editZone(lo, hi, () => {
+    for (const r of valid) {
+      for (let k = 0; k < r.hex.length / 2 && r.offset + k < len; k++) {
+        writeByte(r.offset + k, parseInt(r.hex.substr(k * 2, 2), 16));
+        written++;
+      }
+    }
+  });
+  return written;
 }
 
 function restoreView(v) {
@@ -142,7 +159,9 @@ export async function openProject(path = null) {
     }
     const p = parseProject(await invoke('cmd_read_project', { path }));
 
-    if (!(await openFiles(p.file1.path, p.file2?.path || null))) {
+    // Asked here so that declining is not reported as "files not found".
+    if (state.analyzing || !(await confirmDiscardEdits())) return;
+    if (!(await openFiles(p.file1.path, p.file2?.path || null, { confirmed: true }))) {
       const missing = [p.file1.path, p.file2?.path].filter(Boolean).join('\n');
       await message(`The files of this project could not be opened:\n${missing}\n\nMoved or renamed? Put them back at this place, then open the project again.`, {
         title: 'Open project',

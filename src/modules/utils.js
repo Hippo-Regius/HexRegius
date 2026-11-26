@@ -84,3 +84,9 @@ export function parseFormat(value = '16-bit LoHi') {
 export function currentFormat() {
   return parseFormat(document.getElementById('bit-mode')?.value || '16-bit LoHi');
 }
+
+/** Unsigned value of `bits` bits read as signed (two's complement). */
+export function toSigned(raw, bits) {
+  const half = 2 ** (bits - 1);
+  return raw >= half ? raw - 2 * half : raw;
+}

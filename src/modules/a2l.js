@@ -27,6 +27,13 @@ const MAX_SHOWN = 400;
 /** Import of the loaded file: { path, base, baseDetected, entries, byOffset } or null. */
 let a2l = null;
 let storageKeys = null;
+/**
+ * Incremented by each import, each file opened and each removal. A big A2L
+ * takes seconds to read: an import that ends after another file was opened
+ * (or another import started) is dropped, otherwise its maps would be shown
+ * on the new file and remembered for it.
+ */
+let generation = 0;
 
 const listEl = document.getElementById('a2l-list');
 const searchEl = document.getElementById('a2l-search');
@@ -91,10 +98,12 @@ function refreshViews() {
  */
 export async function importA2l(path, base = null, quiet = false) {
   if (!state.activeBytes.length) return false;
+  const gen = ++generation;
   if (!quiet) setStatus(`Reading ${nameOf(path)}…`, 'busy');
   try {
     await pushBufferToRust();
     const r = await invoke('cmd_import_a2l', { path, base });
+    if (gen !== generation) return false;
     const byOffset = new Map();
     // Maps and curves win over values / blocks at the same offset.
     const rank = { MAP: 0, CURVE: 1, VAL_BLK: 2, VALUE: 3 };
@@ -115,13 +124,14 @@ export async function importA2l(path, base = null, quiet = false) {
     }
     return true;
   } catch (err) {
-    setStatus(`A2L not imported: ${err}`, 'error');
+    if (gen === generation) setStatus(`A2L not imported: ${err}`, 'error');
     return false;
   }
 }
 
 /** File opened: forgets the previous A2L, re-imports the one remembered for this file. */
 export function loadA2lForFile(path, bytes) {
+  generation++;
   a2l = null;
   storageKeys = fileStorageKeys(PREFIX, path, bytes);
   renderA2lList();
@@ -141,6 +151,7 @@ export function loadA2lForFile(path, bytes) {
 }
 
 function clearA2l() {
+  generation++;
   a2l = null;
   remember();
   refreshViews();

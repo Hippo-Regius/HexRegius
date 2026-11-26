@@ -5,8 +5,15 @@ import { escapeHtml, fmtHex } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
 import { setCursorOffset } from './hex-view.js';
 import { render2DMinimap, render2DView } from './view2d.js';
-import { follow3DToDiff, render3DMap } from './view3d.js';
+import { applyMapFormat, follow3DToDiff, render3DMap } from './view3d.js';
 import { defTitle, getMapDef } from './map-defs.js';
+
+/**
+ * Rows drawn in the differences table. Two different software versions can
+ * give tens of thousands of blocks: drawn all at once (and redrawn on every
+ * click), they froze the window. The others are reached with ◀ Diff / Diff ▶.
+ */
+const MAX_BLOCK_ROWS = 2000;
 
 export function renderBlocksTable() {
   const tbody = document.getElementById('blocks-tbody');
@@ -21,35 +28,46 @@ export function renderBlocksTable() {
     return;
   }
 
-  tbody.innerHTML = state.blocks
-    .map((b, idx) => {
-      const f1Hex = (b.file1_preview || []).slice(0, 3).map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join(' ');
-      const f2Hex = (b.file2_preview || []).slice(0, 3).map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join(' ');
-      return `<tr data-idx="${idx}" class="${idx === state.selectedBlockIdx ? 'selected' : ''}">
+  const shown = state.blocks.length > MAX_BLOCK_ROWS ? state.blocks.slice(0, MAX_BLOCK_ROWS) : state.blocks;
+  const more = state.blocks.length - shown.length;
+  tbody.innerHTML =
+    shown
+      .map((b, idx) => {
+        const f1Hex = (b.file1_preview || []).slice(0, 3).map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+        const f2Hex = (b.file2_preview || []).slice(0, 3).map((x) => x.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+        return `<tr data-idx="${idx}" class="${idx === state.selectedBlockIdx ? 'selected' : ''}">
         <td class="cyan">${fmtHex(b.offset)}</td>
         <td>${b.length} B</td>
         <td>${f1Hex}</td>
         <td class="amber">${f2Hex}</td>
       </tr>`;
-    })
-    .join('');
-
-  tbody.querySelectorAll('tr[data-idx]').forEach((tr) => {
-    tr.addEventListener('click', () => {
-      const idx = Number(tr.dataset.idx);
-      state.selectedBlockIdx = idx;
-      renderBlocksTable();
-      const blk = state.blocks[idx];
-      if (blk) {
-        setCursorOffset(blk.offset, true);
-        state.view2d.startOffset = Math.max(0, blk.offset - 32);
-        render2DView();
-        render2DMinimap();
-        follow3DToDiff(blk.offset, blk);
-      }
-    });
-  });
+      })
+      .join('') +
+    (more
+      ? `<tr><td colspan="4" class="empty-cell">${more.toLocaleString('en-US')} more difference block(s): browse them with ◀ Diff / Diff ▶ (2D view).</td></tr>`
+      : '');
 }
+
+/** Highlights the selected row, without redrawing the table. */
+function markSelectedBlock() {
+  const tbody = document.getElementById('blocks-tbody');
+  tbody?.querySelector('tr.selected')?.classList.remove('selected');
+  tbody?.querySelector(`tr[data-idx="${state.selectedBlockIdx}"]`)?.classList.add('selected');
+}
+
+// One listener for all the rows (the table is redrawn on every analysis).
+document.getElementById('blocks-tbody')?.addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-idx]');
+  const blk = tr ? state.blocks[Number(tr.dataset.idx)] : null;
+  if (!blk) return;
+  state.selectedBlockIdx = Number(tr.dataset.idx);
+  markSelectedBlock();
+  setCursorOffset(blk.offset, true);
+  state.view2d.startOffset = Math.max(0, blk.offset - 32);
+  render2DView();
+  render2DMinimap();
+  follow3DToDiff(blk.offset, blk);
+});
 
 // Map confidence (computed by the engine, see engine.rs):
 // "detected" = header found or very smooth surface; "potential" = guessed shape
@@ -162,15 +180,6 @@ document.querySelectorAll('#map-kind-group .seg-btn').forEach((btn) => {
 });
 syncMapKindButtons();
 
-/** Sets the 2D (LoHi / HiLo) and the 3D (16-bit format) to the given byte order. */
-function applyMapEndianness(bigEndian) {
-  const endian = bigEndian ? 'HiLo' : 'LoHi';
-  state.view2d.endian = endian;
-  document.querySelectorAll('#endian-2d-group .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.endian === endian));
-  const bitMode = document.getElementById('bit-mode');
-  if (bitMode && bitMode.value.startsWith('16-bit')) bitMode.value = `16-bit ${endian}`;
-}
-
 const METHOD_LABEL = {
   header: 'Found by its header (dimensions + axes): exact size and position',
   blind: 'Shape guessed from the data (no header found)',
@@ -191,9 +200,10 @@ export function selectMap(idx, open3d = true) {
   state.selectedMapIdx = idx;
   renderMapCards();
 
-  // The 2D and 3D adopt the byte order detected for this map: a HiLo map
-  // read as LoHi would look distorted.
-  if (typeof m.big_endian === 'boolean') applyMapEndianness(m.big_endian);
+  // The 2D, 3D and table adopt the map's format (8 / 16-bit, byte order): a
+  // HiLo map read as LoHi, or as the 8-bit of an A2L map shown before, would
+  // show (and get written) wrong values.
+  applyMapFormat(m);
 
   setCursorOffset(m.offset, true);
   state.view2d.startOffset = Math.max(0, m.offset - 16);
