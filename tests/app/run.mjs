@@ -1,0 +1,386 @@
+// Functional tests in the real Windows app (release exe), driven through the
+// WebView2 DevTools protocol. Dialogs are answered by a hook on the Tauri IPC
+// (test paths instead of the native dialogs); the bytes are checked on disk.
+// Not part of `npm test` (needs the built app and a Windows desktop).
+//
+//   npx tauri build --no-bundle
+//   node tests/app/gen-data.mjs <dataDir> <8 MiB dump> <dir with ori.bin, mod.bin, test.a2l>
+//   node tests/app/run.mjs src-tauri/target/release/hexregius.exe <dataDir> [port]
+//
+// Optional: SIGNED_DUMPS="<dump>;<dump>" checks the 16S / 16U map labels on
+// real dumps. The app runs with its own WebView2 profile in <dataDir>: the
+// bookmarks / recent files of the installed app are not touched.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const [, , exe, dataDir, portArg = '9333'] = process.argv;
+const port = Number(portArg);
+const D = (f) => path.resolve(dataDir, f);
+const profile = path.resolve(dataDir, `profile-${port}`);
+fs.rmSync(profile, { recursive: true, force: true });
+for (const f of ['out-big.bin', 'cmp.hxr', 'a2l.hxr', 'report.txt']) fs.rmSync(D(f), { force: true });
+
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
+};
+
+const app = spawn(exe, [], {
+  env: {
+    ...process.env,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    WEBVIEW2_USER_DATA_FOLDER: profile,
+  },
+  stdio: 'ignore',
+});
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function connect() {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      const page = list.find((t) => t.type === 'page');
+      if (page) return page.webSocketDebuggerUrl;
+    } catch {
+      /* not up yet */
+    }
+    await sleep(300);
+  }
+  throw new Error('DevTools endpoint not reachable');
+}
+
+let ws;
+let seq = 0;
+const pending = new Map();
+function send(method, params = {}) {
+  const id = ++seq;
+  ws.send(JSON.stringify({ id, method, params }));
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+async function js(expression) {
+  const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(`page: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+  return r.result.value;
+}
+async function until(expr, what, timeout = 60000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    const v = await js(expr);
+    if (v) return v;
+    await sleep(150);
+  }
+  throw new Error(`timeout waiting for ${what}`);
+}
+const status = () => js(`document.getElementById('status-text').textContent`);
+const text = (id) => js(`document.getElementById(${JSON.stringify(id)})?.textContent ?? null`);
+
+/** Hook: dialogs answered from a queue, A2L results and buffers recorded. */
+const HOOK = `(() => {
+  if (window.__T) return 'already';
+  const T = (window.__T = { queue: [], dialogs: [], a2l: [], loads: [], errors: [] });
+  window.addEventListener('error', (e) => T.errors.push(String(e.message)));
+  window.addEventListener('unhandledrejection', (e) => T.errors.push(String(e.reason?.message || e.reason)));
+  const origFetch = window.fetch.bind(window);
+  const reply = (v) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json', 'Tauri-Response': 'ok' } });
+  window.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (!url.startsWith('http://ipc.localhost/')) return origFetch(input, init);
+    const cmd = decodeURIComponent(url.slice('http://ipc.localhost/'.length).split('?')[0]);
+    let args = null;
+    try { args = typeof init?.body === 'string' ? JSON.parse(init.body) : null; } catch {}
+    if (cmd === 'plugin:dialog|open' || cmd === 'plugin:dialog|save') { const p = T.queue.shift() ?? null; T.dialogs.push([cmd, p]); return reply(p); }
+    if (cmd === 'plugin:dialog|ask' || cmd === 'plugin:dialog|confirm') { T.dialogs.push([cmd, args?.message]); return reply(true); }
+    if (cmd === 'plugin:dialog|message') {
+      // ask() / confirm() are messages with buttons: answer "yes" with the
+      // dialog's own label (Yes, Ok or a custom okLabel).
+      const b = args?.buttons;
+      const yes = b === 'YesNo' || b === 'YesNoCancel' ? 'Yes' : b?.OkCancelCustom ? b.OkCancelCustom[0] : b?.YesNoCancelCustom ? b.YesNoCancelCustom[0] : b?.OkCustom ? b.OkCustom : 'Ok';
+      T.dialogs.push([cmd, args?.message, yes]);
+      return reply(yes);
+    }
+    const res = await origFetch(input, init);
+    if (cmd === 'cmd_import_a2l' || cmd === 'cmd_load_binaries') {
+      try {
+        const r = await res.clone().json();
+        if (cmd === 'cmd_import_a2l' && r && r.entries) T.a2l.push({ base: r.base, detected: r.base_detected, candidates: r.base_candidates, entries: r.entries.map((e) => ({ name: e.name, offset: e.offset, cols: e.cols, rows: e.rows })) });
+        if (cmd === 'cmd_load_binaries' && r) T.loads.push((r.map_candidates ?? r.maps ?? []).map((m) => ({ offset: m.offset, signed: !!m.signed, pct: m.max_diff_pct ?? null })));
+      } catch (e) { T.errors.push('hook: ' + e); }
+    }
+    return res;
+  };
+  return window.fetch !== origFetch ? 'hooked' : 'not hooked';
+})()`;
+
+const queue = (...paths) => js(`window.__T.queue.push(...${JSON.stringify(paths)})`);
+const click = (id) => js(`document.getElementById(${JSON.stringify(id)}).click()`);
+const menu = async (label) => {
+  const has = `[...document.querySelectorAll('.ctx-menu *')].some((e) => e.textContent.trim() === ${JSON.stringify(label)})`;
+  for (let k = 0; k < 3 && !(await js(has)); k++) {
+    await click('btn-project');
+    await sleep(300);
+  }
+  if (!(await js(has))) {
+    const dump = await js(`({ menu: [...document.querySelectorAll('.ctx-menu')].map((m) => m.outerHTML.slice(0, 300)), disabled: document.getElementById('btn-project').disabled, status: document.getElementById('status-text').textContent })`);
+    throw new Error(`menu ${label} not shown: ${JSON.stringify(dump)}`);
+  }
+  await js(`[...document.querySelectorAll('.ctx-menu *')].filter((e) => e.textContent.trim() === ${JSON.stringify(label)}).pop().click()`);
+};
+const setField = (id, value) =>
+  js(`(() => { const e = document.getElementById(${JSON.stringify(id)}); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+async function waitStatus(re, what, timeout = 120000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    const s = await status();
+    if (re.test(s)) return s;
+    await sleep(150);
+  }
+  throw new Error(`timeout waiting for status ${what} (last: ${await status()})`);
+}
+async function openSingle(file) {
+  await queue(D(file));
+  await click('btn-file1');
+  const s = await waitStatus(/^Loaded |^Compared |ECU mismatch|Error/, `load ${file}`);
+  if (/^Loaded |Error/.test(s)) return s;
+  await click('btn-clear-file2'); // "Open File 1" keeps File 2: back to a single file
+  return waitStatus(/^Loaded |Error/, `single ${file}`);
+}
+async function openProject(file) {
+  await queue(D(file));
+  await menu('Open project…');
+  return waitStatus(/^Project .* opened|Project not opened/, `project ${file}`);
+}
+const cursor = async () => {
+  const t = await text('hex-cursor-pos');
+  const m = /0x([0-9A-F]+)/i.exec(t || '');
+  return m ? parseInt(m[1], 16) : null;
+};
+const gotoOffset = async (off) => {
+  await setField('hex-goto-input', `0x${off.toString(16)}`);
+  await click('btn-hex-goto');
+};
+
+async function section(name, fn) {
+  await js(`window.__T.queue.length = 0`);
+  try {
+    await fn();
+  } catch (err) {
+    check(`${name}: section ran to the end`, false, err.message);
+  }
+}
+
+async function main() {
+  const url = await connect();
+  ws = new WebSocket(url);
+  await new Promise((r, j) => {
+    ws.onopen = r;
+    ws.onerror = j;
+  });
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) {
+      pending.get(msg.id).resolve(msg.result ?? msg);
+      pending.delete(msg.id);
+    }
+  };
+  await until(`!!document.getElementById('status-text') && !!window.__TAURI_INTERNALS__`, 'app ready');
+  check('IPC hook installed', (await js(HOOK)) === 'hooked');
+
+  // ---------------------------------------------------------------- 1. Big project
+  await section("1. big project", async () => {
+    const t0 = Date.now();
+    const s = await openProject('big.hxr');
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    check('big project (8 MiB, one run of 8,388,608 edited bytes) opens', / opened — /.test(s), `${s} [${secs} s]`);
+    check('all edited bytes restored', /8388608 edited byte\(s\) restored/.test(s));
+    check('big project: cursor restored', (await cursor()) === 0x7ffff0, `cursor ${(await cursor())?.toString(16)}`);
+    check('big project: bookmarks restored', (await text('bookmark-count')) === '2', `count ${await text('bookmark-count')}`);
+    await queue(D('out-big.bin'));
+    await click('btn-hex-save');
+    await waitStatus(/^Saved edited binary|Save error/, 'save big');
+    const out = fs.readFileSync(D('out-big.bin'));
+    const exp = fs.readFileSync(D('big-expected.bin'));
+    let diff = out.length === exp.length ? 0 : -1;
+    if (diff === 0) for (let i = 0; i < exp.length; i++) if (out[i] !== exp[i]) diff++;
+    check('big project: bytes written = expected, byte by byte', diff === 0 && out.length === exp.length, `${out.length} bytes, ${diff} differing`);
+  });
+
+  // ------------------------------------------------- 2. Compare, File 1 longer
+  await section("2. compare, F1 longer", async () => {
+    await openSingle('long-f1.bin');
+    await queue(D('short-f2.bin'));
+    await click('btn-file2');
+    await waitStatus(/^Compared |ECU mismatch|Error/, 'compare');
+    await js(`document.querySelector('.ecu-dialog-close, #ecu-dialog-ok')?.click?.()`);
+    // 2D: offset typed past the end of File 2 (0x10000), inside File 1 (0x14000).
+    await setField('nav2d-offset', '0x12345');
+    await sleep(200);
+    const nav = await js(`document.getElementById('nav2d-offset').value`);
+    check('2D: offset past the end of File 2 is kept (F1 longer)', parseInt(nav, 16) === 0x12345, `nav ${nav}`);
+    // 2D: minimap click at the far right reaches the end of File 1.
+    await js(`(() => { const c = document.getElementById('map2d-minimap-canvas'); const r = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: r.right - 1, clientY: r.top + r.height / 2 })); })()`);
+    await sleep(200);
+    const navEnd = parseInt(await js(`document.getElementById('nav2d-offset').value`), 16);
+    check('2D: minimap reaches the end of File 1', navEnd > 0x10000, `nav 0x${navEnd.toString(16)}`);
+    // 2D: wheel scroll forward many times stays past the end of File 2.
+    for (let k = 0; k < 40; k++) {
+      await js(`document.getElementById('map2d-canvas').dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100, shiftKey: true }))`);
+    }
+    const navWheel = parseInt(await js(`document.getElementById('nav2d-offset').value`), 16);
+    check('2D: wheel scroll reaches past the end of File 2', navWheel > 0x10000, `nav 0x${navWheel.toString(16)}`);
+
+    // Cursor and bookmark past the end of File 2, saved in a project.
+    await gotoOffset(0x13abc);
+    check('cursor can be placed past the end of File 2', (await cursor()) === 0x13abc);
+    await setField('bookmark-label-input', 'tail of F1');
+    await click('btn-add-bookmark');
+    await gotoOffset(0x200);
+    await setField('bookmark-label-input', 'inside both');
+    await click('btn-add-bookmark');
+    await gotoOffset(0x13abc);
+    await queue(D('cmp.hxr'));
+    await menu('Save project…');
+    await waitStatus(/^Project saved|Project not saved/, 'save cmp project');
+    const saved = JSON.parse(fs.readFileSync(D('cmp.hxr'), 'utf8'));
+    check('project keeps cursor and both bookmarks', saved.view.cursor === 0x13abc && saved.bookmarks.length === 2, `cursor 0x${saved.view.cursor.toString(16)}, ${saved.bookmarks.length} bookmark(s)`);
+
+    // Report: blocks from 0 / past the end of File 2 have no percentage.
+    await queue(D('report.txt'));
+    await click('btn-export');
+    await waitStatus(/^Report exported|Export failed/, 'report');
+    await sleep(300);
+    const rep = fs.existsSync(D('report.txt')) ? fs.readFileSync(D('report.txt'), 'utf8') : '';
+    const zl = Number(fs.readFileSync(D('zero-offset.txt'), 'utf8'));
+    const hx = (o) => `0x${o.toString(16).toUpperCase().padStart(6, '0')}`;
+    const lineAt = (o) => rep.split('\n').find((l) => l.startsWith(hx(o))) || '';
+    check('report: 00 -> FF has no percentage', /\(no %\)/.test(lineAt(zl)), lineAt(zl).trim());
+    check('report: block past the end of File 2 has no percentage', /\(no %\)/.test(lineAt(0x10000)), lineAt(0x10000).trim());
+
+    // Reopen: another file first, then the project.
+    await openSingle('a2l-dump.bin');
+    const s = await openProject('cmp.hxr');
+    check('compare project reopens', / opened — /.test(s), s);
+    check('cursor past the end of File 2 restored', (await cursor()) === 0x13abc, `cursor 0x${(await cursor())?.toString(16)}`);
+    const bms = await js(`[...document.querySelectorAll('#bookmark-list .map-card .cyan')].map((e) => e.textContent)`);
+    check('bookmarks restored, including the one past the end of File 2', (await text('bookmark-count')) === '2', `${JSON.stringify(bms)}`);
+  });
+
+  // --------------------------------------------- 3. A2L offsets after reopening
+  await section("3. A2L reopen", async () => {
+    await openSingle('a2l-dump.bin');
+    // Unsaved edit before the import: X point count of TORQUE_LIMIT 8 -> 6.
+    await setField('hex-fill-from', '0x1000');
+    await setField('hex-fill-to', '0x1000');
+    await setField('hex-fill-byte', '06');
+    await click('btn-hex-fill');
+    await queue(D('test.a2l'));
+    await click('btn-a2l-import');
+    await until(`window.__T.a2l.length > 0`, 'first A2L import');
+    await waitStatus(/^A2L /, 'a2l status');
+    const n0 = await js(`window.__T.a2l.length`);
+    const before = await js(`window.__T.a2l[${n0 - 1}]`);
+    await queue(D('a2l.hxr'));
+    await menu('Save project…');
+    await waitStatus(/^Project saved|Project not saved/, 'save a2l project');
+    await openSingle('long-f1.bin');
+    const s = await openProject('a2l.hxr');
+    check('A2L project reopens', / opened — /.test(s), s);
+    const after = await js(`window.__T.a2l[window.__T.a2l.length - 1]`);
+    const key = (r) => JSON.stringify([...r.entries].sort((a, b) => a.name.localeCompare(b.name)));
+    const tq = (r) => r.entries.find((e) => e.name === 'TORQUE_LIMIT');
+    check('A2L: same base before / after reopening', before.base === after.base, `0x${before.base.toString(16)} / 0x${after.base.toString(16)}`);
+    check('A2L: same offsets and sizes before / after reopening', key(before) === key(after), `TORQUE_LIMIT ${JSON.stringify(tq(before))} / ${JSON.stringify(tq(after))}`);
+  });
+
+  // ------------------------------------------- 4. Signed maps label (real dumps)
+  await section("4. signed labels", async () => {
+    const dumps = (process.env.SIGNED_DUMPS || '').split(';').filter(Boolean);
+    for (const dump of dumps) {
+      await queue(dump);
+      await click('btn-file1');
+      await waitStatus(/^Loaded |Error/, `load ${path.basename(dump)}`);
+      const maps = await js(`window.__T.loads[window.__T.loads.length - 1]`);
+      const signed = maps.filter((m) => m.signed);
+      if (!signed.length) {
+        console.log(`      (no signed map found in ${path.basename(dump)})`);
+        continue;
+      }
+      // All cards (filter "All", search cleared), then the label of each.
+      await js(`document.querySelector('#map-kind-group .seg-btn[data-kind="all"]')?.click()`);
+      await setField('map-search', '');
+      const labels = await js(`Object.fromEntries([...document.querySelectorAll('#map-cards .map-card[data-map-idx]')].map((c) => [c.querySelector('.cyan')?.textContent, c.querySelector('.amber')?.textContent]))`);
+      const fmt = (o) => `0x${o.toString(16).toUpperCase().padStart(6, '0')}`;
+      const wrong = maps.filter((m) => {
+        const l = Object.entries(labels).find(([k]) => k && parseInt(k, 16) === m.offset)?.[1];
+        return l && !l.includes(m.signed ? '16S' : '16U');
+      });
+      check(`signed maps labelled 16S (${path.basename(dump).slice(0, 40)}…)`, wrong.length === 0, `${signed.length} signed / ${maps.length} maps, ${wrong.length} wrong label(s)${wrong[0] ? ` e.g. ${fmt(wrong[0].offset)} ${labels[fmt(wrong[0].offset)]}` : ''}`);
+    }
+  });
+
+  // ------------------- 5. Reproduction projects of the 0.6.0 audit (optional)
+  // AUDIT_DIR: folder holding large.hxr (4 MiB of zeros, one byte in two
+  // edited: one run of 4,194,303 bytes) and curve.hxr (A2L curve whose axis
+  // count was edited from 2 to 3 points). Only read: the output goes to dataDir.
+  const audit = process.env.AUDIT_DIR;
+  if (audit) {
+    await section('5. audit large.hxr', async () => {
+      const A = (f) => path.resolve(audit, f);
+      const proj = JSON.parse(fs.readFileSync(A('large.hxr'), 'utf8'));
+      const size = proj.file1.size;
+      const expected = Buffer.alloc(size);
+      for (const r of proj.edits) Buffer.from(r.hex, 'hex').copy(expected, r.offset);
+      const original = fs.readFileSync(proj.file1.path);
+      let nEdited = 0;
+      for (let i = 0; i < size; i++) if (expected[i] !== original[i]) nEdited++;
+      await queue(A('large.hxr'));
+      await menu('Open project…');
+      const s = await waitStatus(/^Project .* opened|Project not opened/, 'large.hxr');
+      check('audit large.hxr reopens with all its edits', / opened — /.test(s) && s.includes(`${nEdited} edited byte(s) restored`), s);
+      await queue(D('out-audit-large.bin'));
+      await click('btn-hex-save');
+      await waitStatus(/^Saved edited binary|Save error/, 'save large');
+      const out = fs.readFileSync(D('out-audit-large.bin'));
+      let diff = out.length === size ? 0 : -1;
+      if (diff === 0) for (let i = 0; i < size; i++) if (out[i] !== expected[i]) diff++;
+      check('audit large.hxr: bytes = project, byte by byte', diff === 0, `${out.length} bytes, ${diff} differing, ${nEdited} edited`);
+    });
+    await section('5. audit curve.hxr', async () => {
+      const A = (f) => path.resolve(audit, f);
+      const n0 = await js(`window.__T.a2l.length`);
+      await queue(A('curve.hxr'));
+      await menu('Open project…');
+      const s = await waitStatus(/^Project .* opened|Project not opened/, 'curve.hxr');
+      check('audit curve.hxr reopens', / opened — /.test(s), s);
+      await until(`window.__T.a2l.length > ${n0}`, 'A2L import of curve.hxr');
+      const r = await js(`window.__T.a2l[window.__T.a2l.length - 1]`);
+      const e = r.entries.find((x) => x.name === 'SAMPLE');
+      check('audit curve.hxr: curve back at 0x44 with 3 values', e && e.offset === 0x44 && e.cols * e.rows === 3, JSON.stringify(e));
+      // As a user would: the curve opened from the A2L panel, in the table.
+      await js(`document.querySelector('#a2l-list .map-card[data-k]')?.click()`);
+      await sleep(500);
+      const cells = await js(`document.querySelectorAll('#map-table td[data-i]').length`);
+      const head = (await js(`document.getElementById('map-table-status')?.textContent ?? ''`)).trim();
+      check('audit curve.hxr: table shows the 3 cells at 0x44', cells === 3 && /^0x000044/i.test(head), `${cells} cell(s) — ${head.slice(0, 60)}`);
+    });
+  }
+
+  const errs = await js(`window.__T.errors`);
+  check('no uncaught error in the page', errs.length === 0, errs.join(' | '));
+}
+
+let code = 0;
+try {
+  await main();
+} catch (err) {
+  check('test run', false, err.message);
+}
+code = results.some((r) => !r.ok) ? 1 : 0;
+console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed`);
+try {
+  ws?.close();
+} catch {}
+app.kill();
+process.exit(code);

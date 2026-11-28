@@ -22,7 +22,8 @@ function normalizeMap(m) {
     ...m,
     rows: m.rows ?? m.suggested_rows,
     cols: m.cols ?? m.suggested_cols,
-    data_width: m.data_width || '16U',
+    // The engine reads 16-bit maps; signed ones (temperatures, offsets...) are 16S.
+    data_width: m.data_width || (m.signed ? '16S' : '16U'),
   };
 }
 
@@ -115,4 +116,14 @@ export function pctChange(a, b) {
 export function toSigned(raw, bits) {
   const half = 2 ** (bits - 1);
   return raw >= half ? raw - 2 * half : raw;
+}
+
+/**
+ * Hex text of a project edit run: an even number of hex digits. Not tested
+ * with a repeated group (/^(..)*$/): the regex engine keeps one backtrack
+ * entry per repetition and overflows its stack past ~8 million bytes in one
+ * run ("Maximum call stack size exceeded" when opening a big project).
+ */
+export function isHexRun(hex) {
+  return typeof hex === 'string' && hex.length % 2 === 0 && !/[^0-9a-f]/i.test(hex);
 }

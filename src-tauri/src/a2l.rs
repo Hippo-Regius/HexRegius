@@ -1362,6 +1362,52 @@ mod tests {
     }
 
     #[test]
+    fn saved_base_places_the_maps_again_at_the_same_offsets() {
+        // Projects keep the base in use, detected or not: importing again
+        // with it gives the same offsets and sizes. A new detection would
+        // not: it depends on the dump (point counts), which the project's
+        // edits change.
+        let a2l = r#"
+/begin MODULE M ""
+ /begin RECORD_LAYOUT RL NO_AXIS_PTS_X 1 UBYTE FNC_VALUES 2 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin RECORD_LAYOUT RV FNC_VALUES 1 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin CHARACTERISTIC C "" CURVE 0x80010040 RL 0 NO 0 255
+   /begin AXIS_DESCR STD_AXIS NQ NO 8 0 100 /end AXIS_DESCR
+ /end CHARACTERISTIC
+ /begin CHARACTERISTIC V "" VALUE 0x80010100 RV 0 NO 0 255 /end CHARACTERISTIC
+/end MODULE
+"#;
+        let mut buf = vec![0xFFu8; 0x20000];
+        buf[0x40] = 3;
+        let first = import(a2l, &buf, None).unwrap();
+        assert!(first.base_detected);
+        let key = |r: &A2lImport| {
+            r.entries
+                .iter()
+                .map(|e| (e.name.clone(), e.offset, e.cols, e.rows))
+                .collect::<Vec<_>>()
+        };
+        let again = import(a2l, &buf, Some(first.base)).unwrap();
+        assert_eq!(key(&again), key(&first));
+        assert_eq!(again.base, first.base);
+
+        // Count byte edited to an implausible value: detection finds no
+        // curve at this base any more and picks another; the saved base
+        // still places the value at the same offset.
+        buf[0x40] = 0xFF;
+        let detected = import(a2l, &buf, None).unwrap();
+        let kept = import(a2l, &buf, Some(first.base)).unwrap();
+        assert_eq!(kept.base, first.base);
+        let v = |r: &A2lImport| r.entries.iter().find(|e| e.name == "V").map(|e| e.offset);
+        assert_eq!(v(&kept), v(&first));
+        assert_ne!(
+            key(&detected),
+            key(&first),
+            "a new detection moves the maps"
+        );
+    }
+
+    #[test]
     fn deeply_nested_blocks_are_refused() {
         // The block tree is walked and dropped recursively: a crafted file
         // must give an error, not a stack overflow (the whole app would close).

@@ -1,0 +1,45 @@
+// Regression tests of the frontend's pure helpers (utils.js has no imports:
+// it runs in Node as is). Run with `npm test`.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { isHexRun, normalizeMaps, parseHexBytes, pctChange } from '../src/modules/utils.js';
+
+test('project edit runs of millions of bytes are validated without a stack overflow', () => {
+  // A single run of 16 MiB (a whole dump changed): the former check
+  // /^([0-9a-f]{2})*$/ threw "Maximum call stack size exceeded" from ~8 MiB.
+  const big = 'a5'.repeat(16 * 1024 * 1024);
+  assert.equal(isHexRun(big), true);
+  assert.equal(isHexRun(`${big}0`), false, 'odd number of digits');
+  assert.equal(isHexRun(`${big}zz`), false, 'not hex');
+  assert.equal(isHexRun(''), true);
+  assert.equal(isHexRun(null), false);
+});
+
+test('no percentage from a zero reference, sign kept', () => {
+  assert.equal(pctChange(0, 7), null);
+  assert.equal(pctChange(0, 0), null);
+  assert.equal(pctChange(100, 50), -50);
+  assert.equal(pctChange(-100, -50), 50);
+  assert.equal(pctChange(null, 3), null);
+});
+
+test('signed engine maps are labelled 16S, unsigned ones 16U', () => {
+  const [s, u, a] = normalizeMaps([
+    { offset: 0, suggested_rows: 2, suggested_cols: 8, signed: true },
+    { offset: 64, suggested_rows: 2, suggested_cols: 8, signed: false },
+    { offset: 128, rows: 1, cols: 4, data_width: '8U', signed: true },
+  ]);
+  assert.equal(s.data_width, '16S');
+  assert.equal(u.data_width, '16U');
+  assert.equal(a.data_width, '8U', 'an explicit width is kept');
+  assert.equal(s.rows, 2);
+  assert.equal(s.cols, 8);
+});
+
+test('one hex grammar for paste, find and replace', () => {
+  assert.deepEqual(parseHexBytes('0xAA 0xBB').bytes, [0xaa, 0xbb]);
+  assert.deepEqual(parseHexBytes('AA,BB;CC').bytes, [0xaa, 0xbb, 0xcc]);
+  assert.ok(parseHexBytes('AA ZZ').error);
+  assert.ok(parseHexBytes('AAB').error);
+});

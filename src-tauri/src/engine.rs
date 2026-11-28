@@ -43,7 +43,10 @@ pub struct DiffBlock {
     pub is_map_candidate: bool,
     pub suggested_cols: usize,
     pub suggested_rows: usize,
-    pub max_diff_pct: f64,
+    /// Compare mode: largest change in % between the File 1 and File 2
+    /// values (see pct_change). None when no percentage exists: every
+    /// changed value starts from 0 (or nothing changed).
+    pub max_diff_pct: Option<f64>,
     /// Map confidence: "detected" (header found or very smooth surface),
     /// "potential" (guessed shape, irregular surface) or "none".
     pub confidence: &'static str,
@@ -74,6 +77,18 @@ pub struct DiffBlock {
 /// Same convention as pctChange in utils.js.
 pub(crate) fn pct_change(a: f64, b: f64) -> Option<f64> {
     (a != 0.0).then(|| (b - a) / a.abs() * 100.0)
+}
+
+/// Largest |pct_change| over the (File 1, File 2) value pairs that differ,
+/// rounded to 0.1. None when none of them has a non-zero reference: a
+/// change from 0 has no percentage (never shown as 0 % or as a huge one).
+pub(crate) fn max_pct_change(pairs: impl Iterator<Item = (f64, f64)>) -> Option<f64> {
+    pairs
+        .filter(|(a, b)| a != b)
+        .filter_map(|(a, b)| pct_change(a, b))
+        .map(f64::abs)
+        .reduce(f64::max)
+        .map(|p| (p * 10.0).round() / 10.0)
 }
 
 #[derive(Serialize)]
@@ -642,14 +657,13 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
                 &[]
             };
 
-            let mut max_pct = 0.0f64;
-            for (&a, &b) in f1_slice.iter().zip(f2_slice.iter()) {
-                let denom = (a as f64).max(1.0);
-                let pct = ((b as f64 - a as f64).abs() / denom) * 100.0;
-                if pct > max_pct {
-                    max_pct = pct;
-                }
-            }
+            // Bytes compared as unsigned 8-bit values, same rule as the maps.
+            let max_pct = max_pct_change(
+                f1_slice
+                    .iter()
+                    .zip(f2_slice)
+                    .map(|(&a, &b)| (f64::from(a), f64::from(b))),
+            );
 
             // A block of the right size is only a "real" map if its surface is smooth.
             let (map_score, map_be, smooth_map) = if is_map {
@@ -666,7 +680,7 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
                 is_map_candidate: is_map,
                 suggested_cols: cols,
                 suggested_rows: rows,
-                max_diff_pct: (max_pct * 10.0).round() / 10.0,
+                max_diff_pct: max_pct,
                 confidence: match (is_map, smooth_map && map_score >= DIFF_DETECTED_SCORE) {
                     (false, _) => "none",
                     (true, true) => "detected",
@@ -779,17 +793,13 @@ fn modified_maps(f1: &[u8], f2: &[u8], map_blocks: &[&DiffBlock]) -> Vec<DiffBlo
             let v = read_u16_at(buf, k, m.big_endian);
             if m.signed { v as i16 as f64 } else { v as f64 }
         };
-        let mut max_pct = 0.0f64;
-        let mut k = m.offset;
-        while k + 1 < end.min(min_len) {
-            if let Some(p) = pct_change(read(f1, k), read(f2, k)) {
-                max_pct = max_pct.max(p.abs());
-            }
-            k += 2;
-        }
+        m.max_diff_pct = max_pct_change(
+            (m.offset..end.min(min_len).saturating_sub(1))
+                .step_by(2)
+                .map(|k| (read(f1, k), read(f2, k))),
+        );
         m.changed_bytes = values_changed + axes_changed;
         m.axes_changed = axes_changed;
-        m.max_diff_pct = (max_pct * 10.0).round() / 10.0;
         m.file2_hex = format_hex_preview(&f2[m.offset.min(f2.len())..end.min(f2.len())], 16);
         out.push(m);
     }
@@ -1220,7 +1230,7 @@ mod tests {
             "changed {}",
             mm.changed_bytes
         );
-        assert!(mm.max_diff_pct > 0.0);
+        assert!(mm.max_diff_pct.is_some_and(|p| p > 0.0));
     }
 
     #[test]
@@ -1271,6 +1281,72 @@ mod tests {
     }
 
     #[test]
+    fn max_percent_has_no_value_from_zero() {
+        // Only changes from 0: no percentage (was 25500 % for 00 -> FF).
+        assert_eq!(max_pct_change([(0.0, 255.0), (0.0, 1.0)].into_iter()), None);
+        // Unchanged pairs are not changes, even from 0.
+        assert_eq!(max_pct_change([(0.0, 0.0), (5.0, 5.0)].into_iter()), None);
+        // A change from 0 does not hide the others.
+        assert_eq!(
+            max_pct_change([(0.0, 255.0), (200.0, 100.0), (10.0, 11.0)].into_iter()),
+            Some(50.0)
+        );
+    }
+
+    #[test]
+    fn diff_block_percent_from_zero_is_none() {
+        let f1 = vec![0u8; 64];
+        let mut f2 = f1.clone();
+        f2[10] = 0xFF;
+        f2[40] = 0x10;
+        let mut f3 = f2.clone();
+        f3[40] = 0x18; // 0x10 -> 0x18: +50 %
+        let s = analyze_buffers(&f1, &f2, false);
+        assert!(s.blocks.iter().all(|b| b.max_diff_pct.is_none()));
+        let s = analyze_buffers(&f2, &f3, false);
+        assert_eq!(s.blocks.len(), 1);
+        assert_eq!(s.blocks[0].max_diff_pct, Some(50.0));
+    }
+
+    #[test]
+    fn map_with_values_only_from_zero_has_no_percent() {
+        // Header map whose changed cell was 0 in File 1: no "max 0 %".
+        let w = |v: u16| v.to_le_bytes();
+        let (cols, rows) = (9usize, 13usize);
+        let mut m = Vec::new();
+        m.extend_from_slice(&w(cols as u16));
+        m.extend_from_slice(&w(rows as u16));
+        for c in 0..cols {
+            m.extend_from_slice(&w((500 + c * 250) as u16));
+        }
+        for r in 0..rows {
+            m.extend_from_slice(&w((20 + r * 10) as u16));
+        }
+        let data = m.len();
+        for r in 0..rows {
+            for c in 0..cols {
+                m.extend_from_slice(&w((r * 30 + c * 20) as u16));
+            }
+        }
+        let mut f1 = vec![0u8; 4096];
+        f1[500..500 + m.len()].copy_from_slice(&m);
+        let (maps, _) = detect_single_file_maps(&f1);
+        assert!(maps.iter().any(|x| x.method == "header"), "header map");
+        // Cell (0, 0) holds 0; set it to 40.
+        let cell = 500 + data;
+        let mut f2 = f1.clone();
+        f2[cell..cell + 2].copy_from_slice(&w(40));
+        let s = analyze_buffers(&f1, &f2, false);
+        let mm = s
+            .map_candidates
+            .iter()
+            .find(|x| x.method == "header")
+            .unwrap();
+        assert_eq!(mm.changed_bytes, 1);
+        assert_eq!(mm.max_diff_pct, None);
+    }
+
+    #[test]
     fn signed_maps_percent_is_read_signed() {
         // Signed header map: one cell -100 -> -50 is a 50 % change (read as
         // u16, 65436 -> 65486 gave ~0.1 %).
@@ -1309,7 +1385,7 @@ mod tests {
             .iter()
             .find(|x| x.method == "header")
             .unwrap();
-        assert_eq!(mm.max_diff_pct, 50.0);
+        assert_eq!(mm.max_diff_pct, Some(50.0));
     }
 
     #[test]

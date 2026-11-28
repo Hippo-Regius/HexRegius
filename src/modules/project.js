@@ -9,11 +9,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { ask, message, open, save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
-import { setStatus } from './utils.js';
+import { isHexRun, setStatus } from './utils.js';
 import { fnv1a32, importBookmarks } from './bookmarks.js';
 import { exportMapDefs, importMapDefs } from './map-defs.js';
 import { renderHexViewport, setCursorOffset } from './hex-view.js';
-import { editZone, writeByte } from './edits.js';
+import { editZone, viewLength, writeByte } from './edits.js';
 import { render2DView } from './view2d.js';
 import { render3DMap } from './view3d.js';
 import { isTableMode, setMapView } from './map-table.js';
@@ -75,7 +75,7 @@ function buildProject() {
     mapDefs: exportMapDefs(),
     bookmarks: state.bookmarks.map((b) => ({ offset: b.offset, label: b.label })),
     edits: editRuns(),
-    a2l: a2lSource(),
+    a2l: a2lSource(true),
     view: {
       cursor: state.cursorOffset,
       view3d: { ...state.view3d },
@@ -121,10 +121,10 @@ function parseProject(text) {
 }
 
 /** Writes the saved edit runs (one undo step). Returns the number of bytes written. */
-function applyEditRuns(runs) {
+export function applyEditRuns(runs) {
   const len = state.activeBytes.length;
   const valid = (Array.isArray(runs) ? runs : []).filter(
-    (r) => Number.isInteger(r?.offset) && r.offset >= 0 && r.offset < len && typeof r.hex === 'string' && /^([0-9a-f]{2})*$/i.test(r.hex)
+    (r) => Number.isInteger(r?.offset) && r.offset >= 0 && r.offset < len && isHexRun(r.hex)
   );
   if (!valid.length) return 0;
   let lo = Infinity;
@@ -148,9 +148,12 @@ function restoreView(v) {
   if (fmtEl && [...fmtEl.options].some((o) => o.value === v.format)) fmtEl.value = v.format;
   const colsEl = document.getElementById('cols-input');
   if (colsEl && v.cols) colsEl.value = String(v.cols);
-  const size = state.activeBytes.length;
-  if (v.view3d && Number.isInteger(v.view3d.offset) && v.view3d.offset < size) state.view3d = { ...state.view3d, ...v.view3d };
-  if (Number.isInteger(v.cursor) && v.cursor < size) setCursorOffset(v.cursor, true);
+  // The cursor can be past the end of File 2 when File 1 is longer (see viewLength).
+  const size = viewLength();
+  if (v.view3d && Number.isInteger(v.view3d.offset) && v.view3d.offset >= 0 && v.view3d.offset < size) {
+    state.view3d = { ...state.view3d, ...v.view3d };
+  }
+  if (Number.isInteger(v.cursor) && v.cursor >= 0 && v.cursor < size) setCursorOffset(v.cursor, true);
   if (v.mapView === 'table' || v.mapView === '3d') setMapView(v.mapView);
   render3DMap();
 }
@@ -185,7 +188,6 @@ export async function openProject(path = null) {
 
     importMapDefs(p.mapDefs);
     importBookmarks(p.bookmarks);
-    if (p.a2l?.path) await importA2l(p.a2l.path, Number.isFinite(p.a2l.base) ? p.a2l.base : null, true);
 
     let edited = 0;
     const runs = Array.isArray(p.edits) ? p.edits : [];
@@ -198,6 +200,11 @@ export async function openProject(path = null) {
         ));
       if (apply) edited = applyEditRuns(runs);
     }
+
+    // The A2L is placed in the buffer as it was when the project was saved
+    // (edits included: point counts are read from the dump), with the base
+    // that was in use: its maps come back at the same offsets and sizes.
+    if (p.a2l?.path) await importA2l(p.a2l.path, Number.isFinite(p.a2l.base) ? p.a2l.base : null, true);
 
     restoreView(p.view);
     renderHexViewport();

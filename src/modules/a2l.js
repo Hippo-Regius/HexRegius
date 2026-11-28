@@ -73,9 +73,15 @@ export function a2lDefAt(offset) {
   return d;
 }
 
-/** A2L path and base of the loaded file (for projects), or null. */
-export function a2lSource() {
-  return a2l ? { path: a2l.path, base: a2l.baseDetected ? null : a2l.base } : null;
+/**
+ * A2L path and base of the loaded file, or null. `resolved`: the base in
+ * use even when it was detected (projects: the maps must come back at the
+ * same offsets, whatever a new detection would pick). Otherwise a detected
+ * base is not kept (remembered per file: detected again on each opening).
+ */
+export function a2lSource(resolved = false) {
+  if (!a2l) return null;
+  return { path: a2l.path, base: resolved || !a2l.baseDetected ? a2l.base : null };
 }
 
 // ---------------------------------------------------------------------------

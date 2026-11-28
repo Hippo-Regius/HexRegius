@@ -3,6 +3,7 @@
 import { state } from './state.js';
 import { escapeHtml, fmtHex, setStatus } from './utils.js';
 import { setCursorOffset } from './hex-view.js';
+import { viewLength } from './edits.js';
 
 // --- Bookmarks saved per file (app local storage) ----------------------------
 // Each list is saved under two keys: the File 1 path (keeps the bookmarks
@@ -30,6 +31,19 @@ function bookmarkKeysFor(path, bytes) {
   return fileStorageKeys(BOOKMARK_PREFIX, path, bytes);
 }
 
+/**
+ * Bookmarks inside what the cursor can reach (viewLength: the longer file
+ * when comparing), the same limit when they are loaded, imported or added:
+ * a bookmark placed past the end of File 2 must not vanish on reload.
+ */
+function validBookmarks(list) {
+  const size = viewLength();
+  return list
+    .filter((b) => Number.isInteger(b?.offset) && b.offset >= 0 && b.offset < size)
+    .map((b) => ({ offset: b.offset, label: String(b.label ?? '').slice(0, 200) }))
+    .sort((a, b) => a.offset - b.offset);
+}
+
 export function loadBookmarksForFile(path, bytes) {
   state.bookmarkKeys = bookmarkKeysFor(path, bytes);
   state.bookmarks = [];
@@ -39,9 +53,7 @@ export function loadBookmarksForFile(path, bytes) {
       if (!raw) continue;
       const list = JSON.parse(raw)?.bookmarks;
       if (Array.isArray(list)) {
-        state.bookmarks = list
-          .filter((b) => Number.isInteger(b?.offset) && b.offset >= 0 && b.offset < bytes.length)
-          .map((b) => ({ offset: b.offset, label: String(b.label ?? '').slice(0, 200) }));
+        state.bookmarks = validBookmarks(list);
         break;
       }
     }
@@ -138,11 +150,7 @@ document.getElementById('bookmark-label-input')?.addEventListener('keydown', (e)
 /** Replaces the bookmarks of the loaded file (project opened, see project.js). */
 export function importBookmarks(list) {
   if (!Array.isArray(list)) return;
-  const size = state.activeBytes.length;
-  state.bookmarks = list
-    .filter((b) => Number.isInteger(b?.offset) && b.offset >= 0 && b.offset < size)
-    .map((b) => ({ offset: b.offset, label: String(b.label ?? '').slice(0, 200) }))
-    .sort((a, b) => a.offset - b.offset);
+  state.bookmarks = validBookmarks(list);
   saveBookmarks();
   renderBookmarks();
 }

@@ -146,7 +146,7 @@ export function renderMapCards() {
           <span class="map-kind ${kind}" title="${mapTooltip(m, score)}">
             ${def ? `<span class="map-name">${escapeHtml(defTitle(def))}</span>` : `${escapeHtml(kindLabel)}${score ? ` · ${score}` : ''}`}
           </span>
-          <span>${compare && m.changed_bytes ? `<span class="pink" title="Bytes changed between File 1 and File 2${m.axes_changed ? ` (${m.axes_changed} in the header / axes: breakpoints changed)` : ''}${m.max_diff_pct ? ` — max ${m.max_diff_pct}%` : ''}">Δ ${m.changed_bytes} B${m.axes_changed ? ' · axes' : ''}</span> · ` : ''}${m.length} B</span>
+          <span>${compare && m.changed_bytes ? `<span class="pink" title="Bytes changed between File 1 and File 2${m.axes_changed ? ` (${m.axes_changed} in the header / axes: breakpoints changed)` : ''}${m.max_diff_pct != null ? ` — max ${m.max_diff_pct}%` : m.changed_bytes > (m.axes_changed || 0) ? ' — no % (values changed from 0)' : ''}">Δ ${m.changed_bytes} B${m.axes_changed ? ' · axes' : ''}</span> · ` : ''}${m.length} B</span>
         </div>
       </div>`;
     })
@@ -191,6 +191,7 @@ function mapTooltip(m, score) {
   const lines = [METHOD_LABEL[m.method] || ''];
   if (score) lines.push(`Surface smoothness: ${score}`);
   if (m.big_endian) lines.push('Byte order: HiLo');
+  if (m.signed) lines.push('Values: signed 16-bit');
   return escapeHtml(lines.filter(Boolean).join('\n'));
 }
 

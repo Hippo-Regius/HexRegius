@@ -253,7 +253,7 @@ fn header_map_at(buf: &[u8], off: usize) -> Option<Found> {
                 is_map_candidate: true,
                 suggested_cols: width,
                 suggested_rows: n / width,
-                max_diff_pct: q.score(),
+                max_diff_pct: None,
                 confidence: "detected",
                 map_score: q.score(),
                 method: "header",
@@ -377,7 +377,7 @@ fn blind_map_at(buf: &[u8], le: &[u16], be: &[u16], off: usize, free_end: usize)
             is_map_candidate: true,
             suggested_cols: cols,
             suggested_rows: rows,
-            max_diff_pct: q.score(),
+            max_diff_pct: None,
             confidence: if q.is_excellent() {
                 "detected"
             } else {

@@ -224,16 +224,16 @@ async fn export_comparison_report(
         "Modified maps: {}\n\n",
         summary.map_candidates.len()
     ));
-    out.push_str("Offset      Size     File 1 -> File 2   (max diff %)\n");
+    out.push_str("Offset      Size     File 1 -> File 2   (max diff %; \"no %\": from 0)\n");
     out.push_str("--------------------------------------------------------------\n");
     for b in &summary.blocks {
         out.push_str(&format!(
-            "0x{:06X}  {:>7}  {}  ->  {}  ({:.1} %){}\n",
+            "0x{:06X}  {:>7}  {}  ->  {}  ({}){}\n",
             b.offset,
             b.length,
             b.file1_hex,
             b.file2_hex,
-            b.max_diff_pct,
+            pct_text(b.max_diff_pct),
             if b.is_map_candidate {
                 format!("  [map {}x{}]", b.suggested_rows, b.suggested_cols)
             } else {
@@ -251,6 +251,15 @@ async fn export_comparison_report(
 
     std::fs::write(&output_path, out)
         .map_err(|e| format!("Cannot export report to {}: {}", output_path, e))
+}
+
+/// Max change of a block in the report. None: no percentage exists (the
+/// changed bytes start from 0, or are past the end of one file).
+fn pct_text(pct: Option<f64>) -> String {
+    match pct {
+        Some(p) => format!("{:.1} %", p),
+        None => "no %".to_string(),
+    }
 }
 
 /// Decodes a percent-encoded UTF-8 string (encodeURIComponent on the JS side:

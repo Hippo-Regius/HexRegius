@@ -54,7 +54,7 @@ export function render2DMinimap() {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, w, h);
 
-  const totalLen = state.activeBytes.length;
+  const totalLen = viewLength();
   if (!totalLen) return;
 
   ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
@@ -95,7 +95,7 @@ document.getElementById('map2d-minimap-canvas')?.addEventListener('mousedown', (
   if (!state.activeBytes.length) return;
   const rect = e.target.getBoundingClientRect();
   const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-  state.view2d.startOffset = Math.floor(ratio * state.activeBytes.length);
+  state.view2d.startOffset = Math.floor(ratio * viewLength());
   render2DView();
   render2DMinimap();
 });
@@ -124,7 +124,7 @@ export function render2DView() {
 
   const step = get2DStepBytes();
   const sampleCount = get2DVisibleSampleCount(w);
-  const start = Math.max(0, Math.min(state.activeBytes.length - step, state.view2d.startOffset));
+  const start = Math.max(0, Math.min(viewLength() - step, state.view2d.startOffset));
   state.view2d.startOffset = start;
 
   const navInput = document.getElementById('nav2d-offset');
@@ -139,7 +139,7 @@ export function render2DView() {
 
   for (let i = 0; i < sampleCount; i++) {
     const off = start + i * step;
-    if (off >= state.activeBytes.length) break;
+    if (off >= viewLength()) break;
     const v1 = readSampleValue(state.baseBytes, off, state.view2d.width, state.view2d.endian);
     const v2 = readSampleValue(state.activeBytes, off, state.view2d.width, state.view2d.endian);
     pts1.push({ off, val: v1 });
@@ -252,14 +252,14 @@ document.getElementById('map2d-canvas')?.addEventListener('mousemove', (e) => {
   const ptsCount = state.view2d.lastPtsCount || get2DVisibleSampleCount(canvas.width);
   const idx = Math.round(ratio * Math.max(0, ptsCount - 1));
   const off = state.view2d.startOffset + idx * step;
-  if (off >= state.activeBytes.length) return;
+  if (off >= viewLength()) return;
 
   const v1 = readSampleValue(state.baseBytes, off, state.view2d.width, state.view2d.endian);
   const v2 = readSampleValue(state.activeBytes, off, state.view2d.width, state.view2d.endian);
   document.getElementById('info-2d-offset').textContent = fmtHex(off);
   document.getElementById('info-2d-f1').textContent = v1 !== null ? String(v1) : '—';
   document.getElementById('info-2d-f2').textContent = v2 !== null ? String(v2) : '—';
-  document.getElementById('info-2d-delta').textContent = v1 !== null && v2 !== null ? String(v2 - v1) : '0';
+  document.getElementById('info-2d-delta').textContent = v1 !== null && v2 !== null ? String(v2 - v1) : '—';
 });
 
 /** Offset (byte) under the mouse in the 2D curve. */
@@ -318,7 +318,7 @@ function on2DWheel(e) {
     const step = get2DStepBytes();
     const visible = (state.view2d.lastPtsCount || 64) * step;
     const notch = Math.max(step, Math.floor(visible / 8 / step) * step) * (e.shiftKey ? 8 : 1);
-    const max = Math.max(0, state.activeBytes.length - step);
+    const max = Math.max(0, viewLength() - step);
     const next = state.view2d.startOffset + Math.sign(delta) * notch;
     state.view2d.startOffset = Math.max(0, Math.min(max, next));
   }
