@@ -6,6 +6,7 @@
     <title>HexRegius — By AAE PERFORMANCE</title>
     <link rel="icon" type="image/png" href="./assets/logo-mark.png" />
     <link rel="stylesheet" href="./styles.css" />
+    <script src="/theme-boot.js"></script>
   </head>
   <body class="no-file">
     <div class="app-shell">
@@ -55,6 +56,10 @@
             <span class="ecu-seg ecu-seg-sw"><em>SW</em><strong id="kpi-ecu-sw" class="amber">—</strong></span>
           </span>
 
+          <button type="button" id="btn-theme" class="btn btn-ghost btn-icon theme-btn" aria-label="Light or dark theme">
+            <i data-lucide="sun" class="theme-ico-dark"></i>
+            <i data-lucide="moon" class="theme-ico-light"></i>
+          </button>
           <button type="button" id="btn-project" class="btn btn-ghost" title="Save the work (definitions, bookmarks, unsaved edits) as a project, or open one">
             <i data-lucide="briefcase"></i>
             <span>Project</span>

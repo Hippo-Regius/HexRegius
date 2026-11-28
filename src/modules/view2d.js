@@ -6,6 +6,7 @@ import { ensurePaneVisible } from './layout.js';
 import { selRange, setCursorOffset } from './hex-view.js';
 import { isDiffAt, viewLength } from './edits.js';
 import { follow3DToDiff } from './view3d.js';
+import { themeColor, themeRgba } from './theme.js';
 
 export function readSampleValue(buf, offset, width, endian) {
   if (!buf || offset < 0 || offset >= buf.length) return null;
@@ -57,24 +58,23 @@ export function render2DMinimap() {
   const totalLen = viewLength();
   if (!totalLen) return;
 
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
   for (const m of state.maps) {
     const x = (m.offset / totalLen) * w;
     const mw = Math.max(2, (m.length / totalLen) * w);
     // Potential maps drawn more discreetly than detected maps.
-    ctx.fillStyle = m.confidence === 'potential' ? 'rgba(251, 191, 36, 0.22)' : 'rgba(56, 189, 248, 0.45)';
+    ctx.fillStyle = m.confidence === 'potential' ? themeRgba('amber-rgb', 0.25) : themeRgba('f1-rgb', 0.45);
     ctx.fillRect(x, 2, mw, h - 4);
   }
 
   if (!state.isSingleMode && state.blocksTotal > state.blocks.length && state.diffBins.length) {
     // Only the first blocks were sent: the exact density map shows them all.
-    ctx.fillStyle = 'rgba(244, 63, 94, 0.65)';
+    ctx.fillStyle = themeRgba('f2-rgb', 0.75);
     const bw = w / state.diffBins.length;
     state.diffBins.forEach((v, k) => {
       if (v) ctx.fillRect(k * bw, h - 8, Math.max(2, bw), 6);
     });
   } else if (!state.isSingleMode && state.blocks.length) {
-    ctx.fillStyle = 'rgba(244, 63, 94, 0.65)';
+    ctx.fillStyle = themeRgba('f2-rgb', 0.75);
     for (const b of state.blocks) {
       const x = (b.offset / totalLen) * w;
       const bw = Math.max(2, (b.length / totalLen) * w);
@@ -86,7 +86,7 @@ export function render2DMinimap() {
   const visBytes = get2DVisibleSampleCount(mainCanvas?.width || 600) * get2DStepBytes();
   const vx = (state.view2d.startOffset / totalLen) * w;
   const vw = Math.max(6, Math.min(w - vx, (visBytes / totalLen) * w));
-  ctx.strokeStyle = '#fbbf24';
+  ctx.strokeStyle = themeColor('accent');
   ctx.lineWidth = 1.5;
   ctx.strokeRect(vx, 1, vw, h - 2);
 }
@@ -171,7 +171,7 @@ export function render2DView() {
     if (maxV <= minV) maxV = minV + 1;
   }
 
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+  ctx.strokeStyle = themeRgba('line-rgb', 0.08);
   ctx.lineWidth = 1;
   for (let g = 1; g < 4; g++) {
     const gy = (h / 4) * g;
@@ -186,7 +186,22 @@ export function render2DView() {
   const toY = (v) => padY + plotH - ((v - minV) / (maxV - minV)) * plotH;
   const toX = (i) => (pts2.length > 1 ? (i / (pts2.length - 1)) * w : 0);
 
-  // Shared selection (Hex / 2D / 3D): violet band under the curves.
+  // Compare: a green band where File 2 is higher than File 1, red where lower.
+  if (!state.isSingleMode && pts1.length && pts2.length > 0) {
+    const up = themeRgba('up-rgb', 0.14);
+    const down = themeRgba('down-rgb', 0.14);
+    const half = pts2.length > 1 ? w / (pts2.length - 1) / 2 : w / 2;
+    for (let i = 0; i < pts2.length; i++) {
+      const a = pts1[i]?.val;
+      const b = pts2[i].val;
+      if (a == null || b == null || a === b) continue;
+      ctx.fillStyle = b > a ? up : down;
+      const x = toX(i);
+      ctx.fillRect(x - half, 0, half * 2, h);
+    }
+  }
+
+  // Shared selection (Hex / 2D / 3D): accent band under the curves.
   const sel = selRange();
   if (sel && pts2.length) {
     const a = Math.max(sel[0], start);
@@ -194,16 +209,16 @@ export function render2DView() {
     if (a <= b) {
       const x1 = toX(Math.floor((a - start) / step));
       const x2 = toX(Math.floor((b - start) / step));
-      ctx.fillStyle = 'rgba(139, 92, 246, 0.2)';
+      ctx.fillStyle = themeRgba('accent-rgb', 0.16);
       ctx.fillRect(x1 - 2, 0, Math.max(4, x2 - x1 + 4), h);
-      ctx.strokeStyle = 'rgba(167, 139, 250, 0.75)';
+      ctx.strokeStyle = themeRgba('accent-rgb', 0.7);
       ctx.lineWidth = 1;
       ctx.strokeRect(x1 - 2, 0.5, Math.max(4, x2 - x1 + 4), h - 1);
     }
   }
 
   if (!state.isSingleMode && (state.view2d.curve === 'file1' || state.view2d.curve === 'both')) {
-    ctx.strokeStyle = '#38bdf8';
+    ctx.strokeStyle = themeColor('f1');
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     pts1.forEach((p, i) => {
@@ -217,7 +232,7 @@ export function render2DView() {
   }
 
   if (state.isSingleMode || state.view2d.curve === 'file2' || state.view2d.curve === 'both') {
-    ctx.strokeStyle = state.isSingleMode ? '#38bdf8' : '#f472b6';
+    ctx.strokeStyle = state.isSingleMode ? themeColor('f1') : themeColor('f2');
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     pts2.forEach((p, i) => {
@@ -233,7 +248,7 @@ export function render2DView() {
   if (state.cursorOffset >= start && state.cursorOffset <= start + pts2.length * step) {
     const idx = Math.floor((state.cursorOffset - start) / step);
     const cx = toX(idx);
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+    ctx.strokeStyle = themeColor('accent');
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(cx, 0);
@@ -502,6 +517,11 @@ document.getElementById('nav2d-offset')?.addEventListener('change', applyNav2DOf
 document.getElementById('btn-sync-cursor-to-2d')?.addEventListener('click', () => {
   ensurePaneVisible('pane-2d');
   state.view2d.startOffset = Math.max(0, state.cursorOffset - 64);
+  render2DView();
+  render2DMinimap();
+});
+
+window.addEventListener('themechange', () => {
   render2DView();
   render2DMinimap();
 });

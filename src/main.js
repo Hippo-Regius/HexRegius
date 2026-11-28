@@ -17,8 +17,11 @@
 //   context-menu.js right-click menu
 //   project.js      projects (.hxr): files, definitions, bookmarks, unsaved edits
 //   a2l.js          A2L (ASAP2 / DAMOS) import: map names, scalings, axes
+//   theme.js        light / dark theme (button in the top bar; public/theme-boot.js
+//                   applies the saved theme before the first paint)
 
 import './modules/icons.js';
+import './modules/theme.js';
 import './modules/session.js';
 import './modules/window-controls.js';
 import { rebuildFluidSplit } from './modules/layout.js';

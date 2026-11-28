@@ -216,6 +216,9 @@ export function renderHexViewport() {
         const isCursor = off === state.cursorOffset;
         const isEdited = isEditedAt(off);
         const isDiff = (has1 && has2 && b1 !== b2) || (has1 !== has2);
+        // File 2 byte higher (green) or lower (red) than File 1; a byte that
+        // exists in one file only has no direction.
+        const dir = has1 && has2 && b1 !== b2 ? (b2 > b1 ? ' diff-up' : ' diff-down') : '';
 
         // --- File 1 (left - blue) ---
         if (!has1) {
@@ -252,7 +255,7 @@ export function renderHexViewport() {
           const hex2 = b2.toString(16).toUpperCase().padStart(2, '0');
           let cls2 = 'hb f2-byte';
           if (isEdited) cls2 += ' edited';
-          else if (isDiff) cls2 += ' diff-f2';
+          else if (isDiff) cls2 += ' diff-f2' + dir;
           if (inSel(off) && state.copySource !== 'f1') cls2 += ' sel';
           if (isCursor && state.cursorPane === 'hex') {
             cls2 += ' cursor';
@@ -264,7 +267,7 @@ export function renderHexViewport() {
 
           let aCls2 = 'ascii-cell';
           if (isEdited) aCls2 += ' edited';
-          else if (isDiff) aCls2 += ' diff-f2';
+          else if (isDiff) aCls2 += ' diff-f2' + dir;
           if (inSel(off) && state.copySource !== 'f1') aCls2 += ' sel';
           if (isCursor) {
             aCls2 += state.cursorPane === 'ascii' ? ' cursor' : ' cursor-mirror';

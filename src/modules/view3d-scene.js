@@ -12,6 +12,7 @@ import { readSampleValue } from './view2d.js';
 import { FLOAT_DISPLAY, axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys } from './map-defs.js';
 import { zoneAxes, zoneSigned } from './map-table.js';
 import { a2lEntryAt } from './a2l.js';
+import { themeColor } from './theme.js';
 
 const EMPTY_HINT = 'Pick a map in the Maps panel or click "Cursor".';
 
@@ -22,6 +23,7 @@ let cell3d = null;
 let hover3dRaf = null;
 let hover3dEvent = null;
 let raf3dId = null;
+let grid3d = null;
 const raycaster3d = new THREE.Raycaster();
 const ndc3d = new THREE.Vector2();
 
@@ -108,7 +110,7 @@ export function clear3DGroup() {
 }
 
 function makeTextSprite(text, opts = {}) {
-  const color = opts.color || '#cbd5e1';
+  const color = opts.color || themeColor('text-muted');
   const size = opts.size || 0.7;
   const font = 'bold 40px Consolas, "Cascadia Code", monospace';
   const cv = document.createElement('canvas');
@@ -123,7 +125,7 @@ function makeTextSprite(text, opts = {}) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineWidth = 6;
-  ctx.strokeStyle = 'rgba(7, 11, 17, 0.9)';
+  ctx.strokeStyle = themeColor('panel');
   ctx.strokeText(text, w / 2, h / 2);
   ctx.fillStyle = color;
   ctx.fillText(text, w / 2, h / 2);
@@ -243,23 +245,23 @@ function addAxes3D(d) {
   for (const c of colTicks) {
     const x = c * cell - W / 2;
     seg.push(x, 0, zFront, x, 0, zFront + 0.3);
-    const s = makeTextSprite(colLabel(c), { color: '#38bdf8', size: 0.62 });
+    const s = makeTextSprite(colLabel(c), { color: themeColor('f1'), size: 0.62 });
     s.position.set(x, 0, zFront + 0.95);
     group3d.add(s);
   }
   for (const r of rowTicks) {
     const z = r * cell - D / 2;
     seg.push(x0, 0, z, x0 - 0.3, 0, z);
-    const s = makeTextSprite(rowLabel(r), { color: '#fbbf24', size: 0.62 });
+    const s = makeTextSprite(rowLabel(r), { color: themeColor('amber'), size: 0.62 });
     s.center.set(1, 0.5); // right-aligned: long breakpoints stay off the surface
     s.position.set(x0 - 0.45, 0, z);
     group3d.add(s);
   }
 
-  const colTitle = makeTextSprite(axes?.col ? axisLabel(def3d?.x, 'X') : 'COL', { color: '#38bdf8', size: 0.7 });
+  const colTitle = makeTextSprite(axes?.col ? axisLabel(def3d?.x, 'X') : 'COL', { color: themeColor('f1'), size: 0.7 });
   colTitle.position.set(W / 2 + 1.8, 0, zFront + 0.95);
   group3d.add(colTitle);
-  const rowTitle = makeTextSprite(axes?.row ? axisLabel(def3d?.y, 'Y') : 'ROW', { color: '#fbbf24', size: 0.7 });
+  const rowTitle = makeTextSprite(axes?.row ? axisLabel(def3d?.y, 'Y') : 'ROW', { color: themeColor('amber'), size: 0.7 });
   rowTitle.position.set(x0 - 0.95, 0, D / 2 + 1.5);
   group3d.add(rowTitle);
 
@@ -268,7 +270,7 @@ function addAxes3D(d) {
     const y = frac * H;
     seg.push(x0, y, zBack, x0 + 0.3, y, zBack);
     const s = makeTextSprite(fmt3DValue(minZ + frac * (maxZ - minZ), zMode), {
-      color: '#e2e8f0',
+      color: themeColor('text'),
       size: 0.62,
     });
     s.position.set(x0 - 1.5, y, zBack);
@@ -286,7 +288,7 @@ function addAxes3D(d) {
     const plane = new THREE.Mesh(
       new THREE.PlaneGeometry(W, D),
       new THREE.MeshBasicMaterial({
-        color: 0xffffff,
+        color: themeColor('text'),
         transparent: true,
         opacity: 0.07,
         side: THREE.DoubleSide,
@@ -296,7 +298,7 @@ function addAxes3D(d) {
     plane.rotation.x = -Math.PI / 2;
     plane.position.y = y0;
     group3d.add(plane);
-    const zl = makeTextSprite('0', { color: '#ffffff', size: 0.7 });
+    const zl = makeTextSprite('0', { color: themeColor('text'), size: 0.7 });
     zl.position.set(x0 - 1.5, y0, zBack + 1.2);
     group3d.add(zl);
   }
@@ -345,7 +347,7 @@ export function updateSelection3D() {
     if (pts.length) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-      const p = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xa78bfa, size: 11, sizeAttenuation: false, depthTest: false }));
+      const p = new THREE.Points(g, new THREE.PointsMaterial({ color: themeColor('accent'), size: 11, sizeAttenuation: false, depthTest: false }));
       p.renderOrder = 11;
       obj.add(p);
     }
@@ -354,7 +356,7 @@ export function updateSelection3D() {
   if (ci >= 0 && ci < rows * cols) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos(ci, 0.35), 3));
-    const p = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x22d3ee, size: 14, sizeAttenuation: false, depthTest: false }));
+    const p = new THREE.Points(g, new THREE.PointsMaterial({ color: themeColor('accent'), size: 14, sizeAttenuation: false, depthTest: false }));
     p.renderOrder = 12;
     obj.add(p);
   }
@@ -452,6 +454,23 @@ function showTooltip3D(pick, clientX, clientY) {
   }
 }
 
+function makeGrid3D() {
+  const grid = new THREE.GridHelper(40, 40, themeColor('border-strong'), themeColor('border'));
+  grid.position.y = -0.02;
+  return grid;
+}
+
+window.addEventListener('themechange', () => {
+  if (!scene3d) return;
+  if (grid3d) {
+    scene3d.remove(grid3d);
+    disposeObject3D(grid3d);
+  }
+  grid3d = makeGrid3D();
+  scene3d.add(grid3d);
+  draw3DMap();
+});
+
 function init3DScene() {
   const canvas = document.getElementById('map3d-canvas');
   if (!canvas || renderer3d) {
@@ -480,9 +499,8 @@ function init3DScene() {
   dir2.position.set(-15, 12, -10);
   scene3d.add(dir2);
 
-  const grid = new THREE.GridHelper(40, 40, 0x1e293b, 0x131c2e);
-  grid.position.y = -0.02;
-  scene3d.add(grid);
+  grid3d = makeGrid3D();
+  scene3d.add(grid3d);
 
   group3d = new THREE.Group();
   scene3d.add(group3d);
@@ -724,7 +742,7 @@ export function draw3DMap() {
     const ghost = new THREE.Mesh(
       ghostGeom,
       new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
+        color: themeColor('f1'),
         transparent: true,
         opacity: 0.16,
         side: THREE.DoubleSide,
@@ -739,7 +757,7 @@ export function draw3DMap() {
     group3d.add(ghost);
     // File 1 grid slightly BELOW its surface: hidden by File 2 when the values
     // are equal, visible only where File 1 is higher.
-    const ghostWire = buildGridLines(zGhost, rows, cols, cell, W, D, minZ, maxZ, H, -0.02, 0x38bdf8, 0.8);
+    const ghostWire = buildGridLines(zGhost, rows, cols, cell, W, D, minZ, maxZ, H, -0.02, themeColor('f1'), 0.8);
     ghostWire.renderOrder = 3;
     group3d.add(ghostWire);
   }
@@ -774,7 +792,7 @@ export function draw3DMap() {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const i = r * cols + c;
-        const s = makeTextSprite(fmt3DValue(z[i], zMode), { color: '#f8fafc', size: 0.5 });
+        const s = makeTextSprite(fmt3DValue(z[i], zMode), { color: themeColor('text'), size: 0.5 });
         s.position.set(c * cell - W / 2, ((z[i] - minZ) / span) * H + 0.6, r * cell - D / 2);
         group3d.add(s);
       }
