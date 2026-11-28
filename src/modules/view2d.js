@@ -3,7 +3,7 @@
 import { state } from './state.js';
 import { fmtHex, setStatus } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
-import { selRange, setCursorOffset } from './hex-view.js';
+import { renderHexViewport, selRange, setCursorOffset } from './hex-view.js';
 import { isDiffAt, viewLength } from './edits.js';
 import { follow3DToDiff } from './view3d.js';
 import { themeColor, themeRgba } from './theme.js';
@@ -368,6 +368,7 @@ document.querySelectorAll('#width-2d-group .seg-btn').forEach((btn) => {
     btn.classList.add('active');
     state.view2d.width = btn.dataset.width;
     render2DView();
+    renderHexViewport();
   });
 });
 
@@ -377,6 +378,7 @@ document.querySelectorAll('#endian-2d-group .seg-btn').forEach((btn) => {
     btn.classList.add('active');
     state.view2d.endian = btn.dataset.endian;
     render2DView();
+    renderHexViewport();
   });
 });
 

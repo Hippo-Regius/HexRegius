@@ -4,7 +4,27 @@ import { BYTES_PER_ROW, HEX_ROW_HEIGHT, state } from './state.js';
 import { fmtHex } from './utils.js';
 import { applyByteEdit, isEditedAt, viewLength } from './edits.js';
 import { armClipboardFallback } from './clipboard.js';
-import { render2DView } from './view2d.js';
+import { readSampleValue, render2DView } from './view2d.js';
+
+const VALUE_BYTES = { '8-bit': 1, '16-bit': 2, '32-bit': 4, float: 4 };
+
+/**
+ * Direction of a difference at `off`, for the value that contains it in the
+ * format of the 2D view (8 / 16 / 32-bit, float, byte order): ' diff-up'
+ * when File 2 is higher, ' diff-down' when lower. Judged on the whole value,
+ * not the byte: 0x0BFF -> 0x0C02 is a rise although its low byte drops.
+ * Values are aligned on their size from the start of the file.
+ */
+function diffDirection(off, b1, b2) {
+  const { width, endian } = state.view2d;
+  const size = VALUE_BYTES[width] || 1;
+  const start = off - (off % size);
+  const v1 = readSampleValue(state.baseBytes, start, width, endian);
+  const v2 = readSampleValue(state.activeBytes, start, width, endian);
+  if (v1 !== null && v2 !== null && v1 !== v2) return v2 > v1 ? ' diff-up' : ' diff-down';
+  // Value unreadable (end of a file, float NaN): fall back to the byte.
+  return b2 > b1 ? ' diff-up' : ' diff-down';
+}
 
 // --- Offset display base (Hex / Dec selector in the toolbar) ---
 /** Row address in the left column. */
@@ -216,9 +236,9 @@ export function renderHexViewport() {
         const isCursor = off === state.cursorOffset;
         const isEdited = isEditedAt(off);
         const isDiff = (has1 && has2 && b1 !== b2) || (has1 !== has2);
-        // File 2 byte higher (green) or lower (red) than File 1; a byte that
-        // exists in one file only has no direction.
-        const dir = has1 && has2 && b1 !== b2 ? (b2 > b1 ? ' diff-up' : ' diff-down') : '';
+        // File 2 value higher (green) or lower (red) than File 1; a byte
+        // that exists in one file only has no direction.
+        const dir = has1 && has2 && b1 !== b2 ? diffDirection(off, b1, b2) : '';
 
         // --- File 1 (left - blue) ---
         if (!has1) {

@@ -3,7 +3,8 @@
    Rounded panels on a plain background. Every color is a token below:
    :root holds the dark theme, [data-theme='light'] the light one (theme.js
    switches it). Fixed meanings: File 1 = blue, File 2 = pink, higher in F2 =
-   green, lower = red, unsaved edit = amber.
+   green, lower = red, unsaved edit = amber. The accent and the only gradient
+   (main button, active view tab) come from the logo: violet -> blue -> cyan.
 
    WARNING: the hex editor geometry (24 px rows, 19 px / 9 px cells) is used
    by the virtualized scrolling (HEX_ROW_HEIGHT in state.js) and by the
@@ -30,9 +31,13 @@
   --text-muted: #9aa3af;
   --text-faint: #6b7480;
 
-  --accent: #7aa7ff;
-  --accent-rgb: 122, 167, 255;
+  /* Accent and gradient: the colors of the logo (violet -> blue -> cyan).
+     The gradient is kept for the main button and the active view tab. */
+  --accent: #8b93fb;
+  --accent-rgb: 139, 147, 251;
   --on-accent: #0f1318;
+  --brand-grad: linear-gradient(90deg, #8b5cf6 0%, #5b8def 55%, #22d3ee 100%);
+  --on-grad: #0b1020;
   --ink-btn: #e8ecf1;
   --on-ink-btn: #0f1318;
 
@@ -107,9 +112,11 @@
   --text-muted: #5f6670;
   --text-faint: #80858c;
 
-  --accent: #1d4ed8;
-  --accent-rgb: 29, 78, 216;
+  --accent: #5b4fd9;
+  --accent-rgb: 91, 79, 217;
   --on-accent: #ffffff;
+  --brand-grad: linear-gradient(90deg, #7c3aed 0%, #4361d8 55%, #0e7490 100%);
+  --on-grad: #ffffff;
   --ink-btn: #1c1f24;
   --on-ink-btn: #ffffff;
 
@@ -253,11 +260,11 @@ select {
 }
 
 .btn-gradient {
-  background: var(--ink-btn);
-  color: var(--on-ink-btn);
+  background: var(--brand-grad);
+  color: var(--on-grad);
 }
 .btn-gradient:hover:not(:disabled) {
-  filter: brightness(1.12);
+  filter: brightness(1.08);
 }
 .btn-soft:hover:not(:disabled) {
   background: var(--surface-hover);
@@ -1651,8 +1658,8 @@ body.no-file .topbar-right {
   color: var(--text);
 }
 .view-tab.active {
-  background: var(--grad);
-  color: var(--on-accent);
+  background: var(--brand-grad);
+  color: var(--on-grad);
   box-shadow: var(--shadow);
 }
 .view-tab.also-shown {
@@ -2055,6 +2062,15 @@ body.no-file .topbar-right {
 .ascii-cell.diff-f2.diff-down {
   background: var(--hex-down-bg);
   color: var(--hex-down-ink);
+}
+
+/* The selection stays visible over a difference */
+.hb.diff-f2.sel,
+.ascii-cell.diff-f2.sel,
+.hb.diff-f1.sel,
+.ascii-cell.diff-f1.sel {
+  background: var(--sel-bg);
+  color: var(--sel-ink);
 }
 
 /* Unsaved edits = amber */
