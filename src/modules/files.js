@@ -5,7 +5,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { fmtBytes, normalizeBlock, normalizeMaps, setStatus } from './utils.js';
 import { confirmDiscardEdits, pushBufferToRust } from './session.js';
-import { openSidePanel } from './layout.js';
+import { openSidePanel, showView } from './layout.js';
 import { renderEcuInfo, showEcuMismatchDialog } from './ecu.js';
 import { countMapKinds, renderBlocksTable, renderMapCards, selectMap } from './explorer.js';
 import { finishLoadProgress, nextPaint, setLoadStage, startLoadProgress } from './load-progress.js';
@@ -321,11 +321,10 @@ async function runAnalysis(options = {}) {
     initHexEditor();
     setCursorOffset(0, true);
 
-    // New file: the left panel shows what matters in this context
-    // (maps for a single file; modified maps or differences when comparing).
+    // New file: opens on the ECU identification panel and the Hex view.
     if (!options.keepView) {
-      const showMaps = state.isSingleMode || state.maps.length > 0;
-      openSidePanel(showMaps ? 'side-maps' : 'side-blocks');
+      openSidePanel('side-ecu');
+      showView('pane-hex');
     }
 
     if (state.maps.length > 0) {
