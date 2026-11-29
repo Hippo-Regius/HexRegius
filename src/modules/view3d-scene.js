@@ -245,7 +245,7 @@ function addAxes3D(d) {
   for (const c of colTicks) {
     const x = c * cell - W / 2;
     seg.push(x, 0, zFront, x, 0, zFront + 0.3);
-    const s = makeTextSprite(colLabel(c), { color: themeColor('f1'), size: 0.62 });
+    const s = makeTextSprite(colLabel(c), { color: themeColor('accent'), size: 0.62 });
     s.position.set(x, 0, zFront + 0.95);
     group3d.add(s);
   }
@@ -258,7 +258,7 @@ function addAxes3D(d) {
     group3d.add(s);
   }
 
-  const colTitle = makeTextSprite(axes?.col ? axisLabel(def3d?.x, 'X') : 'COL', { color: themeColor('f1'), size: 0.7 });
+  const colTitle = makeTextSprite(axes?.col ? axisLabel(def3d?.x, 'X') : 'COL', { color: themeColor('accent'), size: 0.7 });
   colTitle.position.set(W / 2 + 1.8, 0, zFront + 0.95);
   group3d.add(colTitle);
   const rowTitle = makeTextSprite(axes?.row ? axisLabel(def3d?.y, 'Y') : 'ROW', { color: themeColor('amber'), size: 0.7 });

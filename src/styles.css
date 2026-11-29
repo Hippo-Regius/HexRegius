@@ -2,9 +2,10 @@
    HexRegius — floating panels, light and dark themes
    Rounded panels on a plain background. Every color is a token below:
    :root holds the dark theme, [data-theme='light'] the light one (theme.js
-   switches it). Fixed meanings: File 1 = blue, File 2 = pink, higher in F2 =
-   green, lower = red, unsaved edit = amber. The accent and the only gradient
-   (main button, active view tab) come from the logo: violet -> blue -> cyan.
+   switches it). Fixed meanings: File 1 = green, File 2 = red (hex bytes, curves, file
+   chips), unsaved edit = amber; a rise / drop is shown by ▲ ▼ and the sign.
+   The accent and the only gradient (main button, active view tab) come from
+   the blue -> cyan of the logo.
 
    WARNING: the hex editor geometry (24 px rows, 19 px / 9 px cells) is used
    by the virtualized scrolling (HEX_ROW_HEIGHT in state.js) and by the
@@ -31,22 +32,22 @@
   --text-muted: #9aa3af;
   --text-faint: #6b7480;
 
-  /* Accent and gradient: the colors of the logo (violet -> blue -> cyan).
-     The gradient is kept for the main button and the active view tab. */
-  --accent: #8b93fb;
-  --accent-rgb: 139, 147, 251;
-  --on-accent: #0f1318;
-  --brand-grad: linear-gradient(90deg, #8b5cf6 0%, #5b8def 55%, #22d3ee 100%);
+  /* Accent and gradient: the blue -> cyan of the logo. The gradient is
+     kept for the main button and the active view tab. */
+  --accent: #5b8def;
+  --accent-rgb: 91, 141, 239;
+  --on-accent: #0b1020;
+  --brand-grad: linear-gradient(90deg, #5b8def 0%, #22d3ee 100%);
   --on-grad: #0b1020;
   --ink-btn: #e8ecf1;
   --on-ink-btn: #0f1318;
 
-  --f1: #5cc8ff;
-  --f1-rgb: 92, 200, 255;
-  --on-f1: #04202c;
-  --f2: #ff7eb6;
-  --f2-rgb: 255, 126, 182;
-  --on-f2: #2c0418;
+  --f1: #3ddc84;
+  --f1-rgb: 61, 220, 132;
+  --on-f1: #04210f;
+  --f2: #ff5c5c;
+  --f2-rgb: 255, 92, 92;
+  --on-f2: #2c0606;
   --amber: #f0b429;
   --amber-rgb: 240, 180, 41;
   --amber-fill: #f0b429;
@@ -58,11 +59,10 @@
 
   /* Hex editor */
   --hex-ink: #d5dbe3;
-  --hex-up-bg: rgba(61, 220, 132, 0.2);
-  --hex-up-ink: #7ef0ad;
-  --hex-down-bg: rgba(255, 92, 92, 0.2);
-  --hex-down-ink: #ff9b9b;
-  --hex-f1diff-bg: rgba(var(--line-rgb), 0.07);
+  --hex-f1-bg: rgba(61, 220, 132, 0.2);
+  --hex-f1-ink: #7ef0ad;
+  --hex-f2-bg: rgba(255, 92, 92, 0.2);
+  --hex-f2-ink: #ff9b9b;
   --hex-edited-bg: rgba(240, 180, 41, 0.22);
   --hex-edited-ink: #fde68a;
   --sel-bg: rgba(122, 167, 255, 0.32);
@@ -112,19 +112,19 @@
   --text-muted: #5f6670;
   --text-faint: #80858c;
 
-  --accent: #5b4fd9;
-  --accent-rgb: 91, 79, 217;
+  --accent: #2f6fe0;
+  --accent-rgb: 47, 111, 224;
   --on-accent: #ffffff;
-  --brand-grad: linear-gradient(90deg, #7c3aed 0%, #4361d8 55%, #0e7490 100%);
+  --brand-grad: linear-gradient(90deg, #2f6fe0 0%, #0e7490 100%);
   --on-grad: #ffffff;
   --ink-btn: #1c1f24;
   --on-ink-btn: #ffffff;
 
-  --f1: #0369a1;
-  --f1-rgb: 3, 105, 161;
+  --f1: #15803d;
+  --f1-rgb: 21, 128, 61;
   --on-f1: #ffffff;
-  --f2: #be185d;
-  --f2-rgb: 190, 24, 93;
+  --f2: #b91c1c;
+  --f2-rgb: 185, 28, 28;
   --on-f2: #ffffff;
   --amber: #b45309;
   --amber-rgb: 217, 119, 6;
@@ -136,11 +136,10 @@
   --down-rgb: 185, 28, 28;
 
   --hex-ink: #1c1f24;
-  --hex-up-bg: #bbf7d0;
-  --hex-up-ink: #14532d;
-  --hex-down-bg: #fecaca;
-  --hex-down-ink: #991b1b;
-  --hex-f1diff-bg: #ecece8;
+  --hex-f1-bg: #bbf7d0;
+  --hex-f1-ink: #14532d;
+  --hex-f2-bg: #fecaca;
+  --hex-f2-ink: #991b1b;
   --hex-edited-bg: #fde68a;
   --hex-edited-ink: #78350f;
   --sel-bg: rgba(29, 78, 216, 0.18);
@@ -202,7 +201,9 @@ select {
 }
 
 /* Utility colors (also used by the HTML generated in JS) */
-.cyan { color: var(--f1); }
+.cyan { color: var(--accent); }
+.f1-text { color: var(--f1); }
+.f2-text { color: var(--f2); }
 .pink, .coral { color: var(--pink); }
 .amber { color: var(--amber); }
 .emerald { color: var(--emerald); }
@@ -216,8 +217,8 @@ select {
   height: 8px;
   border-radius: 50%;
 }
-.dot-f1 { background: var(--f1); box-shadow: 0 0 8px var(--f1); }
-.dot-f2 { background: var(--pink); box-shadow: 0 0 8px var(--pink); }
+.dot-f1 { background: var(--f1); }
+.dot-f2 { background: var(--f2); }
 
 .app-shell {
   display: flex;
@@ -353,8 +354,8 @@ select.field option {
   color: var(--amber);
 }
 .pill-cyan {
-  background: rgba(var(--f1-rgb), 0.14);
-  color: var(--f1);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent);
 }
 
 .badge {
@@ -1298,8 +1299,8 @@ body.no-file .topbar-right {
   color: var(--text-muted);
 }
 .mode-badge.single {
-  background: rgba(var(--f1-rgb), 0.14);
-  color: var(--f1);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent);
 }
 .mode-badge.compare {
   background: var(--grad-soft);
@@ -2037,31 +2038,19 @@ body.no-file .topbar-right {
   cursor: pointer;
 }
 
-/* Differences. File 1 side: neutral tint. File 2 side: green when the byte
-   is higher than in File 1, red when lower (hex-view.js adds diff-up /
-   diff-down); a byte present in one file only keeps the File 2 pink. */
+/* Differences: File 1 side green, File 2 side red */
 .hb.diff-f1,
 .ascii-cell.diff-f1 {
-  background: var(--hex-f1diff-bg);
-  color: var(--hex-ink);
+  background: var(--hex-f1-bg);
+  color: var(--hex-f1-ink);
   font-weight: 700;
 }
 .hb.diff-f2,
 .ascii-cell.diff-f2,
 .ascii-cell.diff {
-  background: rgba(var(--f2-rgb), 0.2);
-  color: var(--f2);
+  background: var(--hex-f2-bg);
+  color: var(--hex-f2-ink);
   font-weight: 700;
-}
-.hb.diff-f2.diff-up,
-.ascii-cell.diff-f2.diff-up {
-  background: var(--hex-up-bg);
-  color: var(--hex-up-ink);
-}
-.hb.diff-f2.diff-down,
-.ascii-cell.diff-f2.diff-down {
-  background: var(--hex-down-bg);
-  color: var(--hex-down-ink);
 }
 
 /* The selection stays visible over a difference */

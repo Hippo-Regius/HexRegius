@@ -6,7 +6,7 @@ import { escapeHtml, fmtHex } from './utils.js';
 import { ensurePaneVisible, openSidePanel } from './layout.js';
 import { setCursorOffset } from './hex-view.js';
 
-const ECU_KIND_CLASS = { type: 'emerald', hw: 'cyan', sw: 'amber', info: '' };
+const ECU_KIND_CLASS = { type: '', hw: 'cyan', sw: 'amber', info: '' };
 
 function ecuSummaryCard(info, title, dotClass) {
   const row = (lbl, val, cls) =>
@@ -14,7 +14,7 @@ function ecuSummaryCard(info, title, dotClass) {
   return `<div class="ecu-file-title"><span class="dot ${dotClass}"></span>${escapeHtml(title)}</div>
     <div class="map-card" style="cursor: default">
       <dl class="ecu-summary">
-        ${row('ECU', info.ecu_type, 'emerald')}
+        ${row('ECU', info.ecu_type, '')}
         ${row('HW', info.hw, 'cyan')}
         ${row('SW', info.sw, 'amber')}
       </dl>
@@ -88,7 +88,7 @@ function ecuMismatchBanner(cmp) {
   const rows = cmp.rows
     .map(
       (r) => `<tr class="${r.differs ? 'ecu-diff-row' : ''}">
-        <th>${r.differs ? '⚠ ' : ''}${r.label}</th>${cell(r.v1, 'cyan')}${cell(r.v2, 'coral')}
+        <th>${r.differs ? '⚠ ' : ''}${r.label}</th>${cell(r.v1, 'f1-text')}${cell(r.v2, 'f2-text')}
       </tr>`
     )
     .join('');
@@ -96,7 +96,7 @@ function ecuMismatchBanner(cmp) {
     <div class="ecu-warning-title">⚠ ECU mismatch between File 1 and File 2</div>
     <div class="ecu-warning-sub">The two dumps do not come from the same ECU / software version. Check before copying maps or flashing.</div>
     <table class="ecu-compare-table">
-      <thead><tr><th></th><th class="cyan">File 1</th><th class="coral">File 2</th></tr></thead>
+      <thead><tr><th></th><th class="f1-text">File 1</th><th class="f2-text">File 2</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
   </div>`;

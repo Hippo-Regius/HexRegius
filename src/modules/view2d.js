@@ -3,7 +3,7 @@
 import { state } from './state.js';
 import { fmtHex, setStatus } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
-import { renderHexViewport, selRange, setCursorOffset } from './hex-view.js';
+import { selRange, setCursorOffset } from './hex-view.js';
 import { isDiffAt, viewLength } from './edits.js';
 import { follow3DToDiff } from './view3d.js';
 import { themeColor, themeRgba } from './theme.js';
@@ -62,7 +62,7 @@ export function render2DMinimap() {
     const x = (m.offset / totalLen) * w;
     const mw = Math.max(2, (m.length / totalLen) * w);
     // Potential maps drawn more discreetly than detected maps.
-    ctx.fillStyle = m.confidence === 'potential' ? themeRgba('amber-rgb', 0.25) : themeRgba('f1-rgb', 0.45);
+    ctx.fillStyle = m.confidence === 'potential' ? themeRgba('amber-rgb', 0.25) : themeRgba('accent-rgb', 0.45);
     ctx.fillRect(x, 2, mw, h - 4);
   }
 
@@ -185,21 +185,6 @@ export function render2DView() {
   const plotH = h - padY * 2;
   const toY = (v) => padY + plotH - ((v - minV) / (maxV - minV)) * plotH;
   const toX = (i) => (pts2.length > 1 ? (i / (pts2.length - 1)) * w : 0);
-
-  // Compare: a green band where File 2 is higher than File 1, red where lower.
-  if (!state.isSingleMode && pts1.length && pts2.length > 0) {
-    const up = themeRgba('up-rgb', 0.14);
-    const down = themeRgba('down-rgb', 0.14);
-    const half = pts2.length > 1 ? w / (pts2.length - 1) / 2 : w / 2;
-    for (let i = 0; i < pts2.length; i++) {
-      const a = pts1[i]?.val;
-      const b = pts2[i].val;
-      if (a == null || b == null || a === b) continue;
-      ctx.fillStyle = b > a ? up : down;
-      const x = toX(i);
-      ctx.fillRect(x - half, 0, half * 2, h);
-    }
-  }
 
   // Shared selection (Hex / 2D / 3D): accent band under the curves.
   const sel = selRange();
@@ -368,7 +353,6 @@ document.querySelectorAll('#width-2d-group .seg-btn').forEach((btn) => {
     btn.classList.add('active');
     state.view2d.width = btn.dataset.width;
     render2DView();
-    renderHexViewport();
   });
 });
 
@@ -378,7 +362,6 @@ document.querySelectorAll('#endian-2d-group .seg-btn').forEach((btn) => {
     btn.classList.add('active');
     state.view2d.endian = btn.dataset.endian;
     render2DView();
-    renderHexViewport();
   });
 });
 
