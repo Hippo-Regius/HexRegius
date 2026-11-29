@@ -47,6 +47,13 @@ pub struct DiffBlock {
     /// values (see pct_change). None when no percentage exists: every
     /// changed value starts from 0 (or nothing changed).
     pub max_diff_pct: Option<f64>,
+    /// Compare mode: average change in % over the values that changed, sign
+    /// kept (rise > 0, drop < 0); None as for max_diff_pct.
+    pub mean_diff_pct: Option<f64>,
+    /// Compare mode: number of values higher in File 2 than in File 1.
+    pub raised: usize,
+    /// Compare mode: number of values lower in File 2 than in File 1.
+    pub lowered: usize,
     /// Map confidence: "detected" (header found or very smooth surface),
     /// "potential" (guessed shape, irregular surface) or "none".
     pub confidence: &'static str,
@@ -79,16 +86,48 @@ pub(crate) fn pct_change(a: f64, b: f64) -> Option<f64> {
     (a != 0.0).then(|| (b - a) / a.abs() * 100.0)
 }
 
-/// Largest |pct_change| over the (File 1, File 2) value pairs that differ,
-/// rounded to 0.1. None when none of them has a non-zero reference: a
-/// change from 0 has no percentage (never shown as 0 % or as a huge one).
+/// What changed between the (File 1, File 2) value pairs of a zone.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct ChangeStats {
+    /// Largest |pct_change|, rounded to 0.1.
+    pub max_pct: Option<f64>,
+    /// Average pct_change, sign kept, rounded to 0.1.
+    pub mean_pct: Option<f64>,
+    /// Values higher in File 2.
+    pub raised: usize,
+    /// Values lower in File 2.
+    pub lowered: usize,
+}
+
+/// Statistics of the pairs that differ, in one pass. The percentages leave
+/// out the changes from 0 (no percentage exists: never shown as 0 % or as a
+/// huge one); they are None when every change starts from 0. Every change
+/// counts in raised / lowered.
+pub(crate) fn change_stats(pairs: impl Iterator<Item = (f64, f64)>) -> ChangeStats {
+    let round = |p: f64| (p * 10.0).round() / 10.0;
+    let mut st = ChangeStats::default();
+    let (mut sum, mut n) = (0.0, 0usize);
+    for (a, b) in pairs.filter(|(a, b)| a != b) {
+        if b > a {
+            st.raised += 1;
+        } else {
+            st.lowered += 1;
+        }
+        if let Some(p) = pct_change(a, b) {
+            st.max_pct = Some(st.max_pct.map_or(p.abs(), |m: f64| m.max(p.abs())));
+            sum += p;
+            n += 1;
+        }
+    }
+    st.max_pct = st.max_pct.map(round);
+    st.mean_pct = (n > 0).then(|| round(sum / n as f64));
+    st
+}
+
+/// Largest |pct_change| over the pairs that differ (see change_stats).
+#[cfg(test)]
 pub(crate) fn max_pct_change(pairs: impl Iterator<Item = (f64, f64)>) -> Option<f64> {
-    pairs
-        .filter(|(a, b)| a != b)
-        .filter_map(|(a, b)| pct_change(a, b))
-        .map(f64::abs)
-        .reduce(f64::max)
-        .map(|p| (p * 10.0).round() / 10.0)
+    change_stats(pairs).max_pct
 }
 
 #[derive(Serialize)]
@@ -658,7 +697,7 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
             };
 
             // Bytes compared as unsigned 8-bit values, same rule as the maps.
-            let max_pct = max_pct_change(
+            let stats = change_stats(
                 f1_slice
                     .iter()
                     .zip(f2_slice)
@@ -680,7 +719,10 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
                 is_map_candidate: is_map,
                 suggested_cols: cols,
                 suggested_rows: rows,
-                max_diff_pct: max_pct,
+                max_diff_pct: stats.max_pct,
+                mean_diff_pct: stats.mean_pct,
+                raised: stats.raised,
+                lowered: stats.lowered,
                 confidence: match (is_map, smooth_map && map_score >= DIFF_DETECTED_SCORE) {
                     (false, _) => "none",
                     (true, true) => "detected",
@@ -787,17 +829,22 @@ fn modified_maps(f1: &[u8], f2: &[u8], map_blocks: &[&DiffBlock]) -> Vec<DiffBlo
         if values_changed + axes_changed == 0 {
             continue;
         }
-        // Max deviation in % between the 16-bit values of File 1 and File 2,
-        // read signed when the map is (see pct_change).
+        // Changes between the 16-bit values of File 1 and File 2 (max and
+        // average in %, values raised / lowered), read signed when the map is
+        // (see pct_change).
         let read = |buf: &[u8], k: usize| {
             let v = read_u16_at(buf, k, m.big_endian);
             if m.signed { v as i16 as f64 } else { v as f64 }
         };
-        m.max_diff_pct = max_pct_change(
+        let stats = change_stats(
             (m.offset..end.min(min_len).saturating_sub(1))
                 .step_by(2)
                 .map(|k| (read(f1, k), read(f2, k))),
         );
+        m.max_diff_pct = stats.max_pct;
+        m.mean_diff_pct = stats.mean_pct;
+        m.raised = stats.raised;
+        m.lowered = stats.lowered;
         m.changed_bytes = values_changed + axes_changed;
         m.axes_changed = axes_changed;
         m.file2_hex = format_hex_preview(&f2[m.offset.min(f2.len())..end.min(f2.len())], 16);
@@ -1278,6 +1325,32 @@ mod tests {
         assert_eq!(pct_change(-100.0, -50.0), Some(50.0));
         assert_eq!(pct_change(100.0, 50.0), Some(-50.0));
         assert_eq!(pct_change(0.0, 7.0), None);
+    }
+
+    #[test]
+    fn change_stats_keeps_the_sign_and_counts() {
+        let st =
+            change_stats([(100.0, 110.0), (200.0, 180.0), (50.0, 50.0), (0.0, 9.0)].into_iter());
+        // +10 % and -10 %: average 0; 0 -> 9 has no % but is a rise.
+        assert_eq!(
+            st,
+            ChangeStats {
+                max_pct: Some(10.0),
+                mean_pct: Some(0.0),
+                raised: 2,
+                lowered: 1,
+            }
+        );
+        let up = change_stats([(100.0, 110.0), (100.0, 130.0)].into_iter());
+        assert_eq!(up.mean_pct, Some(20.0));
+        // Signed values: -100 -> -50 is a rise of 50 %.
+        let neg = change_stats([(-100.0, -50.0)].into_iter());
+        assert_eq!((neg.mean_pct, neg.raised, neg.lowered), (Some(50.0), 1, 0));
+        // Nothing changed: no percentage, no count.
+        assert_eq!(
+            change_stats([(5.0, 5.0)].into_iter()),
+            ChangeStats::default()
+        );
     }
 
     #[test]

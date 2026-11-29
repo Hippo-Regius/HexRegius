@@ -2760,3 +2760,207 @@ body.no-file .data-inspector {
 .rail-btn.active::before {
   left: -5px;
 }
+
+/* ============================================================================
+   OVERVIEW (overview.js): the file at a glance, in place of the views
+   ============================================================================ */
+/* While it is shown, the 2D at the bottom and its border are hidden and the
+   top zone takes the whole height. */
+.stage-column.overview-on > .dock-bottom,
+.stage-column.overview-on > .gutter {
+  display: none;
+}
+.stage-column.overview-on > .stage {
+  flex: 1 1 auto;
+}
+.overview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding-bottom: 4px;
+}
+.ov-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  padding: 16px 18px;
+}
+.ov-top {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--gap);
+}
+.ov-ecu {
+  grid-column: span 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  cursor: pointer;
+}
+.ov-ecu:hover {
+  border-color: var(--border-strong);
+}
+.ov-ecu-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ov-ecu-type {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+}
+.ov-ecu-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+}
+.ov-ref {
+  margin-top: 3px;
+  font-size: 14px;
+}
+.ov-lbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.ov-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.ov-badge.ok {
+  background: rgba(var(--up-rgb), 0.14);
+  color: var(--up);
+}
+.ov-badge.warn {
+  background: rgba(var(--down-rgb), 0.14);
+  color: var(--down);
+}
+.ov-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ov-big {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.ov-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.ov-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ov-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ov-spacer {
+  flex: 1;
+}
+.ov-strip {
+  display: block;
+  width: 100%;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  cursor: pointer;
+}
+.ov-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+.ov-maps .ov-head {
+  padding: 2px 4px 0;
+}
+.ov-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: var(--gap);
+}
+.ov-map {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.ov-map:hover {
+  border-color: var(--border-strong);
+  background: var(--panel-2);
+}
+.ov-thumb {
+  display: block;
+  width: 100%;
+  height: 96px;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  image-rendering: pixelated;
+}
+.ov-map-top,
+.ov-map-sub {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ov-addr {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.ov-delta {
+  font-size: 13px;
+  font-weight: 600;
+}
+.ov-map-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.ov-map-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.ov-empty {
+  padding: 24px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  text-align: center;
+}
+.ov-more {
+  align-self: flex-start;
+  margin: 10px 4px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+.ov-more:hover {
+  text-decoration: underline;
+}

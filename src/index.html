@@ -320,6 +320,7 @@
         <main class="stage" id="stage">
           <div class="view-tabs">
             <div class="view-tab-group" role="tablist">
+              <button type="button" class="view-tab" id="tab-overview" title="The file at a glance: ECU, what changed, maps"><i data-lucide="layout-dashboard"></i><span>Overview</span></button>
               <button type="button" class="view-tab" data-view="pane-hex"><i data-lucide="binary"></i><span>Hex</span></button>
               <button type="button" class="view-tab" data-view="pane-2d"><i data-lucide="activity"></i><span>2D</span></button>
               <button type="button" class="view-tab" data-view="pane-3d"><i data-lucide="box"></i><span>3D</span></button>
@@ -331,6 +332,39 @@
               <button type="button" class="layout-btn" data-layout="full" title="Full — Hex and 3D on top, 2D across the full width"><i data-lucide="layout-dashboard"></i></button>
             </div>
           </div>
+
+          <!-- Overview: the file at a glance (overview.js), shown in place of the views -->
+          <section id="overview" class="overview hidden" aria-label="Overview">
+            <div class="ov-top">
+              <section class="ov-card ov-ecu" id="ov-ecu" aria-label="ECU identification"></section>
+              <section class="ov-card ov-stat" id="ov-stat-1"></section>
+              <section class="ov-card ov-stat" id="ov-stat-2"></section>
+              <section class="ov-card ov-stat" id="ov-stat-3"></section>
+            </div>
+            <section class="ov-card ov-where" aria-label="Where the changes are">
+              <div class="ov-head">
+                <h2 id="ov-where-title">Where the changes are</h2>
+                <span class="muted" id="ov-where-sub"></span>
+              </div>
+              <canvas id="ov-strip" class="ov-strip" title="Click to open the Hex there"></canvas>
+              <div class="ov-axis mono-muted" id="ov-axis"></div>
+            </section>
+            <section class="ov-maps" aria-label="Maps">
+              <div class="ov-head">
+                <h2 id="ov-maps-title">Changed maps</h2>
+                <span class="muted" id="ov-maps-count"></span>
+                <div class="ov-spacer"></div>
+                <span class="muted">Sort</span>
+                <div class="seg-group" id="ov-sort" role="group" aria-label="Sort the maps">
+                  <button type="button" class="seg-btn active" data-sort="change">Biggest change</button>
+                  <button type="button" class="seg-btn" data-sort="address">Address</button>
+                  <button type="button" class="seg-btn" data-sort="size">Size</button>
+                </div>
+              </div>
+              <div class="ov-grid" id="ov-grid"></div>
+              <button type="button" class="ov-more hidden" id="ov-more"></button>
+            </section>
+          </section>
 
           <div id="split-root" class="views">
             <!-- ======================= HEX ======================= -->

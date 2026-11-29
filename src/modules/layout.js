@@ -6,8 +6,12 @@
 //     bottom : Hex or 3D on top, 2D at the bottom across the full window width;
 //     full   : Hex + 3D on top, 2D at the bottom across the full width;
 //   the borders between zones can be dragged with the mouse (Split.js);
-// - small ⚙ menus (popovers) in the 2D / 3D toolbars.
-// The chosen layout is remembered from one session to the next.
+// - small ⚙ menus (popovers) in the 2D / 3D toolbars;
+// - the Overview page (overview.js) takes the place of the views while it is
+//   shown: opened with each new file and by its tab, left by any view tab,
+//   map or difference picked.
+// The chosen layout is remembered from one session to the next (not the
+// Overview, which is per file).
 
 import Split from 'split.js';
 import { state } from './state.js';
@@ -71,6 +75,7 @@ function saveLayout() {
   }
 }
 
+let overviewOn = false; // Overview page shown instead of the views
 let hSplit = null; // border between the two top views
 let vSplit = null; // border between the top and the 2D at the bottom
 let resizeRaf = null;
@@ -131,7 +136,13 @@ export function rebuildFluidSplit() {
   vSplit?.destroy();
   hSplit = vSplit = null;
 
-  const shown = visibleViews();
+  // Overview: replaces the views (and the 2D at the bottom) while it is shown.
+  document.getElementById('overview')?.classList.toggle('hidden', !overviewOn);
+  document.getElementById('split-root')?.classList.toggle('hidden', overviewOn);
+  document.getElementById('stage-column')?.classList.toggle('overview-on', overviewOn);
+  document.getElementById('tab-overview')?.classList.toggle('active', overviewOn);
+
+  const shown = overviewOn ? [] : visibleViews();
   VIEW_IDS.forEach((id) => document.getElementById(id)?.classList.toggle('hidden-pane', !shown.includes(id)));
 
   // The 2D view moves: into the top row, or at the bottom across the full width.
@@ -156,16 +167,17 @@ export function rebuildFluidSplit() {
   }
   // Border between the top and the 2D at the bottom (bottom / full). The 2D spans
   // the full width of the work area; the sidebar keeps the full height.
-  if (docked) {
+  if (docked && !overviewOn) {
     vSplit = makeSplit(['#stage', '#dock-bottom'], layout.sizesDock, 'vertical', [220, 230], (sz) => (layout.sizesDock = sz));
   }
 
-  // Tabs and layout selector
-  document.querySelector('.view-tab-group')?.classList.toggle('hidden', layout.mode === 'full');
-  const activeTab = layout.mode === 'bottom' ? layout.topView : layout.view;
-  document.querySelectorAll('.view-tab').forEach((tab) => {
+  // Tabs and layout selector. "Full" shows every view at once: only the
+  // Overview tab stays, plus the view tabs to leave the Overview.
+  const activeTab = overviewOn ? null : layout.mode === 'bottom' ? layout.topView : layout.view;
+  document.querySelectorAll('.view-tab[data-view]').forEach((tab) => {
     const id = tab.dataset.view;
-    tab.classList.toggle('hidden', layout.mode === 'bottom' && id === 'pane-2d');
+    const full = layout.mode === 'full' && !overviewOn;
+    tab.classList.toggle('hidden', full || (layout.mode === 'bottom' && id === 'pane-2d' && !overviewOn));
     tab.classList.toggle('active', id === activeTab);
     tab.classList.toggle('also-shown', layout.mode === 'side' && id !== activeTab && shown.includes(id));
   });
@@ -201,12 +213,27 @@ export function setLayoutMode(mode) {
   rebuildFluidSplit();
 }
 
-/** Shows a view (tab), according to the current layout. */
+/** Shows or hides the Overview page (in place of the views). */
+export function setOverview(on) {
+  overviewOn = !!on;
+  rebuildFluidSplit();
+}
+
+export function isOverviewShown() {
+  return overviewOn;
+}
+
+/** Shows a view (tab), according to the current layout. Leaves the Overview. */
 export function showView(viewId) {
   if (!VIEW_IDS.includes(viewId)) return;
-  if (layout.mode === 'full') return; // everything is already visible
+  const leaving = overviewOn;
+  overviewOn = false;
+  // Full: every view is already visible; 2D at the bottom: always visible.
+  if (layout.mode === 'full' || (layout.mode === 'bottom' && viewId === 'pane-2d')) {
+    if (leaving) rebuildFluidSplit();
+    return;
+  }
   if (layout.mode === 'bottom') {
-    if (viewId === 'pane-2d') return; // the 2D is always at the bottom
     layout.topView = viewId;
   } else {
     layout.view = viewId;
@@ -228,7 +255,7 @@ export function ensurePaneVisible(paneId) {
     }
     return;
   }
-  if (visibleViews().includes(paneId)) return;
+  if (!overviewOn && visibleViews().includes(paneId)) return;
   showView(paneId);
 }
 
@@ -253,9 +280,10 @@ document.querySelectorAll('.side-tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => toggleSidePanel(btn.dataset.side));
 });
 
-document.querySelectorAll('.view-tab').forEach((tab) => {
+document.querySelectorAll('.view-tab[data-view]').forEach((tab) => {
   tab.addEventListener('click', () => showView(tab.dataset.view));
 });
+document.getElementById('tab-overview')?.addEventListener('click', () => setOverview(true));
 
 document.querySelectorAll('.layout-btn').forEach((btn) => {
   btn.addEventListener('click', () => setLayoutMode(btn.dataset.layout));

@@ -5,7 +5,8 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { fmtBytes, normalizeBlock, normalizeMaps, setStatus } from './utils.js';
 import { confirmDiscardEdits, pushBufferToRust } from './session.js';
-import { openSidePanel, showView } from './layout.js';
+import { openSidePanel, setOverview, showView } from './layout.js';
+import { renderOverview } from './overview.js';
 import { renderEcuInfo, showEcuMismatchDialog } from './ecu.js';
 import { countMapKinds, renderBlocksTable, renderMapCards, selectMap } from './explorer.js';
 import { finishLoadProgress, nextPaint, setLoadStage, startLoadProgress } from './load-progress.js';
@@ -318,13 +319,16 @@ async function runAnalysis(options = {}) {
     const ecuCmp = renderEcuInfo(summary);
     renderBlocksTable();
     renderMapCards();
+    renderOverview(summary, ecuCmp);
     initHexEditor();
     setCursorOffset(0, true);
 
-    // New file: opens on the ECU identification panel and the Hex view.
+    // New file: the Overview (the file at a glance), with the ECU
+    // identification panel open; leaving the Overview shows the Hex view.
     if (!options.keepView) {
       openSidePanel('side-ecu');
       showView('pane-hex');
+      setOverview(true);
     }
 
     if (state.maps.length > 0) {
@@ -543,7 +547,7 @@ document.getElementById('btn-hex-sync')?.addEventListener('click', async () => {
       renderBlocksTable();
     }
     updateKpiTiles(summary);
-    renderEcuInfo(summary);
+    renderOverview(summary, renderEcuInfo(summary));
     renderMapCards();
     renderHexViewport();
     render2DMinimap();

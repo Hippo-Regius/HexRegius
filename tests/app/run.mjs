@@ -147,6 +147,11 @@ async function openSingle(file) {
   await click('btn-clear-file2'); // "Open File 1" keeps File 2: back to a single file
   return waitStatus(/^Loaded |Error/, `single ${file}`);
 }
+// A new file opens on the Overview page: back to the views (Hex tab).
+async function leaveOverview() {
+  await js(`document.querySelector('.view-tab[data-view="pane-hex"]')?.click()`);
+  await sleep(100);
+}
 async function openProject(file) {
   await queue(D(file));
   await menu('Open project…');
@@ -214,6 +219,7 @@ async function main() {
     await click('btn-file2');
     await waitStatus(/^Compared |ECU mismatch|Error/, 'compare');
     await js(`document.querySelector('.ecu-dialog-close, #ecu-dialog-ok')?.click?.()`);
+    await leaveOverview();
     // 2D: offset typed past the end of File 2 (0x10000), inside File 1 (0x14000).
     await setField('nav2d-offset', '0x12345');
     await sleep(200);

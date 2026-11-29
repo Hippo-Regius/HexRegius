@@ -1,5 +1,5 @@
 // Getting-started guide: help bubbles on the first file opened (files,
-// panels, list, views, edit / save, project, report, apply to, theme).
+// overview, panels, list, views, edit / save, project, report, apply to, theme).
 // Shown once per guide version; the rail's Guide button replays it.
 
 import { state } from './state.js';
@@ -15,6 +15,15 @@ const STEPS = [
     text: () =>
       '<strong>F1</strong> (green) is the reference, usually the original (ORI). <strong>F2</strong> (red) is optional: load it to compare, it is the file you edit.<br>' +
       '<strong>⇄</strong> swaps them, <strong>×</strong> unloads F2, <strong>Open / Analyze</strong> runs the analysis again.',
+  },
+  {
+    target: () => document.querySelector('#overview:not(.hidden)') || document.getElementById('tab-overview'),
+    title: 'Overview',
+    text: () =>
+      (state.isSingleMode
+        ? 'The file at a glance: the <strong>ECU</strong>, the <strong>maps found</strong> and where they are.'
+        : 'The comparison at a glance: the <strong>ECU</strong> of both files, how much changed, where, and the <strong>changed maps</strong> (▲ raised, ▼ lowered).') +
+      '<br>Click a map or a place in the strip to open it; the <strong>Overview</strong> tab brings you back here.',
   },
   {
     target: () => document.querySelector('.rail'),
