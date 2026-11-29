@@ -7,9 +7,9 @@
 //     full   : Hex + 3D on top, 2D at the bottom across the full width;
 //   the borders between zones can be dragged with the mouse (Split.js);
 // - small ⚙ menus (popovers) in the 2D / 3D toolbars;
-// - the Overview page (overview.js) takes the place of the views while it is
-//   shown: opened with each new file and by its tab, left by any view tab,
-//   map or difference picked.
+// - the Overview page (overview.js) takes the whole work area (views, rail
+//   and side panel) while it is shown: opened with each new file and by its
+//   tab, left by any view tab, map or difference picked.
 // The chosen layout is remembered from one session to the next (not the
 // Overview, which is per file).
 
@@ -140,6 +140,9 @@ export function rebuildFluidSplit() {
   document.getElementById('overview')?.classList.toggle('hidden', !overviewOn);
   document.getElementById('split-root')?.classList.toggle('hidden', overviewOn);
   document.getElementById('stage-column')?.classList.toggle('overview-on', overviewOn);
+  // Full width: the rail and the side panel are hidden while it is shown
+  // (their state is kept and comes back with the views).
+  document.getElementById('workspace')?.classList.toggle('overview-on', overviewOn);
   document.getElementById('tab-overview')?.classList.toggle('active', overviewOn);
 
   const shown = overviewOn ? [] : visibleViews();

@@ -3,6 +3,7 @@
 // Shown once per guide version; the rail's Guide button replays it.
 
 import { state } from './state.js';
+import { isOverviewShown, setOverview } from './layout.js';
 
 const TOUR_KEY = 'hexregius.tourDone';
 // Raised when steps are added, so that the new guide is shown once more.
@@ -26,6 +27,8 @@ const STEPS = [
       '<br>Click a map or a place in the strip to open it; the <strong>Overview</strong> tab brings you back here.',
   },
   {
+    // The Overview hides the rail and the side panel: back to the views.
+    before: () => isOverviewShown() && setOverview(false),
     target: () => document.querySelector('.rail'),
     title: 'Panels',
     text: () =>
@@ -154,6 +157,7 @@ function buildRoot() {
 
 function renderStep() {
   const step = STEPS[stepIdx];
+  step?.before?.();
   const target = step?.target();
   if (!step || !target) {
     endTour();

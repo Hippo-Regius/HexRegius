@@ -2773,6 +2773,12 @@ body.no-file .data-inspector {
 .stage-column.overview-on > .stage {
   flex: 1 1 auto;
 }
+/* Full width: no rail, no side panel while the Overview is shown */
+.workspace.overview-on > .rail,
+.workspace.overview-on > .drawer,
+.workspace.overview-on > .drawer-resizer {
+  display: none;
+}
 .overview {
   flex: 1;
   min-height: 0;
