@@ -4,8 +4,8 @@
    :root holds the dark theme, [data-theme='light'] the light one (theme.js
    switches it). Fixed meanings: File 1 = green, File 2 = red (hex bytes, curves, file
    chips), unsaved edit = amber; a rise / drop is shown by ▲ ▼ and the sign.
-   The accent and the only gradient (main button, active view tab) come from
-   the blue -> cyan of the logo.
+   No gradient anywhere: the accent is the blue of the logo, and the logo
+   itself is drawn in two flat colors (see LOGO).
 
    WARNING: the hex editor geometry (24 px rows, 19 px / 9 px cells) is used
    by the virtualized scrolling (HEX_ROW_HEIGHT in state.js) and by the
@@ -32,13 +32,12 @@
   --text-muted: #9aa3af;
   --text-faint: #6b7480;
 
-  /* Accent and gradient: the blue -> cyan of the logo. The gradient is
-     kept for the main button and the active view tab. */
+  /* Accent: the blue of the logo */
   --accent: #5b8def;
   --accent-rgb: 91, 141, 239;
   --on-accent: #0b1020;
-  --brand-grad: linear-gradient(90deg, #5b8def 0%, #22d3ee 100%);
-  --on-grad: #0b1020;
+  --logo-left: #e8ecf1;
+  --logo-right: var(--accent);
   --ink-btn: #e8ecf1;
   --on-ink-btn: #0f1318;
 
@@ -115,8 +114,8 @@
   --accent: #2f6fe0;
   --accent-rgb: 47, 111, 224;
   --on-accent: #ffffff;
-  --brand-grad: linear-gradient(90deg, #2f6fe0 0%, #0e7490 100%);
-  --on-grad: #ffffff;
+  --logo-left: #1c1f24;
+  --logo-right: var(--accent);
   --ink-btn: #1c1f24;
   --on-ink-btn: #ffffff;
 
@@ -261,8 +260,8 @@ select {
 }
 
 .btn-gradient {
-  background: var(--brand-grad);
-  color: var(--on-grad);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .btn-gradient:hover:not(:disabled) {
   filter: brightness(1.08);
@@ -392,12 +391,30 @@ select.field option {
   gap: 10px;
   flex-shrink: 0;
 }
-/* HexRegius logo (src/assets): light version for the dark UI */
+/* ============================================================================
+   LOGO: the PNGs of src/assets are masks; the left half ("H", "Hex") takes
+   --logo-left and the right half ("R", "Regius") --logo-right, flat, with no
+   gradient. The split positions match the drawings (mark: 50 %, wordmark:
+   38 %; the full logo is the mark above the wordmark).
+   ============================================================================ */
+.brand-mark,
+.brand-wordmark,
+.welcome-logo {
+  display: block;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
 .brand-mark {
   height: 38px;
-  width: auto;
-  display: block;
+  aspect-ratio: 640 / 663;
   flex-shrink: 0;
+  -webkit-mask-image: url('./assets/logo-mark.png');
+  mask-image: url('./assets/logo-mark.png');
+  background: linear-gradient(90deg, var(--logo-left) 50%, var(--logo-right) 50%);
 }
 .brand-text h1 {
   margin: 0;
@@ -405,8 +422,11 @@ select.field option {
 }
 .brand-wordmark {
   height: 15px;
-  width: auto;
+  aspect-ratio: 1163 / 173;
   margin-bottom: 4px;
+  -webkit-mask-image: url('./assets/logo-wordmark.png');
+  mask-image: url('./assets/logo-wordmark.png');
+  background: linear-gradient(90deg, var(--logo-left) 38%, var(--logo-right) 38%);
 }
 .brand-sub {
   font-size: 10px;
@@ -715,7 +735,13 @@ body.no-file .topbar-right {
 }
 .welcome-logo {
   width: 260px;
-  height: auto;
+  aspect-ratio: 1163 / 889;
+  margin: 0 auto;
+  -webkit-mask-image: url('./assets/logo-full.png');
+  mask-image: url('./assets/logo-full.png');
+  background:
+    linear-gradient(90deg, var(--logo-left) 49.7%, var(--logo-right) 49.7%) top / 100% 78% no-repeat,
+    linear-gradient(90deg, var(--logo-left) 38%, var(--logo-right) 38%) bottom / 100% 22% no-repeat;
 }
 .welcome-sub {
   margin: 6px 0 28px;
@@ -1659,8 +1685,8 @@ body.no-file .topbar-right {
   color: var(--text);
 }
 .view-tab.active {
-  background: var(--brand-grad);
-  color: var(--on-grad);
+  background: var(--accent);
+  color: var(--on-accent);
   box-shadow: var(--shadow);
 }
 .view-tab.also-shown {
@@ -2709,13 +2735,6 @@ body.no-file .data-inspector {
   height: 30px;
 }
 
-/* Light theme: the logos have a near-white half drawn for a dark
-   background; invert their lightness and keep their hues. */
-[data-theme='light'] .brand-mark,
-[data-theme='light'] .brand-wordmark,
-[data-theme='light'] .welcome-logo {
-  filter: invert(1) hue-rotate(180deg);
-}
 
 /* Theme button (top bar) */
 .theme-btn .theme-ico-light {
