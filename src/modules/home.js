@@ -36,6 +36,7 @@ export function showHome() {
   if (loaded) {
     const names = state.isSingleMode ? state.file1Name : `${state.file1Name} vs ${state.file2Name}`;
     document.getElementById('welcome-resume-title').textContent = `Back to ${names}`;
+    if (resume) resume.title = `Back to ${names}`;
     document.getElementById('welcome-resume-sub').textContent = state.editedCount
       ? `${state.editedCount} edited byte(s) not saved yet`
       : 'Continue where you were';

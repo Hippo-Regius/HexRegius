@@ -784,11 +784,23 @@ body.no-file .topbar-right {
 .welcome-resume .welcome-card-icon {
   margin-bottom: 0;
 }
+.welcome-resume {
+  min-width: 0;
+  overflow: hidden;
+}
 .welcome-resume-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1;
   min-width: 0;
+}
+/* Long file names: one line each, cut with "…" (full text on hover) */
+.welcome-resume-text > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .brand {
   cursor: pointer;
