@@ -642,7 +642,7 @@
       </div>
 
       <!-- ================================================================
-           STATUS BAR: message, cursor, selection
+           STATUS BAR: message, cursor, selection, data inspector
            ================================================================ -->
       <footer class="statusbar">
         <div class="status-pill" id="status-pill" data-state="idle">
@@ -654,6 +654,16 @@
           <span id="hex-cursor-pos">Cursor: —</span>
           <span id="hex-cursor-pane" class="muted">Pane: HEX</span>
           <span id="hex-selection-info" class="hex-sel-info"></span>
+        </div>
+        <div class="data-inspector" id="data-inspector-grid" title="Values at the hex cursor">
+          <span class="insp"><em>u8</em><strong id="insp-u8">—</strong></span>
+          <span class="insp"><em>i8</em><strong id="insp-i8">—</strong></span>
+          <span class="insp"><em>u16 LoHi</em><strong id="insp-u16le" class="cyan">—</strong></span>
+          <span class="insp"><em>u16 HiLo</em><strong id="insp-u16be">—</strong></span>
+          <span class="insp"><em>u32 LoHi</em><strong id="insp-u32le">—</strong></span>
+          <span class="insp"><em>u32 HiLo</em><strong id="insp-u32be">—</strong></span>
+          <span class="insp"><em>bin</em><strong id="insp-bin">—</strong></span>
+          <span class="insp"><em>ascii</em><strong id="insp-ascii" class="amber">—</strong></span>
         </div>
 
       </footer>

@@ -2371,7 +2371,8 @@ body.no-file .topbar-right {
 .status-pill[data-state='error'] #status-text {
   color: var(--down);
 }
-body.no-file .status-cursor {
+body.no-file .status-cursor,
+body.no-file .data-inspector {
   display: none;
 }
 
@@ -2388,8 +2389,34 @@ body.no-file .status-cursor {
 }
 
 
+.data-inspector {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  flex-shrink: 1;
+  overflow: hidden;
+}
+.insp {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.insp em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+.insp strong {
+  font-weight: 600;
+}
+
 /* Narrow windows: hide secondary info */
 @media (max-width: 1350px) {
+  .data-inspector .insp:nth-child(n + 4) {
+    display: none;
+  }
   .rail-label {
     display: none;
   }
@@ -2411,6 +2438,9 @@ body.no-file .status-cursor {
 }
 @media (max-width: 1150px) {
   .brand-text {
+    display: none;
+  }
+  .data-inspector {
     display: none;
   }
 }

@@ -422,11 +422,39 @@ function moveCursor(clamped, scrollIntoView) {
 
   renderHexViewport();
 
+  updateDataInspector(clamped);
+
   // Shared signal: the 2D and 3D sync with the cursor / selection
   // (see view2d.js and view3d.js, 'hexregius:cursor' event).
   window.dispatchEvent(new CustomEvent('hexregius:cursor'));
 }
 
+
+function updateDataInspector(off) {
+  const buf = state.activeBytes;
+  const rem = buf.length - off;
+  if (rem <= 0) {
+    // Past the end of File 2 (longer File 1): no File 2 value here.
+    for (const id of ['insp-u8', 'insp-i8', 'insp-u16le', 'insp-u16be', 'insp-u32le', 'insp-u32be', 'insp-bin', 'insp-ascii']) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = '—';
+    }
+    return;
+  }
+
+  const dv = new DataView(buf.buffer, buf.byteOffset + off, Math.min(4, rem));
+  const u8 = dv.getUint8(0);
+  const i8 = dv.getInt8(0);
+
+  document.getElementById('insp-u8').textContent = String(u8);
+  document.getElementById('insp-i8').textContent = String(i8);
+  document.getElementById('insp-u16le').textContent = rem >= 2 ? String(dv.getUint16(0, true)) : '—';
+  document.getElementById('insp-u16be').textContent = rem >= 2 ? String(dv.getUint16(0, false)) : '—';
+  document.getElementById('insp-u32le').textContent = rem >= 4 ? String(dv.getUint32(0, true)) : '—';
+  document.getElementById('insp-u32be').textContent = rem >= 4 ? String(dv.getUint32(0, false)) : '—';
+  document.getElementById('insp-bin').textContent = u8.toString(2).padStart(8, '0');
+  document.getElementById('insp-ascii').textContent = u8 >= 32 && u8 <= 126 ? `'${String.fromCharCode(u8)}'` : '.';
+}
 
 hexScroller?.addEventListener('keydown', (e) => {
   if (!state.activeBytes.length) return;
