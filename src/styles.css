@@ -470,12 +470,18 @@ select.field option {
   opacity: 0.5;
   cursor: default;
 }
+/* The F2 slot is exactly as wide as the F1 chip (the clear button sits
+   over the end of the chip, not beside it), so both chips shrink by the
+   same amount when the top bar runs out of space. */
 .file2-slot {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 2px;
   min-width: 0;
   flex: 0 1 auto;
+}
+.file2-slot:has(.chip-clear:not(.hidden)) .file-chip {
+  padding-right: 32px;
 }
 #btn-analyze {
   flex-shrink: 0;
@@ -551,6 +557,10 @@ select.field option {
 }
 
 .chip-clear {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
   width: 24px;
   height: 24px;
   border-radius: 50%;
