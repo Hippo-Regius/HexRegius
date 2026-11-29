@@ -1,12 +1,21 @@
-// Getting-started guide: help bubbles on the first file opened
-// (panels, list, views, edit / save, report). Shown only once; the
-// rail's Guide button replays it.
+// Getting-started guide: help bubbles on the first file opened (files,
+// panels, list, views, edit / save, project, report, apply to, theme).
+// Shown once per guide version; the rail's Guide button replays it.
 
 import { state } from './state.js';
 
 const TOUR_KEY = 'hexregius.tourDone';
+// Raised when steps are added, so that the new guide is shown once more.
+const TOUR_VERSION = '2';
 
 const STEPS = [
+  {
+    target: () => document.querySelector('.file-controls'),
+    title: 'Files',
+    text: () =>
+      '<strong>F1</strong> (green) is the reference, usually the original (ORI). <strong>F2</strong> (red) is optional: load it to compare, it is the file you edit.<br>' +
+      '<strong>⇄</strong> swaps them, <strong>×</strong> unloads F2, <strong>Open / Analyze</strong> runs the analysis again.',
+  },
   {
     target: () => document.querySelector('.rail'),
     title: 'Panels',
@@ -14,6 +23,7 @@ const STEPS = [
       'Each icon opens a panel; click it again to close it.<ul class="tour-list">' +
       '<li><strong>Diffs</strong> — differences between File 1 and File 2</li>' +
       '<li><strong>Maps</strong> — maps found automatically</li>' +
+      '<li><strong>A2L</strong> — import the A2L of the ECU: map names, scalings, axes</li>' +
       '<li><strong>ECU</strong> — ECU type, hardware and software numbers</li>' +
       '<li><strong>Marks</strong> — your bookmarks</li>' +
       '<li><strong>Find</strong> — search, replace, fill (Ctrl+F)</li>' +
@@ -37,7 +47,16 @@ const STEPS = [
     target: () => document.getElementById('btn-hex-save'),
     title: 'Edit & save',
     text: () =>
-      'Click a byte in Hex and type to change it (<strong>Ctrl+Z</strong> to undo). Modified bytes are highlighted.<br><strong>Save</strong> (Ctrl+S) writes the edited file.',
+      'Click a byte in Hex and type to change it (<strong>Ctrl+Z</strong> to undo). Unsaved bytes are amber.<br>' +
+      '<strong>Save</strong> (Ctrl+S) writes the edited file; a <strong>.bak</strong> copy of its first version is kept next to it.<br>' +
+      'Checksums are <strong>not</strong> corrected: your flashing tool does it.',
+  },
+  {
+    target: () => document.getElementById('btn-project'),
+    title: 'Save your work',
+    text: () =>
+      '<strong>Project</strong> → <strong>Save project…</strong> keeps your session in a <strong>.hxr</strong> file: the files used, map names and scalings, bookmarks, the A2L and your <strong>unsaved edits</strong>.<br>' +
+      '<strong>Open project…</strong> takes you back exactly where you stopped.',
   },
   {
     target: () => document.getElementById('btn-export'),
@@ -46,6 +65,19 @@ const STEPS = [
       '<strong>Report</strong> saves a text file listing every difference between <strong>File 1</strong> and <strong>File 2</strong>: zones, offsets, modified maps and ECU info. Your unsaved edits are included.' +
       (state.isSingleMode ? '<br>Available once a <strong>File 2</strong> is loaded for comparison.' : ''),
   },
+  {
+    target: () => document.getElementById('btn-apply-diff'),
+    title: 'Apply to…',
+    text: () =>
+      'Copies the changes from <strong>F1 → F2</strong> into <strong>another file</strong> of the same ECU / software.<br>' +
+      'A zone is written only where that file still holds the F1 bytes. You confirm the counts first, and the result is saved as a <strong>new file</strong>: the original is not changed.' +
+      (state.isSingleMode ? '<br>Available once a <strong>File 2</strong> is loaded for comparison.' : ''),
+  },
+  {
+    target: () => document.getElementById('btn-theme'),
+    title: 'Light or dark',
+    text: () => 'This button switches between the <strong>light</strong> and the <strong>dark</strong> theme. Your choice is kept.',
+  },
 ];
 
 let stepIdx = -1;
@@ -53,7 +85,7 @@ let root = null;
 
 function isDone() {
   try {
-    return localStorage.getItem(TOUR_KEY) === '1';
+    return localStorage.getItem(TOUR_KEY) === TOUR_VERSION;
   } catch {
     return true;
   }
@@ -61,7 +93,7 @@ function isDone() {
 
 function markDone() {
   try {
-    localStorage.setItem(TOUR_KEY, '1');
+    localStorage.setItem(TOUR_KEY, TOUR_VERSION);
   } catch {
     /* storage unavailable */
   }
