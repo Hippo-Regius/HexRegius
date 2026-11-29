@@ -386,6 +386,7 @@
 
                 <button type="button" id="btn-hex-tools-toggle" class="btn btn-soft btn-icon" title="Find, replace & fill (Ctrl+F)"><i data-lucide="search"></i></button>
                 <button type="button" id="btn-hex-sync" class="btn btn-soft btn-icon" disabled title="Re-analyze the edited buffer (blocks & maps)"><i data-lucide="refresh-cw"></i></button>
+                <button type="button" id="btn-hex-inspector" class="btn btn-soft btn-icon" title="Show / hide the values and the map at the cursor"><i data-lucide="panel-right"></i></button>
 
                 <div class="toolbar-spacer"></div>
                 <span id="hex-dirty-badge" class="pill pill-amber hidden">Unsaved</span>
@@ -393,10 +394,23 @@
                 <span class="mono-muted" id="hex-offset-indicator">0x00000000</span>
               </div>
 
-              <div class="hex-col-header" id="hex-col-header" aria-hidden="true"></div>
-              <div class="hex-scroller" id="hex-scroller" tabindex="0">
-                <div class="hex-spacer" id="hex-spacer"></div>
-                <div class="hex-viewport" id="hex-viewport"></div>
+              <div class="hex-body">
+                <div class="hex-main">
+                  <div class="hex-col-header" id="hex-col-header" aria-hidden="true"></div>
+                  <div class="hex-scroller" id="hex-scroller" tabindex="0">
+                    <div class="hex-spacer" id="hex-spacer"></div>
+                    <div class="hex-viewport" id="hex-viewport"></div>
+                  </div>
+                </div>
+                <!-- At the cursor: values read every way (F1 / F2) and the map there (inspector.js) -->
+                <aside class="hex-inspector" id="hex-inspector" aria-label="At the cursor">
+                  <div class="insp-head"><span class="ov-lbl">At the cursor</span><span class="mono-muted" id="insp-off">—</span></div>
+                  <table class="insp-table mono">
+                    <thead><tr><th></th><th class="f1-text insp-f1">F1</th><th class="f2-text" id="insp-col2">F2</th></tr></thead>
+                    <tbody id="insp-rows"></tbody>
+                  </table>
+                  <div class="insp-map" id="insp-map"></div>
+                </aside>
               </div>
             </section>
 
@@ -633,7 +647,7 @@
       </div>
 
       <!-- ================================================================
-           STATUS BAR: message, cursor, selection, data inspector
+           STATUS BAR: message, cursor, selection
            ================================================================ -->
       <footer class="statusbar">
         <div class="status-pill" id="status-pill" data-state="idle">
@@ -647,16 +661,6 @@
           <span id="hex-selection-info" class="hex-sel-info"></span>
         </div>
 
-        <div class="data-inspector" id="data-inspector-grid" title="Values at the hex cursor">
-          <span class="insp"><em>u8</em><strong id="insp-u8">—</strong></span>
-          <span class="insp"><em>i8</em><strong id="insp-i8">—</strong></span>
-          <span class="insp"><em>u16 LoHi</em><strong id="insp-u16le" class="cyan">—</strong></span>
-          <span class="insp"><em>u16 HiLo</em><strong id="insp-u16be">—</strong></span>
-          <span class="insp"><em>u32 LoHi</em><strong id="insp-u32le">—</strong></span>
-          <span class="insp"><em>u32 HiLo</em><strong id="insp-u32be">—</strong></span>
-          <span class="insp"><em>bin</em><strong id="insp-bin">—</strong></span>
-          <span class="insp"><em>ascii</em><strong id="insp-ascii" class="amber">—</strong></span>
-        </div>
       </footer>
     </div>
 

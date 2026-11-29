@@ -17,6 +17,7 @@
 //   context-menu.js right-click menu
 //   project.js      projects (.hxr): files, definitions, bookmarks, unsaved edits
 //   a2l.js          A2L (ASAP2 / DAMOS) import: map names, scalings, axes
+//   inspector.js    Hex: values at the cursor (F1 / F2) and the map there
 //   overview.js     Overview page: ECU, what changed, where, map gallery (opened with each file)
 //   theme.js        light / dark theme (button in the top bar; public/theme-boot.js
 //                   applies the saved theme before the first paint)
@@ -33,6 +34,7 @@ import './modules/explorer.js';
 import './modules/overview.js';
 import './modules/bookmarks.js';
 import './modules/hex-view.js';
+import './modules/inspector.js';
 import './modules/edits.js';
 import './modules/clipboard.js';
 import './modules/hex-tools.js';

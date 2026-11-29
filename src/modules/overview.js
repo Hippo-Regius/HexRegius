@@ -33,7 +33,7 @@ let sortBy = 'change';
 const n = (v) => Number(v).toLocaleString('en-US');
 
 /** "▲ +8.4 %" / "▼ −4.0 %": the arrow and the sign carry the direction. */
-function fmtPct(v) {
+export function fmtPct(v) {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
   if (v > 0) return `▲ +${v.toFixed(1)} %`;
   if (v < 0) return `▼ −${Math.abs(v).toFixed(1)} %`;
@@ -204,7 +204,7 @@ function cardHtml({ m, idx }) {
 }
 
 /** Thumbnail of a map: one pixel per value, scaled up by CSS, colored by value. */
-function drawThumb(canvas, m) {
+export function drawThumb(canvas, m) {
   const cols = Math.max(1, m.cols || 1);
   const rows = Math.max(1, m.rows || 1);
   const buf = state.activeBytes;
