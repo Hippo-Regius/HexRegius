@@ -14,11 +14,11 @@
            TOP BAR: files, ECU identification, save / export
            ================================================================ -->
       <header class="topbar" data-tauri-drag-region>
-        <div class="brand" data-tauri-drag-region>
-          <span class="brand-mark" aria-hidden="true" data-tauri-drag-region></span>
-          <div class="brand-text" data-tauri-drag-region>
-            <h1 data-tauri-drag-region><span class="brand-wordmark" role="img" aria-label="HexRegius" data-tauri-drag-region></span></h1>
-            <span class="brand-sub" data-tauri-drag-region>By AAE PERFORMANCE</span>
+        <div class="brand" id="brand-home" role="button" tabindex="0" aria-label="Home screen">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div class="brand-text">
+            <h1><span class="brand-wordmark" role="img" aria-label="HexRegius"></span></h1>
+            <span class="brand-sub">By AAE PERFORMANCE</span>
           </div>
         </div>
 
@@ -97,6 +97,15 @@
           <h2 class="welcome-title"><span class="welcome-logo" role="img" aria-label="HexRegius"></span></h2>
           <p class="welcome-sub">ECU binary suite — hex editor, map finder, 2D / 3D viewer, ECU identification.</p>
 
+          <!-- Files still loaded (back home with the logo): return to them -->
+          <button type="button" class="welcome-resume hidden" id="btn-welcome-resume">
+            <span class="welcome-card-icon f1"><i data-lucide="arrow-left"></i></span>
+            <span class="welcome-resume-text">
+              <span class="welcome-card-title" id="welcome-resume-title">Back to the files</span>
+              <span class="welcome-card-sub" id="welcome-resume-sub"></span>
+            </span>
+          </button>
+
           <div class="welcome-actions">
             <button type="button" class="welcome-card" id="btn-welcome-open">
               <span class="welcome-card-icon f1"><i data-lucide="folder-open"></i></span>
@@ -107,6 +116,11 @@
               <span class="welcome-card-icon f2"><i data-lucide="git-compare"></i></span>
               <span class="welcome-card-title">Compare two files</span>
               <span class="welcome-card-sub">ORI vs MOD: differences, maps, ECU check</span>
+            </button>
+            <button type="button" class="welcome-card" id="btn-welcome-new-project">
+              <span class="welcome-card-icon f2"><i data-lucide="folder-plus"></i></span>
+              <span class="welcome-card-title">New project</span>
+              <span class="welcome-card-sub">Pick File 1 (and File 2), then save the work as a .hxr</span>
             </button>
             <button type="button" class="welcome-card" id="btn-welcome-project">
               <span class="welcome-card-icon f1"><i data-lucide="briefcase"></i></span>

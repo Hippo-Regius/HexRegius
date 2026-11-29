@@ -4,6 +4,7 @@
 
 import {
   Activity,
+  ArrowLeft,
   ArrowLeftRight,
   Binary,
   Bookmark,
@@ -22,6 +23,7 @@ import {
   FileDiff,
   FileSpreadsheet,
   FolderOpen,
+  FolderPlus,
   GitCompare,
   LayoutDashboard,
   LayoutGrid,
@@ -51,6 +53,7 @@ import {
 
 const icons = {
   Activity,
+  ArrowLeft,
   ArrowLeftRight,
   Binary,
   Bookmark,
@@ -69,6 +72,7 @@ const icons = {
   FileDiff,
   FileSpreadsheet,
   FolderOpen,
+  FolderPlus,
   GitCompare,
   LayoutDashboard,
   LayoutGrid,

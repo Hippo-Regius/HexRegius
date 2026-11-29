@@ -1,16 +1,18 @@
-// Home screen (no file open), recent files and drag & drop.
+// Home screen, recent files and drag & drop. The logo of the top bar comes
+// back here without closing the files (a "Back to" card returns to them).
 
 import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { escapeHtml, setStatus } from './utils.js';
 import { openFiles } from './files.js';
-import { openProject } from './project.js';
+import { openProject, saveProject } from './project.js';
+import { state } from './state.js';
 
 /* global __APP_VERSION__ */
 // Version number (injected by Vite from package.json)
 const versionEl = document.getElementById('app-version');
 if (versionEl) versionEl.textContent = `HexRegius v${__APP_VERSION__}`;
-document.querySelector('.brand')?.setAttribute('title', `HexRegius v${__APP_VERSION__}`);
+document.querySelector('.brand')?.setAttribute('title', `Home screen — HexRegius v${__APP_VERSION__}`);
 
 const RECENT_KEY = 'hexregius.recent';
 const RECENT_MAX = 8;
@@ -22,6 +24,41 @@ const baseName = (p) => String(p).split(/[\\/]/).pop();
 export function showWorkspace() {
   document.body.classList.remove('no-file');
 }
+
+/**
+ * Home screen. The loaded files stay loaded (edits included): the
+ * "Back to" card returns to them, opening other files asks first.
+ */
+export function showHome() {
+  const loaded = state.activeBytes.length > 0;
+  const resume = document.getElementById('btn-welcome-resume');
+  resume?.classList.toggle('hidden', !loaded);
+  if (loaded) {
+    const names = state.isSingleMode ? state.file1Name : `${state.file1Name} vs ${state.file2Name}`;
+    document.getElementById('welcome-resume-title').textContent = `Back to ${names}`;
+    document.getElementById('welcome-resume-sub').textContent = state.editedCount
+      ? `${state.editedCount} edited byte(s) not saved yet`
+      : 'Continue where you were';
+  }
+  renderRecent();
+  document.body.classList.add('no-file');
+}
+
+const brand = document.getElementById('brand-home');
+brand?.addEventListener('click', showHome);
+brand?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    showHome();
+  }
+});
+
+document.getElementById('btn-welcome-resume')?.addEventListener('click', () => {
+  if (!state.activeBytes.length) return;
+  showWorkspace();
+  // The views were hidden: let them measure and draw again.
+  window.dispatchEvent(new Event('resize'));
+});
 
 // --- Recent files ----------------------------------------------------------------
 function readRecent() {
@@ -107,6 +144,15 @@ async function pickFile(title) {
 document.getElementById('btn-welcome-open')?.addEventListener('click', async () => {
   const p = await pickFile('Open a dump');
   if (p) openFiles(p);
+});
+
+// New project: the files of the work, then where to keep it (.hxr).
+document.getElementById('btn-welcome-new-project')?.addEventListener('click', async () => {
+  const p1 = await pickFile('New project — File 1: original / reference');
+  if (!p1) return;
+  const p2 = await pickFile('New project — File 2: modified (Cancel: File 1 only)');
+  if (!(await openFiles(p1, p2 || null))) return;
+  await saveProject();
 });
 
 document.getElementById('btn-welcome-compare')?.addEventListener('click', async () => {
