@@ -2940,7 +2940,7 @@ body.no-file .status-cursor {
 }
 
 /* ============================================================================
-   HEX: panel "At the cursor" (inspector.js), right of the hex editor
+   HEX: panel "Map at the cursor" (inspector.js), right of the hex editor
    ============================================================================ */
 .hex-body {
   flex: 1;
@@ -2969,46 +2969,10 @@ body.no-file .status-cursor {
 body.no-file .hex-inspector {
   display: none;
 }
-.insp-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-.insp-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-.insp-table th {
-  padding: 0 0 4px;
-  text-align: left;
-  font-family: var(--font-sans);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-.insp-table td {
-  height: 22px;
-  padding: 0 4px 0 0;
-  white-space: nowrap;
-}
-.insp-table td:first-child {
-  width: 64px;
-  color: var(--text-muted);
-  font-family: var(--font-sans);
-  font-size: 11.5px;
-}
-.insp-table td.insp-diff {
-  font-weight: 700;
-}
-.hex-inspector.single .insp-f1 {
-  display: none;
-}
 .insp-map {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
 }
 .insp-map-top {
   display: flex;

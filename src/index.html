@@ -386,7 +386,7 @@
 
                 <button type="button" id="btn-hex-tools-toggle" class="btn btn-soft btn-icon" title="Find, replace & fill (Ctrl+F)"><i data-lucide="search"></i></button>
                 <button type="button" id="btn-hex-sync" class="btn btn-soft btn-icon" disabled title="Re-analyze the edited buffer (blocks & maps)"><i data-lucide="refresh-cw"></i></button>
-                <button type="button" id="btn-hex-inspector" class="btn btn-soft btn-icon" title="Show / hide the values and the map at the cursor"><i data-lucide="panel-right"></i></button>
+                <button type="button" id="btn-hex-inspector" class="btn btn-soft btn-icon" title="Show / hide the map at the cursor"><i data-lucide="panel-right"></i></button>
 
                 <div class="toolbar-spacer"></div>
                 <span id="hex-dirty-badge" class="pill pill-amber hidden">Unsaved</span>
@@ -402,13 +402,8 @@
                     <div class="hex-viewport" id="hex-viewport"></div>
                   </div>
                 </div>
-                <!-- At the cursor: values read every way (F1 / F2) and the map there (inspector.js) -->
-                <aside class="hex-inspector" id="hex-inspector" aria-label="At the cursor">
-                  <div class="insp-head"><span class="ov-lbl">At the cursor</span><span class="mono-muted" id="insp-off">—</span></div>
-                  <table class="insp-table mono">
-                    <thead><tr><th></th><th class="f1-text insp-f1">F1</th><th class="f2-text" id="insp-col2">F2</th></tr></thead>
-                    <tbody id="insp-rows"></tbody>
-                  </table>
+                <!-- The map that contains the hex cursor (inspector.js) -->
+                <aside class="hex-inspector" id="hex-inspector" aria-label="Map at the cursor">
                   <div class="insp-map" id="insp-map"></div>
                 </aside>
               </div>

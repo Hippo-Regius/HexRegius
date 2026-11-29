@@ -1,10 +1,7 @@
-// Hex: panel "At the cursor", right of the hex editor.
-// - the bytes at the cursor read every way (8 / 16 / 32-bit, signed,
-//   float, both byte orders), File 1 and File 2 side by side; a File 2
-//   value that differs is marked ▲ (higher) or ▼ (lower);
-// - the map that contains the cursor, with its thumbnail and its change.
-// Updated on every cursor move ('hexregius:cursor'); shown / hidden by the
-// button of the hex toolbar (remembered).
+// Hex: panel "Map at the cursor", right of the hex editor: the map that
+// contains the cursor, with its thumbnail, its change and the cell of the
+// cursor. Updated on every cursor move ('hexregius:cursor'); shown / hidden
+// by the button of the hex toolbar (remembered).
 
 import { state } from './state.js';
 import { escapeHtml, fmtHex } from './utils.js';
@@ -13,40 +10,6 @@ import { defTitle, getMapDef } from './map-defs.js';
 import { drawThumb, fmtPct } from './overview.js';
 
 const SHOW_KEY = 'hexregius.inspector';
-
-// [label, bytes needed, read(DataView)]
-const ROWS = [
-  ['u8', 1, (dv) => dv.getUint8(0)],
-  ['s8', 1, (dv) => dv.getInt8(0)],
-  ['u16 LoHi', 2, (dv) => dv.getUint16(0, true)],
-  ['u16 HiLo', 2, (dv) => dv.getUint16(0, false)],
-  ['s16 LoHi', 2, (dv) => dv.getInt16(0, true)],
-  ['s16 HiLo', 2, (dv) => dv.getInt16(0, false)],
-  ['u32 LoHi', 4, (dv) => dv.getUint32(0, true)],
-  ['u32 HiLo', 4, (dv) => dv.getUint32(0, false)],
-  ['f32 LoHi', 4, (dv) => dv.getFloat32(0, true)],
-  ['f32 HiLo', 4, (dv) => dv.getFloat32(0, false)],
-  ['bin', 1, (dv) => dv.getUint8(0).toString(2).padStart(8, '0')],
-  ['ascii', 1, (dv) => {
-    const b = dv.getUint8(0);
-    return b >= 32 && b <= 126 ? `'${String.fromCharCode(b)}'` : '.';
-  }],
-];
-
-/** Values of every row at `off`, or null where the file is too short. */
-function readRows(buf, off) {
-  const rem = buf.length - off;
-  return ROWS.map(([, need, read]) => {
-    if (!buf.length || rem < need) return null;
-    return read(new DataView(buf.buffer, buf.byteOffset + off, need));
-  });
-}
-
-function fmtValue(v) {
-  if (v === null) return '—';
-  if (typeof v === 'number' && !Number.isInteger(v)) return Number.isFinite(v) ? String(Number(v.toPrecision(6))) : 'NaN';
-  return String(v);
-}
 
 let lastMap = null;
 
@@ -83,32 +46,7 @@ function renderMap(off) {
 function render() {
   const panel = document.getElementById('hex-inspector');
   if (!panel || panel.classList.contains('hidden-insp') || !state.activeBytes.length) return;
-  const off = state.cursorOffset;
-  const compare = !state.isSingleMode;
-  panel.classList.toggle('single', !compare);
-  const col2 = document.getElementById('insp-col2');
-  if (col2) {
-    col2.textContent = compare ? 'F2' : 'Value';
-    col2.classList.toggle('f2-text', compare);
-  }
-  document.getElementById('insp-off').textContent = fmtHex(off);
-
-  const v2 = readRows(state.activeBytes, off);
-  const v1 = compare ? readRows(state.baseBytes, off) : null;
-  document.getElementById('insp-rows').innerHTML = ROWS.map(([label], i) => {
-    const a = v1 ? v1[i] : null;
-    const b = v2[i];
-    let mark = '';
-    let cls = '';
-    if (compare && a !== null && b !== null && a !== b && !(Number.isNaN(a) && Number.isNaN(b))) {
-      cls = ' class="insp-diff"';
-      if (Number.isFinite(a) && Number.isFinite(b)) mark = b > a ? '▲ ' : '▼ ';
-    }
-    const f1 = compare ? `<td class="insp-f1">${fmtValue(a)}</td>` : '';
-    return `<tr><td>${label}</td>${f1}<td${cls}>${mark}${fmtValue(b)}</td></tr>`;
-  }).join('');
-
-  renderMap(off);
+  renderMap(state.cursorOffset);
 }
 
 function applyShown(shown) {

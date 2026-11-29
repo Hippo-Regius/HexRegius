@@ -17,7 +17,7 @@
 //   context-menu.js right-click menu
 //   project.js      projects (.hxr): files, definitions, bookmarks, unsaved edits
 //   a2l.js          A2L (ASAP2 / DAMOS) import: map names, scalings, axes
-//   inspector.js    Hex: values at the cursor (F1 / F2) and the map there
+//   inspector.js    Hex: panel "Map at the cursor"
 //   overview.js     Overview page: ECU, what changed, where, map gallery (opened with each file)
 //   theme.js        light / dark theme (button in the top bar; public/theme-boot.js
 //                   applies the saved theme before the first paint)
