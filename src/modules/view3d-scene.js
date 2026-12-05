@@ -158,7 +158,8 @@ function buildSurfaceGeometry(values, rows, cols, cell, W, D, minZ, maxZ, H) {
       pos[i * 3] = c * cell - W / 2;
       pos[i * 3 + 1] = norm * H;
       pos[i * 3 + 2] = r * cell - D / 2;
-      color.setHSL((1 - norm) * 0.65, 0.85, 0.52);
+      // Full saturation: the lights must not turn the rainbow into pastels.
+      color.setHSL((1 - norm) * 0.65, 1, 0.5);
       col[i * 3] = color.r;
       col[i * 3 + 1] = color.g;
       col[i * 3 + 2] = color.b;
@@ -494,8 +495,8 @@ function init3DScene() {
   // Intensities for three.js physical lights (r155+): a light lights about
   // intensity / PI of the color, so the old values (0.65 / 0.9 / 0.35) left
   // the surface at half its brightness, rainbow colors included.
-  scene3d.add(new THREE.AmbientLight(0xffffff, 1.9));
-  const dir = new THREE.DirectionalLight(0xffffff, 1.7);
+  scene3d.add(new THREE.AmbientLight(0xffffff, 1.6));
+  const dir = new THREE.DirectionalLight(0xffffff, 1.5);
   dir.position.set(15, 25, 15);
   scene3d.add(dir);
   const dir2 = new THREE.DirectionalLight(0x93c5fd, 0.7);
@@ -721,7 +722,7 @@ export function draw3DMap() {
   const geom = buildSurfaceGeometry(z, rows, cols, cell, W, D, minZ, maxZ, H);
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.5,
+    roughness: 0.85, // matte: no white sheen over the colors
     metalness: 0, // metal darkens the colors (less diffuse light)
     side: THREE.DoubleSide,
   });
