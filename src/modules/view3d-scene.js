@@ -491,11 +491,14 @@ function init3DScene() {
     if (controls3d) controls3d.autoRotate = false;
   });
 
-  scene3d.add(new THREE.AmbientLight(0xffffff, 0.65));
-  const dir = new THREE.DirectionalLight(0xffffff, 0.9);
+  // Intensities for three.js physical lights (r155+): a light lights about
+  // intensity / PI of the color, so the old values (0.65 / 0.9 / 0.35) left
+  // the surface at half its brightness, rainbow colors included.
+  scene3d.add(new THREE.AmbientLight(0xffffff, 1.9));
+  const dir = new THREE.DirectionalLight(0xffffff, 1.7);
   dir.position.set(15, 25, 15);
   scene3d.add(dir);
-  const dir2 = new THREE.DirectionalLight(0x93c5fd, 0.35);
+  const dir2 = new THREE.DirectionalLight(0x93c5fd, 0.7);
   dir2.position.set(-15, 12, -10);
   scene3d.add(dir2);
 
@@ -718,8 +721,8 @@ export function draw3DMap() {
   const geom = buildSurfaceGeometry(z, rows, cols, cell, W, D, minZ, maxZ, H);
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.45,
-    metalness: 0.15,
+    roughness: 0.5,
+    metalness: 0, // metal darkens the colors (less diffuse light)
     side: THREE.DoubleSide,
   });
   mesh3d = new THREE.Mesh(geom, mat);
