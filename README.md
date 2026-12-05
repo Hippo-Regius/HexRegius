@@ -8,7 +8,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/compare-3d-overlay.png" alt="Original and modified map compared in 3D" width="900">
+  <img src="docs/screenshots/overview.png" alt="Overview of an ORI / Stage 1 comparison" width="900"><br>
+  <sub>Overview of an ORI / Stage 1 comparison: ECU, what changed, where, and the changed maps</sub>
 </p>
 
 ---
@@ -21,21 +22,16 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 
 ## Features
 
+**Overview page**
+- Opens with each file: ECU type and references, and whether File 1 and File 2 come from the same ECU
+- Key numbers: bytes changed, maps raised and lowered, average change on the changed maps
+- Where the changes (or the maps) are across the file: a click opens the hex editor there
+- The changed maps as thumbnails colored by value, sorted by biggest change, address or size: a click opens the map
+
 **Single-file analysis**
-- Detection of maps with a header (Bosch Kennfeld format, 16-bit LoHi or HiLo)
+- Detection of maps with a header (Bosch Kennfeld format, 16-bit LoHi or HiLo, signed or unsigned)
 - Search for maps without a header, ranked as *detected* or *potential* depending on how regular the surface is
 - ECU identification: ECU type, hardware and software references (Bosch EDC17 / MED17 / MD1 / MG1, VAG, PSA, Renault), with the offset of each value so you can check it in the editor
-
-<table>
-  <tr>
-    <td><img src="docs/screenshots/maps-hex-2d.png" alt="Detected maps, hex editor and 2D view"></td>
-    <td><img src="docs/screenshots/ecu-identification.png" alt="ECU identification panel"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Detected maps with the hex editor and the 2D curve</sub></td>
-    <td align="center"><sub>ECU identification, each value linked to its offset</sub></td>
-  </tr>
-</table>
 
 **Comparing two files**
 - List of modified zones, with the number of differing bytes and the similarity rate
@@ -45,9 +41,27 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 - Comparison report export as a text file
 
 <p align="center">
-  <img src="docs/screenshots/compare-hex.png" alt="ORI and MOD side by side in the hex editor" width="900"><br>
-  <sub>ORI and MOD side by side: differing bytes highlighted, list of modified zones on the left</sub>
+  <img src="docs/screenshots/compare-hex.png" alt="ORI and Stage 1 side by side in the hex editor" width="900"><br>
+  <sub>ORI and Stage 1 side by side, differing bytes highlighted; on the right, the map at the cursor and its change</sub>
 </p>
+
+**Visualization**
+- 3D map view: File 1 and File 2 overlaid, colors by value, vertical scale, value on every point
+- 2D view of the whole file, with a minimap to move around
+- "Map at the cursor" panel next to the hex editor: thumbnail, change and cell under the cursor
+- Several layouts: tabs, side by side, 2D at the bottom, full view
+- Light and dark themes
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/map-3d.png" alt="Map in 3D, Stage 1 over the original"></td>
+    <td><img src="docs/screenshots/map-table.png" alt="Map table with its axes"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>A changed map in 3D: Stage 1 in color, the original as a green mesh</sub></td>
+    <td align="center"><sub>The same map as a table, with its axes</sub></td>
+  </tr>
+</table>
 
 **Editing**
 - Map table: the selected map as a grid of values with its axes and a heat map; select cells (click, drag, Shift, row / column headers) and apply + %, + value, = value, × factor or smoothing, or step with the + / − keys
@@ -59,16 +73,19 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 - Bookmarks saved per file
 - Value inspector at the cursor (8, 16 and 32 bits, LoHi and HiLo, binary, ASCII)
 - Re-analysis of the file after editing
+- Projects (`.hxr`): files, map definitions, bookmarks and unsaved edits saved together
+- "Apply to…": copy the changes from File 1 to File 2 onto another file of the same ECU and software
 
-**Visualization**
-- 2D view of the whole file, with a minimap to move around
-- 3D map view: vertical scale, mesh grid, value shown on every point
-- Several layouts: tabs, side by side, 2D at the bottom, full view
-
-<p align="center">
-  <img src="docs/screenshots/map-3d.png" alt="Map shown in 3D" width="900"><br>
-  <sub>A detected map in 3D, with the 2D curve and the minimap below</sub>
-</p>
+<table>
+  <tr>
+    <td><img src="docs/screenshots/ecu-identification.png" alt="ECU identification panel"></td>
+    <td><img src="docs/screenshots/layout-full-light.png" alt="Full layout in the light theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>ECU identification, each value linked to its offset</sub></td>
+    <td align="center"><sub>Full layout (hex, 3D and 2D) in the light theme</sub></td>
+  </tr>
+</table>
 
 > HexRegius does not recalculate checksums. Edited files must go through your flashing tool, which takes care of it before writing.
 
@@ -78,11 +95,15 @@ Download the Windows installer of the latest version from the [Releases](../../r
 
 ## Getting started
 
-1. **File 1**: open the file to analyze, or the original file if you are comparing.
-2. **File 2** (optional): open the modified file, then click **Compare Files**.
-3. Pick a map or a difference in the left panel: the hex editor, the 2D view and the 3D view all jump to it.
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Home screen" width="720">
+</p>
 
-You can also drag and drop one or two files into the window. A quick guide shows up the first time you open a file; you can replay it from the Guide button.
+1. **Open a file** to analyze it, or **Compare two files**: the original first (File 1), then the modified one (File 2).
+2. The **Overview** shows what the file holds or what changed. Click a map to open it, or a spot of the strip to open the hex editor there.
+3. Pick a map or a difference in the side panel: the hex editor, the 2D view and the 3D view all jump to it.
+
+You can also drag and drop one or two files into the window. The logo at the top left brings back the home screen without closing the files. A quick guide shows up the first time you open a file; you can replay it from the Guide button.
 
 ### Keyboard shortcuts
 
