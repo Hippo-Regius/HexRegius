@@ -722,19 +722,27 @@ body.no-file .welcome {
   place-items: center;
 }
 body.no-file .main-area,
-body.no-file .file-controls {
-  display: none;
-}
-/* Home screen: only the light / dark button stays in the top bar, at the
-   right next to the window buttons. */
+body.no-file .file-controls,
 body.no-file .topbar-right {
-  margin-left: auto;
-}
-body.no-file .topbar-right > :not(#btn-theme) {
   display: none;
 }
-body.no-file .win-controls {
-  margin-left: 0;
+/* Light / dark button in the top right corner of the home screen (the top
+   bar's own button is hidden there with the rest of its right part). */
+.welcome {
+  position: relative;
+}
+.welcome-theme {
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  height: 34px;
+  padding: 0 14px;
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+.welcome-theme:hover {
+  color: var(--text);
 }
 
 .welcome-inner {

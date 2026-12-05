@@ -1,4 +1,5 @@
-// Light / dark theme: the button in the top bar, saved in localStorage.
+// Light / dark theme: the button in the top bar and the one of the home
+// screen, saved in localStorage.
 //
 // public/theme-boot.js applies the saved theme before the first paint.
 // The CSS colors are tokens (styles.css, :root = dark, [data-theme='light']).
@@ -22,8 +23,15 @@ export function themeRgba(name, alpha) {
 }
 
 function updateButton() {
+  const dark = currentTheme() === 'dark';
+  const title = dark ? 'Switch to the light theme' : 'Switch to the dark theme';
   const btn = document.getElementById('btn-theme');
-  if (btn) btn.title = currentTheme() === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme';
+  if (btn) btn.title = title;
+  // Home screen button: its label names the theme it switches to.
+  const home = document.getElementById('btn-theme-home');
+  if (home) home.title = title;
+  const label = document.getElementById('lbl-theme-home');
+  if (label) label.textContent = dark ? 'Light theme' : 'Dark theme';
 }
 
 export function setTheme(theme) {
@@ -37,7 +45,9 @@ export function setTheme(theme) {
   window.dispatchEvent(new CustomEvent('themechange', { detail: currentTheme() }));
 }
 
-document.getElementById('btn-theme')?.addEventListener('click', () => {
-  setTheme(currentTheme() === 'dark' ? 'light' : 'dark');
-});
+for (const id of ['btn-theme', 'btn-theme-home']) {
+  document.getElementById(id)?.addEventListener('click', () => {
+    setTheme(currentTheme() === 'dark' ? 'light' : 'dark');
+  });
+}
 updateButton();
