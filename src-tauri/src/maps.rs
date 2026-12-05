@@ -51,6 +51,8 @@ pub(crate) struct Quality {
     pub distinct: f64,
     /// Range (max - min).
     pub span: u32,
+    /// Mean gap between neighbours, in value (not divided by the range).
+    pub avg_step: f64,
     /// Smoothness measured on the "robust" range (ignoring the top and bottom 5 %
     /// of values): an isolated spike no longer makes noise look smooth.
     pub smooth_robust: f64,
@@ -134,6 +136,7 @@ pub(crate) fn grid_quality(vals: &[u16], cols: usize, rows: usize) -> Option<Qua
         flat: flat_n as f64 / e,
         distinct: sorted.len() as f64 / n as f64,
         span,
+        avg_step,
         smooth_robust: 1.0 - (avg_step / robust_span).min(1.0),
         trend: by_rows.max(by_cols),
     })
@@ -226,20 +229,38 @@ fn header_map_at(buf: &[u8], off: usize) -> Option<Found> {
             continue;
         }
         // Values may be stored row by row along X or along Y, and may be
-        // signed: keep the reading that gives the cleanest surface.
-        let mut best: Option<(Quality, usize, bool)> = None;
+        // signed. The map is kept if one of the readings gives a clean
+        // surface; the reading used is the one with the smallest gaps between
+        // neighbours, in value. Not the best `smooth`: that gap is divided by
+        // the range, and small negative values read unsigned (-228 = 65308)
+        // stretch the range so much that the wrong reading looked smoother.
+        // Both readings only differ when the values cross 0 or 0x8000: all
+        // in 0..32767, the gaps are equal and unsigned is kept.
+        let mut readings: Vec<(Quality, usize, bool)> = Vec::with_capacity(4);
         for signed in [false, true] {
             let vals = read_grid(buf, data, n, be, signed);
             for width in [nx, ny] {
-                if let Some(q) = grid_quality(&vals, width, n / width)
-                    && q.is_header_map()
-                    && best.is_none_or(|(b, ..)| q.smooth > b.smooth)
-                {
-                    best = Some((q, width, signed));
+                if let Some(q) = grid_quality(&vals, width, n / width) {
+                    readings.push((q, width, signed));
                 }
             }
         }
-        let (q, width, signed) = best?;
+        if !readings.iter().any(|(q, ..)| q.is_header_map()) {
+            continue;
+        }
+        // Sign: smallest gaps (first reading, unsigned, on a tie).
+        // (min_by keeps the first of equal elements.)
+        let by_gap = |a: &&(Quality, usize, bool), b: &&(Quality, usize, bool)| {
+            a.0.avg_step.total_cmp(&b.0.avg_step)
+        };
+        let signed = readings.iter().min_by(by_gap)?.2;
+        // Orientation, for that sign: best clean surface, as before; if neither
+        // passes in that sign, the smallest gaps.
+        let same_sign = || readings.iter().filter(|r| r.2 == signed);
+        let (q, width, signed) = *same_sign()
+            .filter(|r| r.0.is_header_map())
+            .reduce(|best, r| if r.0.smooth > best.0.smooth { r } else { best })
+            .or_else(|| same_sign().min_by(by_gap))?;
         // Rows stored along X: the columns follow the X axis, the rows the Y axis.
         let (col_axis, row_axis) = if width == nx { (ax, ay) } else { (ay, ax) };
         return Some(Found {
@@ -569,6 +590,65 @@ mod tests {
             .find(|m| m.offset == 2000 + 4 + 18 * 2 + 5 * 2)
             .expect("18x5 map");
         assert_eq!((m2.suggested_cols, m2.big_endian), (18, true));
+    }
+
+    /// Header map whose values are given (row by row, nx columns).
+    fn header_map_with(nx: usize, ny: usize, vals: &[i32]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&w(nx as u16, false));
+        out.extend_from_slice(&w(ny as u16, false));
+        for i in 0..nx {
+            out.extend_from_slice(&w((800 + i * 250) as u16, false));
+        }
+        for j in 0..ny {
+            out.extend_from_slice(&w((10 + j * 10) as u16, false));
+        }
+        for &v in vals {
+            out.extend_from_slice(&w(v as i16 as u16, false));
+        }
+        out
+    }
+
+    #[test]
+    fn small_negative_values_make_a_signed_map() {
+        // As in an EDC17CP14 map: a first column of small negative values
+        // (-228, stored FF1C), then 0, then a positive gradient. Read unsigned,
+        // the 65308 values stretched the range so much that the surface looked
+        // smoother than the right (signed) reading.
+        let (nx, ny) = (12, 16);
+        let vals: Vec<i32> = (0..ny)
+            .flat_map(|r| {
+                (0..nx).map(move |c| match c {
+                    0 => -228,
+                    1 => 0,
+                    _ => 137 + r as i32 * 40 + c as i32 * 15,
+                })
+            })
+            .collect();
+        let mut buf = vec![0u8; 4096];
+        let m = header_map_with(nx, ny, &vals);
+        buf[64..64 + m.len()].copy_from_slice(&m);
+        let (maps, _) = detect_single_file_maps(&buf);
+        let map = maps
+            .iter()
+            .find(|x| x.offset == 64 + 4 + nx * 2 + ny * 2)
+            .expect("header map");
+        assert!(map.signed, "map read unsigned (score {})", map.map_score);
+        assert_eq!(map.suggested_cols, nx);
+
+        // Every value in 0..32767: both readings are the same, unsigned kept.
+        let pos: Vec<i32> = (0..nx * ny)
+            .map(|i| 1000 + (i / nx) as i32 * 37 + (i % nx) as i32 * 21)
+            .collect();
+        let mut buf = vec![0u8; 4096];
+        let m = header_map_with(nx, ny, &pos);
+        buf[64..64 + m.len()].copy_from_slice(&m);
+        let (maps, _) = detect_single_file_maps(&buf);
+        let map = maps
+            .iter()
+            .find(|x| x.method == "header")
+            .expect("header map");
+        assert!(!map.signed);
     }
 
     #[test]
