@@ -140,6 +140,8 @@ export function updateEditBadges() {
   if (saveBtn) saveBtn.disabled = count === 0;
   if (undoBtn) undoBtn.disabled = state.undoStack.length === 0;
   if (redoBtn) redoBtn.disabled = state.redoStack.length === 0;
+  // Shared signal: the bytes changed (map thumbnails: inspector.js, overview.js).
+  window.dispatchEvent(new CustomEvent('hexregius:edited'));
 }
 
 export function undoEdit() {

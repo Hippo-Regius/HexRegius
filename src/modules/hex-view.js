@@ -57,6 +57,16 @@ export function initHexEditor() {
 }
 
 export const hexScroller = document.getElementById('hex-scroller');
+let pendingScrollRow = null; // row to bring into view once the Hex is visible
+
+/** Brings a row into view (centered) if it is not already visible. */
+function scrollToRow(row) {
+  const targetTop = row * HEX_ROW_HEIGHT;
+  const viewH = hexScroller.clientHeight;
+  if (targetTop < hexScroller.scrollTop || targetTop > hexScroller.scrollTop + viewH - HEX_ROW_HEIGHT * 2) {
+    hexScroller.scrollTop = Math.max(0, targetTop - Math.floor(viewH / 2));
+  }
+}
 function alignSideBySideHeader() {
   const header = document.getElementById('hex-col-header');
   const viewport = document.getElementById('hex-viewport');
@@ -134,6 +144,13 @@ export function renderHexViewport() {
   if (maxLen === 0) return;
 
   const totalRows = Math.ceil(maxLen / BYTES_PER_ROW);
+  // A scroll asked while the Hex was hidden (another tab, the Overview):
+  // done now that it has a height again.
+  if (pendingScrollRow !== null && hexScroller.clientHeight) {
+    const row = pendingScrollRow;
+    pendingScrollRow = null;
+    scrollToRow(row);
+  }
   const scrollTop = hexScroller.scrollTop;
   const viewH = hexScroller.clientHeight || 400;
 
@@ -413,10 +430,12 @@ function moveCursor(clamped, scrollIntoView) {
 
   if (scrollIntoView && hexScroller) {
     const row = Math.floor(clamped / BYTES_PER_ROW);
-    const targetTop = row * HEX_ROW_HEIGHT;
-    const viewH = hexScroller.clientHeight || 400;
-    if (targetTop < hexScroller.scrollTop || targetTop > hexScroller.scrollTop + viewH - HEX_ROW_HEIGHT * 2) {
-      hexScroller.scrollTop = Math.max(0, targetTop - Math.floor(viewH / 2));
+    // Hidden (display: none): scrollTop would be ignored, scroll once shown.
+    if (hexScroller.clientHeight) {
+      pendingScrollRow = null;
+      scrollToRow(row);
+    } else {
+      pendingScrollRow = row;
     }
   }
 

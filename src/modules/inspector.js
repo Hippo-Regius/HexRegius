@@ -79,3 +79,8 @@ document.getElementById('btn-hex-inspector')?.addEventListener('click', () => {
 });
 
 window.addEventListener('hexregius:cursor', render);
+// An edit, undo or redo: the thumbnail of the map is drawn again.
+window.addEventListener('hexregius:edited', () => {
+  lastMap = null;
+  render();
+});

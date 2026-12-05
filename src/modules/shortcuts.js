@@ -7,6 +7,9 @@ import { redoEdit, undoEdit } from './edits.js';
 
 window.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  // Home screen shown (files possibly still loaded behind it): these act on
+  // the hidden workspace, e.g. Ctrl+Z would undo an edit out of sight.
+  if (document.body.classList.contains('no-file')) return;
   const key = e.key.toLowerCase();
 
   if (key === 'z' || key === 'y') {

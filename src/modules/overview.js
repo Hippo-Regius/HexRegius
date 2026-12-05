@@ -29,6 +29,7 @@ const HEAT = [
 let summaryRef = null;
 let ecuRef = null;
 let sortBy = 'change';
+let thumbsStale = false; // edits since the thumbnails were drawn
 
 const n = (v) => Number(v).toLocaleString('en-US');
 
@@ -93,7 +94,10 @@ function renderStats() {
   }
   const len = fileLength() || 1;
   const total = summaryRef?.total_diff_bytes ?? 0;
-  setStat(1, 'Bytes changed', n(total), `${((total / len) * 100).toFixed(2)} % of the file · ${n(state.blocksTotal)} blocks`);
+  const share = (total / len) * 100;
+  // A few bytes in a big file: not "0.00 %", which reads as no change.
+  const shareTxt = total > 0 && share < 0.01 ? '< 0.01' : share.toFixed(2);
+  setStat(1, 'Bytes changed', n(total), `${shareTxt} % of the file · ${n(state.blocksTotal)} blocks`);
 
   const maps = state.maps;
   const up = maps.filter((m) => mapDirection(m) > 0).length;
@@ -245,6 +249,7 @@ export function drawThumb(canvas, m) {
 function renderMaps() {
   const grid = document.getElementById('ov-grid');
   if (!grid) return;
+  thumbsStale = false;
   const compare = !state.isSingleMode;
   document.getElementById('ov-maps-title').textContent = compare ? 'Changed maps' : 'Maps found';
   const sortChange = document.querySelector('#ov-sort [data-sort="change"]');
@@ -314,6 +319,16 @@ export function renderOverview(summary, ecuCmp) {
 }
 
 window.addEventListener('themechange', render);
+// Edits (or Ctrl+Z on this page): the thumbnails show the edited bytes, drawn
+// again now if the page is shown, else when it is opened.
+window.addEventListener('hexregius:edited', () => {
+  if (!state.activeBytes.length) return;
+  if (isOverviewShown()) renderMaps();
+  else thumbsStale = true;
+});
+document.getElementById('tab-overview')?.addEventListener('click', () => {
+  if (thumbsStale && state.activeBytes.length) renderMaps();
+});
 window.addEventListener('resize', () => {
   if (isOverviewShown()) renderStrip();
 });
