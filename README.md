@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="src/assets/logo-full.png" alt="HexRegius" width="420">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
+    <img src="docs/logo-light.png" alt="HexRegius" width="420">
+  </picture>
 </p>
 
 <p align="center">
