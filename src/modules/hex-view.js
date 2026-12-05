@@ -58,6 +58,9 @@ export function initHexEditor() {
 
 export const hexScroller = document.getElementById('hex-scroller');
 let pendingScrollRow = null; // row to bring into view once the Hex is visible
+// Last scroll position while the Hex was visible: hiding it (another tab,
+// the Overview, the home screen) resets its scrollTop to 0.
+let keptScrollTop = 0;
 
 /** Brings a row into view (centered) if it is not already visible. */
 function scrollToRow(row) {
@@ -66,6 +69,21 @@ function scrollToRow(row) {
   if (targetTop < hexScroller.scrollTop || targetTop > hexScroller.scrollTop + viewH - HEX_ROW_HEIGHT * 2) {
     hexScroller.scrollTop = Math.max(0, targetTop - Math.floor(viewH / 2));
   }
+  keptScrollTop = hexScroller.scrollTop;
+}
+
+// Shown again after being hidden: back to where it was (or to the row asked
+// meanwhile, see pendingScrollRow), then drawn.
+if (hexScroller && typeof ResizeObserver !== 'undefined') {
+  let wasHidden = !hexScroller.clientHeight;
+  new ResizeObserver(() => {
+    const hidden = !hexScroller.clientHeight;
+    if (wasHidden && !hidden) {
+      if (pendingScrollRow === null && hexScroller.scrollTop !== keptScrollTop) hexScroller.scrollTop = keptScrollTop;
+      renderHexViewport();
+    }
+    wasHidden = hidden;
+  }).observe(hexScroller);
 }
 function alignSideBySideHeader() {
   const header = document.getElementById('hex-col-header');
@@ -125,6 +143,7 @@ function syncHexHeaderScroll() {
 }
 
 hexScroller?.addEventListener('scroll', () => {
+  if (hexScroller.clientHeight) keptScrollTop = hexScroller.scrollTop;
   syncHexHeaderScroll();
   requestAnimationFrame(renderHexViewport);
 });

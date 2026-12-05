@@ -324,6 +324,10 @@ select {
   width: 72px;
   flex: none;
 }
+/* Map table: "F2 values" / "Δ % vs F1" must not be cut */
+#tbl-show {
+  width: auto;
+}
 .field-num {
   width: 64px;
 }
