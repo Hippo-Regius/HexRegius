@@ -7,6 +7,8 @@
 //   node tests/app/gen-data.mjs <dataDir> <8 MiB dump> <dir with ori.bin, mod.bin, test.a2l>
 //   node tests/app/run.mjs src-tauri/target/release/hexregius.exe <dataDir> [port]
 //
+// ONLY="6" runs only the listed sections (section 6, decimal find, needs no
+// test data: ONLY=6 with an empty dataDir works).
 // Optional: SIGNED_DUMPS="<dump>;<dump>" checks the 16S / 16U map labels on
 // real dumps. The app runs with its own WebView2 profile in <dataDir>: the
 // bookmarks / recent files of the installed app are not touched.
@@ -167,7 +169,10 @@ const gotoOffset = async (off) => {
   await click('btn-hex-goto');
 };
 
+// ONLY="6" (or "2,6"): run only the sections whose number is listed.
+const ONLY = (process.env.ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 async function section(name, fn) {
+  if (ONLY.length && !ONLY.includes(name.split('.')[0])) return;
   await js(`window.__T.queue.length = 0`);
   try {
     await fn();
@@ -372,6 +377,83 @@ async function main() {
       check('audit curve.hxr: table shows the 3 cells at 0x44', cells === 3 && /^0x000044/i.test(head), `${cells} cell(s) — ${head.slice(0, 60)}`);
     });
   }
+
+  // ------------------------------------------- 6. Decimal find / replace
+  // Synthetic file (written here, needs no test data): the same decimal
+  // value stored in several formats, each found only with its own format.
+  await section('6. decimal find', async () => {
+    const buf = Buffer.alloc(0x10000);
+    buf.writeUInt16LE(1500, 0x100);
+    buf.writeUInt16BE(1500, 0x200);
+    buf.writeUInt32LE(123456, 0x300);
+    buf.writeFloatLE(1.5, 0x400);
+    [10, 20, 30].forEach((v, k) => buf.writeUInt16LE(v, 0x500 + 2 * k));
+    buf.writeInt16LE(-2, 0x600);
+    buf.writeUInt32LE(340000, 0x700);
+    fs.writeFileSync(D('dec.bin'), buf);
+    fs.rmSync(D('out-dec.bin'), { force: true });
+
+    await openSingle('dec.bin');
+    await leaveOverview();
+    await js(`document.querySelector('[data-side="side-search"]')?.click()`);
+    await setField('hex-find-mode', 'dec');
+    check('decimal: "Value as" row shown in Decimal mode', await js(`!document.getElementById('hex-find-format-row').classList.contains('hidden')`));
+
+    const find = async (format, value, offset, label) => {
+      await setField('hex-find-format', format);
+      await setField('hex-find-input', value);
+      await sleep(400); // search debounce
+      const st = await until(`(() => { const t = document.getElementById('hex-find-status').textContent; return /Searching/.test(t) ? '' : t || 'empty'; })()`, `find ${value}`);
+      const at = await cursor();
+      const hint = await text('hex-find-bytes');
+      check(`decimal: ${label}`, st === '1 / 1' && at === offset, `${st}, cursor 0x${at?.toString(16)}, ${hint}`);
+      return hint;
+    };
+    const hint = await find('16-bit LoHi', '1500', 0x100, '1500 in 16-bit LoHi found at 0x100 only');
+    check('decimal: converted bytes shown', /Find: DC 05/.test(hint || ''), hint);
+    await find('16-bit HiLo', '1500', 0x200, '1500 in 16-bit HiLo found at 0x200 only');
+    await find('32-bit LoHi', '123456', 0x300, '123456 in 32-bit LoHi found at 0x300');
+    await find('float LoHi', '1,5', 0x400, '1,5 in float LoHi found at 0x400');
+    await find('16-bit LoHi', '10 20 30', 0x500, 'axis "10 20 30" found at 0x500');
+    await find('16-bit LoHi', '-2', 0x600, 'negative value -2 found at 0x600');
+
+    // 16-bit chosen, value too large: searched as 32-bit, same byte order.
+    await setField('hex-find-format', '16-bit LoHi');
+    await setField('hex-find-input', '340000');
+    await sleep(400);
+    const wide = await js(`document.getElementById('hex-find-format').value`);
+    const wideSt = await text('hex-find-status');
+    const wideHint = await text('hex-find-bytes');
+    check('decimal: 340000 typed in 16-bit searched as 32-bit LoHi, found at 0x700', wide === '32-bit LoHi' && wideSt === '1 / 1' && (await cursor()) === 0x700, `${wide}, ${wideSt}, ${wideHint}`);
+
+    await setField('hex-find-input', '5000000000');
+    await sleep(400);
+    const err = await text('hex-find-status');
+    check('decimal: value beyond 32 bits refused', /does not fit in 32 bits/.test(err || ''), err);
+
+    await find('16-bit LoHi', '1500', 0x100, '1500 found again before replacing');
+    await setField('hex-replace-input', '1650');
+    const repHint = await text('hex-find-bytes');
+    check('decimal: replacement bytes shown', /Replace: 72 06/.test(repHint || ''), repHint);
+    await setField('hex-replace-input', '1650 1');
+    await click('btn-hex-replace');
+    const lenErr = await text('hex-find-status');
+    check('decimal: replacement with another count of values refused', /Same number of values/.test(lenErr || ''), lenErr);
+    await setField('hex-replace-input', '1650');
+    await click('btn-hex-replace-all');
+    await until(`/replaced/.test(document.getElementById('hex-find-status').textContent)`, 'replace all');
+
+    await queue(D('out-dec.bin'));
+    await click('btn-hex-save');
+    await waitStatus(/^Saved edited binary|Save error/, 'save dec');
+    const out = fs.readFileSync(D('out-dec.bin'));
+    const exp = Buffer.from(buf);
+    exp.writeUInt16LE(1650, 0x100);
+    let diff = out.length === exp.length ? 0 : -1;
+    if (diff === 0) for (let i = 0; i < exp.length; i++) if (out[i] !== exp[i]) diff++;
+    check('decimal: 1500 -> 1650 written as 72 06 at 0x100, nothing else changed', diff === 0, `${out.length} bytes, ${diff} differing, 0x100 = ${out.subarray(0x100, 0x102).toString('hex')}`);
+    await setField('hex-find-mode', 'hex');
+  });
 
   const errs = await js(`window.__T.errors`);
   check('no uncaught error in the page', errs.length === 0, errs.join(' | '));

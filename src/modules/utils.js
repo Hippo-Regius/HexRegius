@@ -127,3 +127,38 @@ export function toSigned(raw, bits) {
 export function isHexRun(hex) {
   return typeof hex === 'string' && hex.length % 2 === 0 && !/[^0-9a-f]/i.test(hex);
 }
+
+/**
+ * Bytes of decimal values typed in the "Decimal" find / replace mode, in a
+ * format of parseFormat ("16-bit LoHi", "float HiLo"...). Several values are
+ * separated by spaces or ';' and written one after the other (an axis, a row
+ * of a map). Integers take the signed or the unsigned range of their width
+ * (-1 and 65535 are both FF FF in 16 bits); floats take a ',' or a '.' as
+ * decimal mark. Returns { bytes: number[] } or { error }.
+ */
+export function decimalBytes(text, formatValue) {
+  const fmt = parseFormat(formatValue);
+  const tokens = String(text).trim().split(/[\s;]+/).filter(Boolean);
+  const bytes = [];
+  for (const tok of tokens) {
+    let raw;
+    if (fmt.float) {
+      const v = /^[+-]?(\d+([.,]\d*)?|[.,]\d+)(e[+-]?\d+)?$/i.test(tok) ? Number(tok.replace(',', '.')) : NaN;
+      if (!Number.isFinite(v) || Math.abs(Math.fround(v)) === Infinity) return { error: `"${tok}" is not a 32-bit float` };
+      const dv = new DataView(new ArrayBuffer(4));
+      dv.setFloat32(0, v);
+      raw = dv.getUint32(0);
+    } else {
+      if (!/^[+-]?\d+$/.test(tok)) return { error: `"${tok}" is not a whole number` };
+      const v = Number(tok);
+      const max = 2 ** fmt.bits;
+      if (v < -(max / 2) || v >= max) return { error: `${tok} does not fit in ${fmt.bits} bits (${-(max / 2)} to ${max - 1})` };
+      raw = v < 0 ? v + max : v;
+    }
+    const value = [];
+    for (let i = fmt.step - 1; i >= 0; i--) value.push(Math.floor(raw / 2 ** (8 * i)) % 256);
+    if (fmt.endian === 'LoHi') value.reverse();
+    bytes.push(...value);
+  }
+  return { bytes };
+}

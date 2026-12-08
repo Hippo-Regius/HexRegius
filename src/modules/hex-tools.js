@@ -2,7 +2,7 @@
 
 import { state } from './state.js';
 import { toggleSidePanel } from './layout.js';
-import { fmtHex, latin1Bytes, parseHexBytes, setStatus } from './utils.js';
+import { decimalBytes, fmtHex, latin1Bytes, parseHexBytes, setStatus } from './utils.js';
 import { hexScroller, refreshOffsetRadix, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { editZone, writeByte, writeBytesBatch } from './edits.js';
 import { render2DView } from './view2d.js';
@@ -79,6 +79,7 @@ function parseFieldBytes(id) {
     const bytes = latin1Bytes(raw);
     return bytes ? { bytes } : { error: 'characters must be single-byte (Latin-1)' };
   }
+  if (mode === 'dec') return decimalBytes(raw, document.getElementById('hex-find-format')?.value || '16-bit LoHi');
   // Same grammar as paste (parseHexBytes).
   return parseHexBytes(raw);
 }
@@ -91,7 +92,10 @@ function parseSearchPattern() {
 function parseReplacePattern(findPat) {
   const r = parseFieldBytes('hex-replace-input');
   if (r.error) return { error: `Replace: ${r.error}` };
-  if (!r.bytes.length || r.bytes.length !== findPat.length) return { error: 'Same byte length required' };
+  if (!r.bytes.length || r.bytes.length !== findPat.length) {
+    const dec = document.getElementById('hex-find-mode')?.value === 'dec';
+    return { error: dec ? 'Same number of values required' : 'Same byte length required' };
+  }
   return r;
 }
 
@@ -215,7 +219,91 @@ document.getElementById('hex-find-input')?.addEventListener('keydown', (e) => {
     runFind();
   }
 });
-document.getElementById('hex-find-mode')?.addEventListener('change', () => runFind());
+
+// Decimal mode: the values are typed in decimal and converted to bytes in
+// the chosen width / byte order (remembered); the bytes are shown under the
+// fields, so the user sees what is searched and what will be written.
+const FIND_FORMAT_KEY = 'hexregius.findFormat';
+const PLACEHOLDERS = {
+  hex: ['Find (e.g. A1 00 FF)...', 'Replace with (same length)...'],
+  ascii: ['Find text...', 'Replace with (same length)...'],
+  dec: ['Find (e.g. 1500 or 10 20 30)...', 'Replace with (as many values)...'],
+};
+
+function bytesText(id) {
+  const r = parseFieldBytes(id);
+  if (r.error) return r.error;
+  return r.bytes.length ? r.bytes.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ') : '';
+}
+
+function refreshFindBytes() {
+  const hint = document.getElementById('hex-find-bytes');
+  if (!hint) return;
+  const dec = document.getElementById('hex-find-mode')?.value === 'dec';
+  const find = dec ? bytesText('hex-find-input') : '';
+  const rep = dec ? bytesText('hex-replace-input') : '';
+  hint.textContent = [find && `Find: ${find}`, rep && `Replace: ${rep}`].filter(Boolean).join(' · ');
+  hint.classList.toggle('hidden', !hint.textContent);
+}
+
+function applyFindMode() {
+  const mode = document.getElementById('hex-find-mode')?.value || 'hex';
+  document.getElementById('hex-find-format-row')?.classList.toggle('hidden', mode !== 'dec');
+  const [findPh, repPh] = PLACEHOLDERS[mode] || PLACEHOLDERS.hex;
+  const findInp = document.getElementById('hex-find-input');
+  const repInp = document.getElementById('hex-replace-input');
+  if (findInp) findInp.placeholder = findPh;
+  if (repInp) repInp.placeholder = repPh;
+  refreshFindBytes();
+}
+
+const findFormatSel = document.getElementById('hex-find-format');
+if (findFormatSel) {
+  try {
+    const saved = localStorage.getItem(FIND_FORMAT_KEY);
+    if (saved && [...findFormatSel.options].some((o) => o.value === saved)) findFormatSel.value = saved;
+    else findFormatSel.value = '16-bit LoHi';
+  } catch {
+    findFormatSel.value = '16-bit LoHi';
+  }
+  findFormatSel.addEventListener('change', () => {
+    try {
+      localStorage.setItem(FIND_FORMAT_KEY, findFormatSel.value);
+    } catch {
+      /* storage full or disabled: the choice is just not remembered */
+    }
+    refreshFindBytes();
+    runFind();
+  });
+}
+
+document.getElementById('hex-find-mode')?.addEventListener('change', () => {
+  applyFindMode();
+  runFind();
+});
+/**
+ * A value too large for the chosen width (340000 in 16 bits) widens the
+ * format to 32 bits, same byte order, instead of an error: the converted
+ * bytes shown under the fields tell what is searched.
+ */
+function widenFindFormat() {
+  if (document.getElementById('hex-find-mode')?.value !== 'dec' || !findFormatSel) return;
+  const raw = document.getElementById('hex-find-input')?.value || '';
+  const fmt = findFormatSel.value;
+  if (fmt.startsWith('32-bit') || fmt.startsWith('float')) return;
+  if (!/does not fit/.test(decimalBytes(raw, fmt).error || '')) return;
+  const wider = fmt.includes('HiLo') ? '32-bit HiLo' : '32-bit LoHi';
+  if (decimalBytes(raw, wider).error) return;
+  findFormatSel.value = wider;
+  setStatus(`Value larger than ${fmt.split(' ')[0]}: searched as ${wider}`, 'ready');
+}
+
+document.getElementById('hex-find-input')?.addEventListener('input', () => {
+  widenFindFormat();
+  refreshFindBytes();
+});
+document.getElementById('hex-replace-input')?.addEventListener('input', refreshFindBytes);
+applyFindMode();
 
 /** Moves to the next (dir 1) or previous (dir -1) match, wrapping around. */
 function stepFind(dir) {

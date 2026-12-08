@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isHexRun, normalizeMaps, parseHexBytes, pctChange } from '../src/modules/utils.js';
+import { decimalBytes, isHexRun, normalizeMaps, parseHexBytes, pctChange } from '../src/modules/utils.js';
 
 test('project edit runs of millions of bytes are validated without a stack overflow', () => {
   // A single run of 16 MiB (a whole dump changed): the former check
@@ -42,4 +42,23 @@ test('one hex grammar for paste, find and replace', () => {
   assert.deepEqual(parseHexBytes('AA,BB;CC').bytes, [0xaa, 0xbb, 0xcc]);
   assert.ok(parseHexBytes('AA ZZ').error);
   assert.ok(parseHexBytes('AAB').error);
+});
+
+test('decimal find values become bytes in the chosen format', () => {
+  assert.deepEqual(decimalBytes('1500', '16-bit HiLo').bytes, [0x05, 0xdc]);
+  assert.deepEqual(decimalBytes('1500', '16-bit LoHi').bytes, [0xdc, 0x05]);
+  assert.deepEqual(decimalBytes('-1', '16-bit LoHi').bytes, [0xff, 0xff]);
+  assert.deepEqual(decimalBytes('65535', '16-bit LoHi').bytes, [0xff, 0xff]);
+  assert.deepEqual(decimalBytes('123456', '32-bit HiLo').bytes, [0x00, 0x01, 0xe2, 0x40]);
+  assert.deepEqual(decimalBytes('123456', '32-bit LoHi').bytes, [0x40, 0xe2, 0x01, 0x00]);
+  assert.deepEqual(decimalBytes('200 -56', '8-bit').bytes, [0xc8, 0xc8]);
+  assert.deepEqual(decimalBytes('1,5', 'float HiLo').bytes, [0x3f, 0xc0, 0x00, 0x00]);
+  assert.deepEqual(decimalBytes('1.5', 'float LoHi').bytes, [0x00, 0x00, 0xc0, 0x3f]);
+  assert.deepEqual(decimalBytes('10; 20', '16-bit HiLo').bytes, [0, 10, 0, 20]);
+  assert.deepEqual(decimalBytes('', '16-bit HiLo').bytes, []);
+  assert.ok(decimalBytes('65536', '16-bit LoHi').error, 'out of range');
+  assert.ok(decimalBytes('-129', '8-bit').error, 'out of range');
+  assert.ok(decimalBytes('1.5', '16-bit LoHi').error, 'not an integer');
+  assert.ok(decimalBytes('0x10', '16-bit LoHi').error, 'hex is not decimal');
+  assert.ok(decimalBytes('1e39', 'float LoHi').error, 'beyond float range');
 });

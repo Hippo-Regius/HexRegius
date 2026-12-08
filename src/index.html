@@ -301,9 +301,22 @@
                 <select id="hex-find-mode" class="field field-narrow">
                   <option value="hex">Hex</option>
                   <option value="ascii">ASCII</option>
+                  <option value="dec">Decimal</option>
                 </select>
                 <input type="text" id="hex-find-input" class="field" placeholder="Find (e.g. A1 00 FF)..." />
               </div>
+              <div class="drawer-tools-row hidden" id="hex-find-format-row">
+                <select id="hex-find-format" class="field" title="Width and byte order of the decimal values (LoHi: Intel / little-endian, HiLo: Motorola / big-endian)">
+                  <option value="8-bit">8-bit</option>
+                  <option value="16-bit LoHi">16-bit LoHi</option>
+                  <option value="16-bit HiLo">16-bit HiLo</option>
+                  <option value="32-bit LoHi">32-bit LoHi</option>
+                  <option value="32-bit HiLo">32-bit HiLo</option>
+                  <option value="float LoHi">float LoHi</option>
+                  <option value="float HiLo">float HiLo</option>
+                </select>
+              </div>
+              <p id="hex-find-bytes" class="drawer-hint hidden"></p>
               <div class="drawer-tools-row">
                 <button type="button" id="btn-hex-find-prev" class="btn btn-soft btn-icon" disabled title="Previous match"><i data-lucide="chevron-left"></i></button>
                 <button type="button" id="btn-hex-find-next" class="btn btn-soft btn-icon" disabled title="Next match"><i data-lucide="chevron-right"></i></button>
