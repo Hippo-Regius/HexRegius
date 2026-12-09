@@ -9,6 +9,8 @@
 //
 // ONLY="6" runs only the listed sections (section 6, decimal find, needs no
 // test data: ONLY=6 with an empty dataDir works).
+// Optional: ECU_SPEC=<spec.json> runs sections 7 (ECU type / HW / SW shown for
+// real dumps) and 8 (A2L imported on its flash): format in section 7.
 // Optional: SIGNED_DUMPS="<dump>;<dump>" checks the 16S / 16U map labels on
 // real dumps. The app runs with its own WebView2 profile in <dataDir>: the
 // bookmarks / recent files of the installed app are not touched.
@@ -107,7 +109,7 @@ const HOOK = `(() => {
     if (cmd === 'cmd_import_a2l' || cmd === 'cmd_load_binaries') {
       try {
         const r = await res.clone().json();
-        if (cmd === 'cmd_import_a2l' && r && r.entries) T.a2l.push({ base: r.base, detected: r.base_detected, candidates: r.base_candidates, entries: r.entries.map((e) => ({ name: e.name, offset: e.offset, cols: e.cols, rows: e.rows })) });
+        if (cmd === 'cmd_import_a2l' && r && r.entries) T.a2l.push({ base: r.base, detected: r.base_detected, candidates: r.base_candidates, chars: r.characteristics, skipped: r.skipped, entries: r.entries.map((e) => ({ name: e.name, offset: e.offset, cols: e.cols, rows: e.rows })) });
         if (cmd === 'cmd_load_binaries' && r) T.loads.push((r.map_candidates ?? r.maps ?? []).map((m) => ({ offset: m.offset, signed: !!m.signed, pct: m.max_diff_pct ?? null })));
       } catch (e) { T.errors.push('hook: ' + e); }
     }
@@ -453,6 +455,64 @@ async function main() {
     if (diff === 0) for (let i = 0; i < exp.length; i++) if (out[i] !== exp[i]) diff++;
     check('decimal: 1500 -> 1650 written as 72 06 at 0x100, nothing else changed', diff === 0, `${out.length} bytes, ${diff} differing, 0x100 = ${out.subarray(0x100, 0x102).toString('hex')}`);
     await setField('hex-find-mode', 'hex');
+  });
+
+  // ECU_SPEC: JSON { ecu: [{ file, type, hw, sw, fromName }], a2l: [{ label,
+  // flash, a2l, lo }] } (absolute paths, real dumps and DAMOS: not in git).
+  const spec = process.env.ECU_SPEC ? JSON.parse(fs.readFileSync(process.env.ECU_SPEC, 'utf8')) : { ecu: [], a2l: [] };
+  const short = (p) => path.basename(p).slice(0, 48);
+
+  // ------------------------------------------- 7. ECU identification shown
+  await section('7. ECU identification', async () => {
+    for (const e of spec.ecu) {
+      const s = await openSingle(e.file);
+      if (!/^Loaded /.test(s)) {
+        check(`ECU ${e.type}: ${short(e.file)} opens`, false, s);
+        continue;
+      }
+      const head = ((await text('kpi-ecu-type')) || '').replace(/^⚠\s*/, '').trim();
+      const panel = await js(`document.getElementById('ecu-info')?.innerText ?? ''`);
+      const bad = [];
+      if (head !== e.type) bad.push(`header "${head}"`);
+      for (const v of [e.hw, e.sw]) if (v && !panel.includes(v)) bad.push(`${v} not in the panel`);
+      if (e.fromName && !/file name/.test(panel)) bad.push('no "file name" card');
+      check(`ECU ${e.type}: ${short(e.file)}`, bad.length === 0, bad.join(', ') || `${head} | HW ${e.hw ?? '-'} | SW ${e.sw ?? '-'}`);
+    }
+  });
+
+  // --------------------------------------- 8. DAMOS: A2L imported on its flash
+  // The flashes come from .hex / .s19 files converted to binary from their
+  // first address (`lo`): the A2L base found must be that address.
+  await section('8. A2L on DAMOS flashes', async () => {
+    for (const p of spec.a2l) {
+      const s = await openSingle(p.flash);
+      if (!/^Loaded /.test(s)) {
+        check(`A2L ${p.label}: flash opens`, false, s);
+        continue;
+      }
+      const n0 = await js(`window.__T.a2l.length`);
+      const t0 = Date.now();
+      await queue(p.a2l);
+      await click('btn-a2l-import');
+      const st = await waitStatus(/^A2L |A2L not imported|several base/, `A2L ${p.label}`, 300000);
+      const secs = ((Date.now() - t0) / 1000).toFixed(1);
+      const r = (await js(`window.__T.a2l.length`)) > n0 ? await js(`(() => { const r = window.__T.a2l[window.__T.a2l.length - 1]; return { base: r.base, detected: r.detected, chars: r.chars, skipped: r.skipped, n: r.entries.length, cands: r.candidates.length }; })()`) : null;
+      const lo = parseInt(p.lo, 16);
+      const ok = r && r.n > 0 && r.base === lo;
+      const detail = r
+        ? `${r.n}/${r.chars} maps placed, base 0x${r.base.toString(16)} (expected ${p.lo})${r.detected ? '' : ' given'}${r.cands ? `, ${r.cands} candidates` : ''} [${secs} s] — ${st.slice(0, 80)}`
+        : `${st.slice(0, 120)} [${secs} s]`;
+      check(`A2L ${p.label}: ${short(p.a2l)}`, ok, detail);
+      // Other base found: the expected one typed in the "Base" field (what
+      // the user does), to compare how many maps each places.
+      if (!ok && r) {
+        const maps = (t) => Number((/\((\d+) map\(s\)\)/.exec(t) || [])[1] ?? -1);
+        await setField('a2l-base', p.lo);
+        await click('btn-a2l-base');
+        const st2 = await waitStatus(/^A2L |A2L not imported/, `A2L ${p.label} base ${p.lo}`, 300000);
+        check(`A2L ${p.label}: base ${p.lo} applied by hand`, /^A2L /.test(st2) && maps(st2) >= 0, `maps: detected base ${maps(st)}, base ${p.lo} ${maps(st2)} — ${st2.slice(0, 90)}`);
+      }
+    }
   });
 
   const errs = await js(`window.__T.errors`);

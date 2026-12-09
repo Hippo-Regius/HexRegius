@@ -23,15 +23,20 @@ function ecuSummaryCard(info, title, dotClass) {
 
 function ecuFieldCards(info) {
   return (info.fields || [])
-    .map(
-      (f) => `<div class="map-card ecu-field" data-ecu-off="${f.offset}" title="Go to ${fmtHex(f.offset)} in the hex editor">
+    .map((f) => {
+      // No offset: read from the file name, not from the bytes.
+      const inFile = f.offset !== null && f.offset !== undefined;
+      const attrs = inFile
+        ? `data-ecu-off="${f.offset}" title="Go to ${fmtHex(f.offset)} in the hex editor"`
+        : 'style="cursor: default" title="The bytes do not name the ECU model: read from the file name"';
+      return `<div class="map-card ecu-field" ${attrs}>
         <div class="map-card-top">
           <span class="${ECU_KIND_CLASS[f.kind] || ''}">${escapeHtml(f.value)}</span>
-          <span class="cyan">${fmtHex(f.offset)}</span>
+          <span class="cyan">${inFile ? fmtHex(f.offset) : 'file name'}</span>
         </div>
         <div class="map-card-sub"><span>${escapeHtml(f.label)}</span></div>
-      </div>`
-    )
+      </div>`;
+    })
     .join('');
 }
 
@@ -50,7 +55,7 @@ function normEcu(v) {
  * "Bosch EDC17_C46" and "EDC17C46" both give "EDC.17.C.46".
  */
 function familyKey(v) {
-  const makers = new Set(['BOSCH', 'SIEMENS', 'CONTINENTAL', 'DELPHI', 'MARELLI']);
+  const makers = new Set(['BOSCH', 'SIEMENS', 'CONTINENTAL', 'DELPHI', 'MARELLI', 'TEMIC', 'DENSO', 'VALEO', 'VISTEON']);
   return (String(v || '').toUpperCase().match(/[A-Z]+|[0-9]+/g) || []).filter((p) => !makers.has(p)).join('.');
 }
 

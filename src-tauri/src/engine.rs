@@ -1,4 +1,4 @@
-use crate::ecu_id::{EcuInfo, identify_ecu};
+use crate::ecu_id::{EcuInfo, identify_ecu, refine_with_file_name};
 use crate::maps::{detect_single_file_maps, grid_quality};
 use serde::Serialize;
 use std::fs;
@@ -216,10 +216,16 @@ impl LoadedFiles {
     }
 
     pub fn analyze(&self) -> CompareSummary {
-        match &self.file2_bytes {
+        let mut summary = match &self.file2_bytes {
             Some(f2) => analyze_buffers(&self.file1_bytes, f2, false),
             None => analyze_buffers(&self.file1_bytes, &self.file1_bytes, true),
-        }
+        };
+        name_ecus(
+            &mut summary,
+            &self.file1_path,
+            self.file2_path.as_deref().unwrap_or(""),
+        );
+        summary
     }
 }
 
@@ -276,6 +282,11 @@ impl EditorBuffer {
                 self.file1_bytes = f1;
             }
         }
+    }
+
+    /// Paths of File 1 and File 2 (empty without File 2), for `name_ecus`.
+    pub fn file_paths(&self) -> (String, String) {
+        (self.file1_path.clone(), self.file2_path.clone())
     }
 
     /// Data needed for an analysis, copied so the lock can be released.
@@ -608,6 +619,15 @@ fn block_map_score(bytes: &[u8], cols: usize, rows: usize) -> (f64, bool, bool) 
 pub(crate) const MAX_DIFF_BLOCKS: usize = 20_000;
 /// Map-sized blocks still built past MAX_DIFF_BLOCKS (map suggestions).
 const MAX_LATE_MAP_BLOCKS: usize = 3000;
+
+/// ECU types of a summary completed with the file names (the bytes of a
+/// SID310 or of a calibration-only read do not name the ECU model).
+pub fn name_ecus(summary: &mut CompareSummary, file1_path: &str, file2_path: &str) {
+    refine_with_file_name(&mut summary.file1_ecu, file1_path);
+    if let Some(e) = summary.file2_ecu.as_mut() {
+        refine_with_file_name(e, file2_path);
+    }
+}
 
 pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareSummary {
     if single_file_mode {

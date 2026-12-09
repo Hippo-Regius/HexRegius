@@ -74,8 +74,16 @@ async fn cmd_load_binaries(
 /// Re-analyzes the edited buffer (sent just before through cmd_sync_target_buffer).
 #[tauri::command]
 async fn cmd_reanalyze_buffer(state: State<'_, AppState>) -> Result<CompareSummary, String> {
-    let (f1, target, single) = state.0.lock().map_err(lock_err)?.analysis_input()?;
-    blocking(move || Ok(analyze_buffers(&f1, &target, single))).await
+    let ((f1, target, single), (p1, p2)) = {
+        let buf = state.0.lock().map_err(lock_err)?;
+        (buf.analysis_input()?, buf.file_paths())
+    };
+    blocking(move || {
+        let mut summary = analyze_buffers(&f1, &target, single);
+        engine::name_ecus(&mut summary, &p1, &p2);
+        Ok(summary)
+    })
+    .await
 }
 
 /// Receives the edited buffer from the UI (raw binary body, no JSON) and
@@ -331,7 +339,8 @@ async fn cmd_apply_diff(
     };
     blocking(move || {
         let target = engine::read_dump(&target_path, "The target file")?;
-        let (patched, plan) = patch::apply_diff(&ori, &modded, &target)?;
+        let (patched, plan) =
+            patch::apply_diff_named(&ori, &modded, &target, &f1_path, &target_path)?;
         if let Some(out) = output_path {
             if expected.as_deref().is_some_and(|e| e != plan.fingerprint) {
                 return Err(

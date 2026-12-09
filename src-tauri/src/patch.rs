@@ -5,7 +5,7 @@
 //! there; a zone that already holds the MOD bytes is counted as already done;
 //! any other zone is a conflict and is left untouched.
 
-use crate::ecu_id::{EcuInfo, ecu_mismatches, identify_ecu};
+use crate::ecu_id::{EcuInfo, ecu_mismatches, identify_ecu, refine_with_file_name};
 use serde::Serialize;
 
 /// Differing bytes at most this far apart belong to the same zone (a map's
@@ -76,10 +76,23 @@ fn zones(ori: &[u8], modded: &[u8]) -> Vec<Zone> {
 
 /// Applies ORI -> MOD to `target` (same size as ORI and MOD) and returns the
 /// patched copy with what was done.
+#[cfg(test)]
 pub fn apply_diff(
     ori: &[u8],
     modded: &[u8],
     target: &[u8],
+) -> Result<(Vec<u8>, PatchPlan), String> {
+    apply_diff_named(ori, modded, target, "", "")
+}
+
+/// `apply_diff` with the paths of the ORI and of the target: the ECU types
+/// are completed with the file names (`refine_with_file_name`).
+pub fn apply_diff_named(
+    ori: &[u8],
+    modded: &[u8],
+    target: &[u8],
+    ori_path: &str,
+    target_path: &str,
 ) -> Result<(Vec<u8>, PatchPlan), String> {
     if ori.len() != modded.len() {
         return Err("ORI and MOD must have the same size".into());
@@ -100,7 +113,11 @@ pub fn apply_diff(
         changed_bytes: 0,
         target_size: target.len(),
         ecu_mismatches: Vec::new(),
-        target_ecu: identify_ecu(target),
+        target_ecu: {
+            let mut e = identify_ecu(target);
+            refine_with_file_name(&mut e, target_path);
+            e
+        },
         fingerprint: fingerprint(ori, modded, target),
     };
     for z in zones(ori, modded) {
@@ -125,7 +142,8 @@ pub fn apply_diff(
             }
         }
     }
-    let ori_ecu = identify_ecu(ori);
+    let mut ori_ecu = identify_ecu(ori);
+    refine_with_file_name(&mut ori_ecu, ori_path);
     plan.ecu_mismatches = ecu_mismatches(&ori_ecu, &plan.target_ecu)
         .into_iter()
         .map(|(label, a, b)| (label.to_string(), a, b))
