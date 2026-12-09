@@ -80,6 +80,7 @@ async function until(expr, what, timeout = 60000) {
   throw new Error(`timeout waiting for ${what}`);
 }
 const status = () => js(`document.getElementById('status-text').textContent`);
+const clearStatus = () => js(`document.getElementById('status-text').textContent = ''`);
 const text = (id) => js(`document.getElementById(${JSON.stringify(id)})?.textContent ?? null`);
 
 /** Hook: dialogs answered from a queue, A2L results and buffers recorded. */
@@ -159,6 +160,7 @@ async function leaveOverview() {
 }
 async function openProject(file) {
   await queue(D(file));
+  await clearStatus(); // the last "Project … opened" would match at once
   await menu('Open project…');
   return waitStatus(/^Project .* opened|Project not opened/, `project ${file}`);
 }
@@ -350,6 +352,7 @@ async function main() {
       let nEdited = 0;
       for (let i = 0; i < size; i++) if (expected[i] !== original[i]) nEdited++;
       await queue(A('large.hxr'));
+      await clearStatus(); // the last "Project … opened" would match at once
       await menu('Open project…');
       const s = await waitStatus(/^Project .* opened|Project not opened/, 'large.hxr');
       check('audit large.hxr reopens with all its edits', / opened — /.test(s) && s.includes(`${nEdited} edited byte(s) restored`), s);
@@ -365,6 +368,7 @@ async function main() {
       const A = (f) => path.resolve(audit, f);
       const n0 = await js(`window.__T.a2l.length`);
       await queue(A('curve.hxr'));
+      await clearStatus(); // the last "Project … opened" would match at once
       await menu('Open project…');
       const s = await waitStatus(/^Project .* opened|Project not opened/, 'curve.hxr');
       check('audit curve.hxr reopens', / opened — /.test(s), s);

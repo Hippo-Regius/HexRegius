@@ -583,15 +583,26 @@ fn read_epk(root: &Block) -> Option<(String, u64)> {
     (!epk.is_empty() && epk.len() <= MAX_EPK_LEN).then(|| (epk.to_string(), address))
 }
 
-/// Offset of the only occurrence of `needle` in `buf` (None: absent or
-/// several).
-fn find_once(buf: &[u8], needle: &[u8]) -> Option<usize> {
-    let mut hits = buf
-        .windows(needle.len())
+/// Most occurrences of the EPK in the dump taken as bases: a flash can hold
+/// it twice (a copy in another block); more is not an identifier any more.
+const MAX_EPK_HITS: usize = 4;
+
+/// Bases the EPK gives: ADDR_EPK minus each of its occurrences in the dump
+/// (empty when absent or found too often).
+fn epk_bases(buf: &[u8], epk: &[u8], address: u64) -> Vec<u64> {
+    let hits: Vec<usize> = buf
+        .windows(epk.len())
         .enumerate()
-        .filter(|(_, w)| *w == needle);
-    let first = hits.next()?.0;
-    hits.next().is_none().then_some(first)
+        .filter(|(_, w)| *w == epk)
+        .map(|(at, _)| at)
+        .take(MAX_EPK_HITS + 1)
+        .collect();
+    if hits.len() > MAX_EPK_HITS {
+        return Vec::new();
+    }
+    hits.into_iter()
+        .filter_map(|at| address.checked_sub(at as u64))
+        .collect()
 }
 
 fn check_epk(epk: &str, address: u64, buf: &[u8], base: u64) -> EpkCheck {
@@ -935,7 +946,13 @@ impl Ctx<'_, '_> {
 }
 
 /// Largest number of tied base addresses compared by placing the maps.
-const MAX_BASE_CANDIDATES: usize = 16;
+const MAX_BASE_CANDIDATES: usize = 128;
+
+/// Most bases of the 64 KB grid added by `best_bases` between the lowest
+/// and the highest address.
+const MAX_GRID_BASES: u64 = 96;
+
+const GRID: u64 = 0x1_0000;
 
 /// Bases (address of file offset 0) that put the most addresses in the file,
 /// lowest first. Several when the addresses fit the file in more than one way.
@@ -944,6 +961,26 @@ fn best_bases(addresses: &[u64], len: usize) -> Vec<u64> {
     for a in addresses.iter().take(4000) {
         for mask in [0xFFFF_0000u64, 0xFFF0_0000, 0xFF00_0000, 0xF000_0000] {
             candidates.push(a & mask);
+        }
+    }
+    // A file much larger than the span of the addresses (only the
+    // calibration is described: EDC16 A2L at 0x1C0000, flash read from
+    // 0x10000) keeps them all inside for every base of the grid between
+    // the two: the masks above do not give those, they are all tried
+    // (1st / 99th percentiles: an outlier address would leave none).
+    let mut sorted = addresses.to_vec();
+    sorted.sort_unstable();
+    if let (Some(&lo), Some(&hi)) = (
+        sorted.get(sorted.len() / 100),
+        sorted
+            .len()
+            .checked_sub(1 + sorted.len() / 100)
+            .map(|k| &sorted[k]),
+    ) {
+        let first = (hi + 1).saturating_sub(len as u64).div_ceil(GRID) * GRID;
+        let last = lo - lo % GRID;
+        if first <= last && (last - first) / GRID < MAX_GRID_BASES {
+            candidates.extend((first..=last).step_by(GRID as usize));
         }
     }
     candidates.sort_unstable();
@@ -1049,11 +1086,11 @@ pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, St
         .collect();
 
     let epk = read_epk(&root);
-    // Base the EPK gives: its only occurrence in the dump is at ADDR_EPK.
-    let epk_base = epk.as_ref().and_then(|(text, address)| {
-        let at = find_once(buf, text.as_bytes())? as u64;
-        address.checked_sub(at)
-    });
+    // Bases the EPK gives: one of its occurrences in the dump is at ADDR_EPK.
+    let epk_bases = epk
+        .as_ref()
+        .map(|(text, address)| epk_bases(buf, text.as_bytes(), *address))
+        .unwrap_or_default();
 
     let addresses: Vec<u64> = chars
         .iter()
@@ -1116,16 +1153,23 @@ pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, St
         }
         // The EPK found in the dump settles a tie, or wins when it places
         // as many maps as the best base: it is the address the software
-        // itself was built for.
-        if let Some(eb) = epk_base {
+        // itself was built for. Two copies of the EPK both giving a tied
+        // base: the user chooses between those two only.
+        if !epk_bases.is_empty() {
             let n = best.first().map_or(0, |x| x.1.len());
-            if let Some(k) = best.iter().position(|x| x.0 == eb) {
-                best = vec![best.swap_remove(k)];
+            if best.iter().any(|x| epk_bases.contains(&x.0)) {
+                best.retain(|x| epk_bases.contains(&x.0));
             } else if n > 0 {
-                ctx.base = eb;
-                let placed = place(&ctx);
-                if placed.len() >= n {
-                    best = vec![(eb, placed)];
+                let mut win: Option<(u64, Vec<A2lEntry>)> = None;
+                for &eb in &epk_bases {
+                    ctx.base = eb;
+                    let placed = place(&ctx);
+                    if placed.len() >= n && win.as_ref().is_none_or(|w| placed.len() > w.1.len()) {
+                        win = Some((eb, placed));
+                    }
+                }
+                if let Some(w) = win {
+                    best = vec![w];
                 }
             }
         }
@@ -1587,6 +1631,29 @@ mod tests {
     }
 
     #[test]
+    fn grid_base_below_the_addresses_in_a_larger_file() {
+        // EDC16: calibration at 0x1C2100.., flash read from 0x10000 into a
+        // 2 MB file. Every base from 0 to 0x1C0000 keeps the addresses
+        // inside; only 0x10000 reads plausible point counts.
+        let mut a2l = String::from(
+            "/begin MODULE M \"\"\n /begin RECORD_LAYOUT RL NO_AXIS_PTS_X 1 UBYTE FNC_VALUES 2 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT\n",
+        );
+        let mut buf = vec![0xFFu8; 0x20_0000];
+        for k in 0..20u64 {
+            let address = 0x1C_2100 + k * 0x10;
+            a2l.push_str(&format!(
+                " /begin CHARACTERISTIC C{k} \"\" CURVE 0x{address:X} RL 0 NO 0 255\n   /begin AXIS_DESCR STD_AXIS NQ NO 8 0 100 /end AXIS_DESCR\n /end CHARACTERISTIC\n"
+            ));
+            buf[(address - 0x1_0000) as usize] = 3;
+        }
+        a2l.push_str("/end MODULE\n");
+        let r = import(&a2l, &buf, None).unwrap();
+        assert_eq!(r.base, 0x1_0000);
+        assert_eq!(r.entries.len(), 20);
+        assert!(r.base_candidates.is_empty());
+    }
+
+    #[test]
     fn latin1_and_utf8_descriptions() {
         assert_eq!(decode_text(b"f\xfcr".to_vec()), "für");
         assert_eq!(decode_text("für".as_bytes().to_vec()), "für");
@@ -1614,6 +1681,18 @@ mod tests {
         let e = r.epk.unwrap();
         assert!(e.matches);
         assert_eq!(e.offset, Some(0x20000));
+        // A copy of the EPK elsewhere in the flash (Jaguar J_B8N42): its
+        // occurrence at ADDR_EPK still settles the base.
+        let mut twice = buf.clone();
+        twice[0x3F000..0x3F000 + epk.len()].copy_from_slice(epk);
+        let r = import(a2l, &twice, None).unwrap();
+        assert!(r.base_candidates.is_empty());
+        assert_eq!(r.base, 0x8000_0000);
+        assert!(r.epk.unwrap().matches);
+        // Two copies that both give a tied base: no guess, those two only.
+        twice[0x30000..0x30000 + epk.len()].copy_from_slice(epk);
+        let r = import(a2l, &twice, None).unwrap();
+        assert_eq!(r.base_candidates, vec![0x7FFF_0000, 0x8000_0000]);
         // Base given: the EPK is elsewhere, its offset is reported.
         let e = import(a2l, &buf, Some(0x8001_0000)).unwrap().epk.unwrap();
         assert!(!e.matches);

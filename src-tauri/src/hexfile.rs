@@ -29,22 +29,29 @@ pub fn has_text_image_extension(path: &str) -> bool {
         .is_some_and(|e| TEXT_IMAGE_EXTENSIONS.contains(&e.as_str()))
 }
 
+/// Line without its blanks and DOS end-of-file marks (Ctrl+Z, 0x1A, often
+/// written after the last record), or None for a line that holds no record:
+/// empty, or a comment (";" lines written by some DAMOS tools).
+fn record_line(raw: &[u8]) -> Option<&[u8]> {
+    let line = raw.trim_ascii();
+    let start = line.iter().position(|&b| b != 0x1A)?;
+    let end = line.iter().rposition(|&b| b != 0x1A)? + 1;
+    let line = line[start..end].trim_ascii();
+    (!line.is_empty() && line[0] != b';').then_some(line)
+}
+
+/// First line of the file that holds a record (see `record_line`).
+fn first_record_line(data: &[u8]) -> Option<&[u8]> {
+    data.split(|&b| b == b'\n' || b == b'\r')
+        .find_map(record_line)
+}
+
 /// True when the file starts like an Intel HEX or S-record file: its first
 /// line is a complete record with a valid checksum.
 pub fn looks_like_text_image(data: &[u8]) -> bool {
-    let start = data
-        .iter()
-        .position(|b| !b.is_ascii_whitespace())
-        .unwrap_or(data.len());
-    let rest = &data[start..];
-    let end = rest
-        .iter()
-        .position(|&b| b == b'\n' || b == b'\r')
-        .unwrap_or(rest.len());
-    let line = &rest[..end];
-    match line.first() {
-        Some(b':') => parse_ihex_record(line).is_ok(),
-        Some(b'S') => parse_srec_record(line).is_ok(),
+    match first_record_line(data) {
+        Some(line) if line[0] == b':' => parse_ihex_record(line).is_ok(),
+        Some(line) if line[0] == b'S' => parse_srec_record(line).is_ok(),
         _ => false,
     }
 }
@@ -52,7 +59,7 @@ pub fn looks_like_text_image(data: &[u8]) -> bool {
 /// Converts an Intel HEX or S-record file to a flat image of at most
 /// `max_span` bytes.
 pub fn parse(data: &[u8], max_span: u64) -> Result<Image, String> {
-    let first = data.iter().find(|b| !b.is_ascii_whitespace()).copied();
+    let first = first_record_line(data).map(|l| l[0]);
     let (format, srec) = match first {
         Some(b':') => ("Intel HEX", false),
         Some(b'S') => ("S-record", true),
@@ -64,10 +71,9 @@ pub fn parse(data: &[u8], max_span: u64) -> Result<Image, String> {
     let mut payload: Vec<u8> = Vec::new();
     let mut upper: u64 = 0; // Intel HEX: extended linear / segment address
     for (n, raw) in data.split(|&b| b == b'\n').enumerate() {
-        let line = raw.trim_ascii();
-        if line.is_empty() {
+        let Some(line) = record_line(raw) else {
             continue;
-        }
+        };
         let at = |e: String| format!("{} line {}: {}", format, n + 1, e);
         if srec {
             let rec = parse_srec_record(line).map_err(at)?;
@@ -99,7 +105,9 @@ pub fn parse(data: &[u8], max_span: u64) -> Result<Image, String> {
         }
     }
 
-    let lowest = records.iter().filter(|r| r.2 > 0).map(|r| r.0).min();
+    // Records without data place nothing (one below the base would wrap).
+    records.retain(|r| r.2 > 0);
+    let lowest = records.iter().map(|r| r.0).min();
     let Some(lowest) = lowest else {
         return Err(format!("This {} file holds no data", format));
     };
@@ -286,6 +294,33 @@ mod tests {
         assert_eq!(img.bytes[4], 7);
         assert_eq!(img.bytes[0x2_0000], 9);
         assert_eq!(&img.bytes[0x2_0010..], &[1, 2]);
+    }
+
+    #[test]
+    fn comments_dos_eof_mark_and_empty_records() {
+        // As in DAMOS files: ";" comment lines first, Ctrl+Z after the end
+        // record, an empty data record below the data.
+        let text = format!(
+            "; File > C:\\VS100\\FLASH.HEX\r\n;\r\n{}\r\n{}\r\n{}\r\n{}\r\n\x1A",
+            ihex_line(0x04, 0, &[0x00, 0x80]),
+            ihex_line(0x00, 0x0010, &[1, 2]),
+            ihex_line(0x00, 0x0000, &[]),
+            ihex_line(0x01, 0, &[]),
+        );
+        assert!(looks_like_text_image(text.as_bytes()));
+        let img = parse(text.as_bytes(), 1 << 20).unwrap();
+        assert_eq!(img.base, 0x80_0000);
+        assert_eq!(img.bytes.len(), 0x12);
+        assert_eq!(&img.bytes[0x10..], &[1, 2]);
+        let below = format!(
+            "{}\n{}\n{}",
+            ihex_line(0x04, 0, &[0x00, 0x80]),
+            ihex_line(0x00, 0x0010, &[1]),
+            ihex_line(0x04, 0, &[0x00, 0x10]),
+        ) + &format!("\n{}\n\x1A\x1A\n", ihex_line(0x00, 0, &[]));
+        assert_eq!(parse(below.as_bytes(), 1 << 20).unwrap().base, 0x80_0000);
+        // Comments only: no data.
+        assert!(parse(b"; nothing\n\x1A", 1 << 20).is_err());
     }
 
     #[test]
