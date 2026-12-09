@@ -145,7 +145,10 @@
             <div class="welcome-recent-list" id="recent-list"></div>
           </div>
 
-          <p class="welcome-version" id="app-version"></p>
+          <p class="welcome-version">
+            <span id="app-version"></span> · © 2026 AAE PERFORMANCE ·
+            <button type="button" class="link-btn" data-about>About</button>
+          </p>
         </div>
       </section>
 
@@ -188,6 +191,10 @@
           <button type="button" class="rail-btn rail-help" id="btn-tour" title="Quick guide">
             <i data-lucide="circle-help"></i>
             <span class="rail-label">Guide</span>
+          </button>
+          <button type="button" class="rail-btn" data-about title="About HexRegius">
+            <i data-lucide="info"></i>
+            <span class="rail-label">About</span>
           </button>
         </nav>
 
@@ -729,6 +736,19 @@
         <span id="load-files" class="load-files"></span>
         <div class="load-bar"><div class="load-bar-fill" id="load-bar-fill"></div></div>
         <span id="load-stage" class="load-stage">Reading file(s)…</span>
+      </div>
+    </div>
+
+    <!-- About (see about.js): opened from the home screen and the rail -->
+    <div class="about-overlay hidden" id="about-overlay" role="dialog" aria-modal="true" aria-labelledby="about-title">
+      <div class="about-card">
+        <span class="welcome-logo about-logo" role="img" aria-label="HexRegius"></span>
+        <strong id="about-title" class="about-version"></strong>
+        <p>Hex editor, map finder and ORI / MOD comparison for ECU files.</p>
+        <p class="about-author">Author: <strong>Adem Saidani</strong></p>
+        <p class="about-note">HexRegius never recalculates checksums: your flashing tool does it.</p>
+        <p class="about-copy">© 2026 AAE PERFORMANCE. All rights reserved.</p>
+        <button type="button" class="btn btn-soft" id="btn-about-close">Close</button>
       </div>
     </div>
 

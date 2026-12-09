@@ -268,7 +268,10 @@ function renderA2lList() {
   searchEl?.classList.toggle('hidden', !a2l);
   kindGroup?.classList.toggle('hidden', !a2l || !!a2l.candidates);
   const src = document.getElementById('a2l-source');
-  if (src) src.textContent = a2l ? nameOf(a2l.path) : '';
+  if (src) {
+    src.textContent = a2l ? nameOf(a2l.path) : '';
+    src.title = a2l ? a2l.path : ''; // full path: the name may be cut
+  }
   if (baseEl && a2l && document.activeElement !== baseEl) baseEl.value = a2l.base === null ? '' : fmtHex(a2l.base, 8);
   renderEpk();
   if (!listEl) return;

@@ -1335,6 +1335,16 @@ body.no-file .topbar-right {
   margin: 0;
   font-size: 14px;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+/* Text next to the title (A2L file name): one line, cut with "…". */
+.drawer-head > .muted {
+  min-width: 0;
+  margin-left: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .drawer-tools,
 .drawer-section {
@@ -1387,7 +1397,13 @@ body.no-file .topbar-right {
   overflow-wrap: anywhere;
 }
 .a2l-kind-group {
-  flex-wrap: wrap;
+  display: flex;
+  width: 100%;
+}
+.a2l-kind-group .seg-btn {
+  flex: 1;
+  padding: 0 4px;
+  white-space: nowrap;
 }
 .a2l-epk {
   font-family: var(--font-mono);
@@ -3120,4 +3136,62 @@ body.no-file .hex-inspector {
 .insp-map-sub {
   font-size: 11.5px;
   color: var(--text-muted);
+}
+
+/* About: credits (about.js), opened from the home screen and the rail. */
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+.about-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  background: rgba(var(--sunken-rgb), 0.6);
+}
+.about-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(420px, calc(100vw - 32px));
+  padding: 28px 28px 22px;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-2);
+  box-shadow: var(--glow);
+  text-align: center;
+}
+.about-card p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.about-logo {
+  width: 170px;
+  margin-bottom: 4px;
+}
+.about-version {
+  font-size: 14px;
+}
+.about-card .about-copy {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.about-card .btn {
+  margin-top: 8px;
+}
+.about-author strong {
+  color: var(--text);
 }
