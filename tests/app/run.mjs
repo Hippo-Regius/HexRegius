@@ -110,7 +110,7 @@ const HOOK = `(() => {
     if (cmd === 'cmd_import_a2l' || cmd === 'cmd_load_binaries') {
       try {
         const r = await res.clone().json();
-        if (cmd === 'cmd_import_a2l' && r && r.entries) T.a2l.push({ base: r.base, detected: r.base_detected, candidates: r.base_candidates, chars: r.characteristics, skipped: r.skipped, entries: r.entries.map((e) => ({ name: e.name, offset: e.offset, cols: e.cols, rows: e.rows })) });
+        if (cmd === 'cmd_import_a2l' && r && r.entries) T.a2l.push({ base: r.base, detected: r.base_detected, candidates: r.base_candidates, chars: r.characteristics, skipped: r.skipped, epk: r.epk ?? null, entries: r.entries.map((e) => ({ name: e.name, offset: e.offset, cols: e.cols, rows: e.rows })) });
         if (cmd === 'cmd_load_binaries' && r) T.loads.push((r.map_candidates ?? r.maps ?? []).map((m) => ({ offset: m.offset, signed: !!m.signed, pct: m.max_diff_pct ?? null })));
       } catch (e) { T.errors.push('hook: ' + e); }
     }
@@ -459,7 +459,9 @@ async function main() {
   });
 
   // ECU_SPEC: JSON { ecu: [{ file, type, hw, sw, fromName }], a2l: [{ label,
-  // flash, a2l, lo }] } (absolute paths, real dumps and DAMOS: not in git).
+  // flash, a2l, lo, src, base }] } (absolute paths, real dumps and DAMOS: not
+  // in git). src: the .hex / .s19 of the flash; base (optional): the right
+  // base when it is not `lo`.
   const spec = process.env.ECU_SPEC ? JSON.parse(fs.readFileSync(process.env.ECU_SPEC, 'utf8')) : { ecu: [], a2l: [] };
   const short = (p) => path.basename(p).slice(0, 48);
 
@@ -498,10 +500,12 @@ async function main() {
       const st = await waitStatus(/^A2L |A2L not imported|several base/, `A2L ${p.label}`, 300000);
       const secs = ((Date.now() - t0) / 1000).toFixed(1);
       const r = (await js(`window.__T.a2l.length`)) > n0 ? await js(`(() => { const r = window.__T.a2l[window.__T.a2l.length - 1]; return { base: r.base, detected: r.detected, chars: r.chars, skipped: r.skipped, n: r.entries.length, cands: r.candidates.length }; })()`) : null;
-      const lo = parseInt(p.lo, 16);
+      // `base`: the right base when it is not the first address (checked by
+      // the EPK the A2L declares).
+      const lo = parseInt(p.base ?? p.lo, 16);
       const ok = r && r.n > 0 && r.base === lo;
       const detail = r
-        ? `${r.n}/${r.chars} maps placed, base 0x${r.base.toString(16)} (expected ${p.lo})${r.detected ? '' : ' given'}${r.cands ? `, ${r.cands} candidates` : ''} [${secs} s] — ${st.slice(0, 80)}`
+        ? `${r.n}/${r.chars} maps placed, base 0x${r.base.toString(16)} (expected 0x${lo.toString(16)})${r.detected ? '' : ' given'}${r.cands ? `, ${r.cands} candidates` : ''} [${secs} s] — ${st.slice(0, 80)}`
         : `${st.slice(0, 120)} [${secs} s]`;
       check(`A2L ${p.label}: ${short(p.a2l)}`, ok, detail);
       // Other base found: the expected one typed in the "Base" field (what
@@ -531,10 +535,16 @@ async function main() {
       await queue(p.a2l);
       await click('btn-a2l-import');
       const st = await waitStatus(/^A2L |A2L not imported|several base/, `A2L ${p.label}`, 300000);
-      const r = (await js(`window.__T.a2l.length`)) > n0 ? await js(`(() => { const r = window.__T.a2l[window.__T.a2l.length - 1]; return { base: r.base, n: r.entries.length }; })()`) : null;
+      const r = (await js(`window.__T.a2l.length`)) > n0 ? await js(`(() => { const r = window.__T.a2l[window.__T.a2l.length - 1]; return { base: r.base, n: r.entries.length, epk: r.epk }; })()`) : null;
       const lo = parseInt(p.lo, 16);
-      const want = lo - (lo % 0x10000);
-      check(`HEX ${p.label}: ${short(p.src)}`, !!r && r.n > 0 && r.base === want, r ? `${r.n} maps, base 0x${r.base.toString(16)} (expected 0x${want.toString(16)})` : st.slice(0, 120));
+      const want = p.base ? parseInt(p.base, 16) : lo - (lo % 0x10000);
+      const epkText = r?.epk ? (r.epk.matches ? 'EPK ok' : `EPK differs (${r.epk.found.slice(0, 40)})`) : 'no EPK';
+      check(`HEX ${p.label}: ${short(p.src)}`, !!r && r.n > 0 && r.base === want, r ? `${r.n} maps, base 0x${r.base.toString(16)} (expected 0x${want.toString(16)}), ${epkText}` : st.slice(0, 120));
+      // The A2L panel shows the EPK check.
+      if (r?.epk) {
+        const shown = await js(`document.getElementById('a2l-epk')?.textContent ?? ''`);
+        check(`HEX ${p.label}: EPK shown in the A2L panel`, r.epk.matches ? /EPK matches/.test(shown) : /EPK differs/.test(shown), shown.slice(0, 100));
+      }
       if (!saved) {
         saved = true;
         // Save is enabled by an edit: enabled here to save the image as opened.

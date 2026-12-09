@@ -542,6 +542,83 @@ pub struct A2lImport {
     /// different offsets): nothing is placed (`entries` empty), the user
     /// chooses one of these and imports again with it. Empty otherwise.
     pub base_candidates: Vec<u64>,
+    /// EPK (software version string) of MOD_PAR checked against the dump;
+    /// None when the A2L declares no EPK / ADDR_EPK.
+    pub epk: Option<EpkCheck>,
+}
+
+/// The A2L names the software it describes (EPK at ADDR_EPK): the dump
+/// holds the same text there when A2L and dump belong together.
+#[derive(Debug, Clone, Serialize)]
+pub struct EpkCheck {
+    pub epk: String,
+    pub address: u64,
+    /// File offset of ADDR_EPK at the base used (None: outside the file).
+    pub offset: Option<usize>,
+    /// The dump holds the EPK at `offset`.
+    pub matches: bool,
+    /// What the dump holds at `offset` (non-printable bytes as '.').
+    pub found: String,
+    /// Offset where the dump holds the EPK, when not at `offset`.
+    pub found_at: Option<usize>,
+}
+
+/// Longest EPK read (they are under 100 characters).
+const MAX_EPK_LEN: usize = 256;
+
+/// EPK and ADDR_EPK of MOD_PAR.
+fn read_epk(root: &Block) -> Option<(String, u64)> {
+    let mut pars = Vec::new();
+    collect(root, "MOD_PAR", &mut pars);
+    let mp = pars.first()?;
+    let epk = *mp.after("EPK")?.first()?;
+    let address = addr(mp.after("ADDR_EPK")?.first()?)?;
+    (!epk.is_empty() && epk.len() <= MAX_EPK_LEN).then(|| (epk.to_string(), address))
+}
+
+/// Offset of the only occurrence of `needle` in `buf` (None: absent or
+/// several).
+fn find_once(buf: &[u8], needle: &[u8]) -> Option<usize> {
+    let mut hits = buf
+        .windows(needle.len())
+        .enumerate()
+        .filter(|(_, w)| *w == needle);
+    let first = hits.next()?.0;
+    hits.next().is_none().then_some(first)
+}
+
+fn check_epk(epk: &str, address: u64, buf: &[u8], base: u64) -> EpkCheck {
+    let want = epk.as_bytes();
+    let offset = address
+        .checked_sub(base)
+        .and_then(|o| usize::try_from(o).ok())
+        .filter(|&o| o < buf.len());
+    let here = offset.map(|o| &buf[o..(o + want.len()).min(buf.len())]);
+    let matches = here == Some(want);
+    let found = here
+        .unwrap_or_default()
+        .iter()
+        .map(|&b| {
+            if (0x20..0x7F).contains(&b) {
+                b as char
+            } else {
+                '.'
+            }
+        })
+        .collect();
+    let found_at = if matches {
+        None
+    } else {
+        buf.windows(want.len()).position(|w| w == want)
+    };
+    EpkCheck {
+        epk: epk.to_string(),
+        address,
+        offset,
+        matches,
+        found,
+        found_at,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -964,6 +1041,13 @@ pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, St
         .filter_map(|b| Some((*b.args.first()?, *b)))
         .collect();
 
+    let epk = read_epk(&root);
+    // Base the EPK gives: its only occurrence in the dump is at ADDR_EPK.
+    let epk_base = epk.as_ref().and_then(|(text, address)| {
+        let at = find_once(buf, text.as_bytes())? as u64;
+        address.checked_sub(at)
+    });
+
     let addresses: Vec<u64> = chars
         .iter()
         .filter_map(|c| c.args.get(3).and_then(|t| addr(t)))
@@ -1023,6 +1107,21 @@ pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, St
         if let Some(f) = fine_best {
             best = vec![f];
         }
+        // The EPK found in the dump settles a tie, or wins when it places
+        // as many maps as the best base: it is the address the software
+        // itself was built for.
+        if let Some(eb) = epk_base {
+            let n = best.first().map_or(0, |x| x.1.len());
+            if let Some(k) = best.iter().position(|x| x.0 == eb) {
+                best = vec![best.swap_remove(k)];
+            } else if n > 0 {
+                ctx.base = eb;
+                let placed = place(&ctx);
+                if placed.len() >= n {
+                    best = vec![(eb, placed)];
+                }
+            }
+        }
         if best.len() > 1 && !best[0].1.is_empty() {
             // Still tied: each base puts the maps at other offsets, all inside
             // the file. Guessing could edit the wrong bytes: the user chooses.
@@ -1047,6 +1146,7 @@ pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, St
         entries,
         base: ctx.base,
         base_detected,
+        epk: epk.map(|(text, address)| check_epk(&text, address, buf, ctx.base)),
         base_candidates,
     })
 }
@@ -1077,7 +1177,7 @@ mod tests {
             let maps = |r: &A2lImport| r.entries.iter().filter(|e| e.cols * e.rows > 1).count();
             match r {
                 Ok(r) => eprintln!(
-                    "{}\t0x{:x}\t0x{:x}\t{}\t{}\t{}\t{}\t{:?}\t{}",
+                    "{}\t0x{:x}\t0x{:x}\t{}\t{}\t{}\t{}\t{:?}\t{}\t{}",
                     if r.base == expected { "OK" } else { "DIFF" },
                     r.base,
                     expected,
@@ -1086,7 +1186,15 @@ mod tests {
                     maps(&r),
                     r.base_candidates.len(),
                     t.elapsed(),
-                    f[1]
+                    f[1],
+                    match &r.epk {
+                        None => "epk -".to_string(),
+                        Some(e) if e.matches => "epk match".to_string(),
+                        Some(e) => format!(
+                            "epk NO at {:?} [{}] found_at {:?}",
+                            e.offset, e.found, e.found_at
+                        ),
+                    }
                 ),
                 Err(e) => eprintln!("ERR\t{e}\t{}", f[1]),
             }
@@ -1469,6 +1577,40 @@ mod tests {
         assert_eq!(r.base, 0x1C_2000);
         assert_eq!(r.entries.len(), 20);
         assert!(r.base_candidates.is_empty());
+    }
+
+    #[test]
+    fn epk_checked_against_the_dump_and_settles_the_base() {
+        let a2l = r#"
+/begin MODULE M ""
+ /begin MOD_PAR "" ADDR_EPK 0x80020000 EPK "40/1/MED17/1/TEST//X/Y/010101/" /end MOD_PAR
+ /begin RECORD_LAYOUT RV FNC_VALUES 1 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT
+ /begin CHARACTERISTIC V "" VALUE 0x80010100 RV 0 NO 0 255 /end CHARACTERISTIC
+/end MODULE
+"#;
+        let epk = b"40/1/MED17/1/TEST//X/Y/010101/";
+        let mut buf = vec![0xFFu8; 0x40000];
+        // Without the EPK in the dump, a value alone fits several bases.
+        let r = import(a2l, &buf, None).unwrap();
+        assert!(r.base_candidates.len() > 1);
+        // The EPK found at 0x20000 gives base 0x80000000.
+        buf[0x20000..0x20000 + epk.len()].copy_from_slice(epk);
+        let r = import(a2l, &buf, None).unwrap();
+        assert!(r.base_candidates.is_empty());
+        assert_eq!(r.base, 0x8000_0000);
+        let e = r.epk.unwrap();
+        assert!(e.matches);
+        assert_eq!(e.offset, Some(0x20000));
+        // Base given: the EPK is elsewhere, its offset is reported.
+        let e = import(a2l, &buf, Some(0x8001_0000)).unwrap().epk.unwrap();
+        assert!(!e.matches);
+        assert_eq!((e.offset, e.found_at), (Some(0x10000), Some(0x20000)));
+        // Another software version: other text at ADDR_EPK.
+        buf[0x20000 + 11] = b'2';
+        let r = import(a2l, &buf, Some(0x8000_0000)).unwrap();
+        let e = r.epk.unwrap();
+        assert!(!e.matches && e.found_at.is_none());
+        assert!(e.found.starts_with("40/1/MED17/2/TEST"), "{}", e.found);
     }
 
     #[test]

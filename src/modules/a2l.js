@@ -136,15 +136,16 @@ export async function importA2l(path, base = null, quiet = false) {
       const prev = byOffset.get(e.offset);
       if (!prev || rank[e.kind] < rank[prev.kind]) byOffset.set(e.offset, e);
     }
-    a2l = { path, base: r.base, baseDetected: r.base_detected, entries: r.entries, byOffset };
+    a2l = { path, base: r.base, baseDetected: r.base_detected, entries: r.entries, byOffset, epk: r.epk ?? null };
     remember();
     refreshViews();
     if (!quiet || !r.entries.length) {
       const maps = r.entries.filter((e) => e.kind === 'MAP').length;
       setStatus(
         `A2L ${nameOf(path)}: ${r.entries.length} item(s) placed (${maps} map(s)), base ${fmtHex(r.base, 8)}${r.base_detected ? ' (detected)' : ''}` +
-          (r.skipped ? ` — ${r.skipped} skipped (outside the file or unsupported)` : ''),
-        r.entries.length ? 'ready' : 'error'
+          (r.skipped ? ` — ${r.skipped} skipped (outside the file or unsupported)` : '') +
+          (r.epk && !r.epk.matches ? ' — ⚠ EPK differs: this A2L may describe another software version (see the A2L panel)' : ''),
+        r.entries.length && (!r.epk || r.epk.matches) ? 'ready' : 'error'
       );
     }
     return true;
@@ -222,6 +223,40 @@ function openEntry(e) {
 // Panel
 // ---------------------------------------------------------------------------
 
+/**
+ * EPK (software version) the A2L declares, checked against the dump: same
+ * text at ADDR_EPK when the A2L belongs to this software.
+ */
+function renderEpk() {
+  const el = document.getElementById('a2l-epk');
+  if (!el) return;
+  const e = a2l?.candidates ? null : a2l?.epk;
+  el.classList.toggle('hidden', !e);
+  el.classList.toggle('ok', !!e?.matches);
+  el.classList.toggle('warn', !!e && !e.matches);
+  if (!e) {
+    el.textContent = '';
+    return;
+  }
+  if (e.matches) {
+    el.textContent = `✓ EPK matches the dump at ${fmtHex(e.offset)}: ${e.epk}`;
+    el.title = 'The A2L was made for this software version';
+    return;
+  }
+  const where = e.offset === null ? 'outside the file at this base' : `${fmtHex(e.offset)}: ${e.found || '(empty)'}`;
+  let html = `⚠ EPK differs — A2L: ${escapeHtml(e.epk)}<br>Dump at ${escapeHtml(where)}`;
+  // The dump holds the A2L's EPK elsewhere: the base that puts it at ADDR_EPK.
+  const other = e.found_at !== null && e.address >= e.found_at ? e.address - e.found_at : null;
+  if (other !== null) {
+    html += `<br>The dump holds this EPK at ${fmtHex(e.found_at)}: <button type="button" class="btn btn-soft" id="btn-a2l-epk-base">Use base ${fmtHex(other, 8)}</button>`;
+  } else {
+    html += '<br>This A2L probably describes another software version: check the maps before editing.';
+  }
+  el.innerHTML = html;
+  el.title = '';
+  document.getElementById('btn-a2l-epk-base')?.addEventListener('click', () => importA2l(a2l.path, other));
+}
+
 function renderA2lList() {
   const count = document.getElementById('a2l-count');
   if (count) count.textContent = a2l ? String(a2l.entries.length) : '0';
@@ -231,6 +266,7 @@ function renderA2lList() {
   const src = document.getElementById('a2l-source');
   if (src) src.textContent = a2l ? nameOf(a2l.path) : '';
   if (baseEl && a2l && document.activeElement !== baseEl) baseEl.value = a2l.base === null ? '' : fmtHex(a2l.base, 8);
+  renderEpk();
   if (!listEl) return;
 
   if (a2l?.candidates) {

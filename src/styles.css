@@ -1372,6 +1372,19 @@ body.no-file .topbar-right {
   color: var(--text-muted);
   line-height: 1.45;
 }
+.a2l-epk {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.a2l-epk.ok {
+  color: var(--up);
+}
+.a2l-epk.warn {
+  color: var(--amber);
+}
+.a2l-epk .btn {
+  margin-top: 4px;
+}
 .find-status {
   font-family: var(--font-mono);
   font-size: 11px;
