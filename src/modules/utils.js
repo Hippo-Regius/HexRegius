@@ -162,3 +162,9 @@ export function decimalBytes(text, formatValue) {
   }
   return { bytes };
 }
+
+// Intel HEX / S-record files are opened as flat images and always saved as
+// raw binary: their name gets a .bin extension (Rust refuses a .hex name).
+export function binaryName(name) {
+  return String(name).replace(/\.(hex|ihex|s19|s28|s37|mot|srec)$/i, '.bin');
+}

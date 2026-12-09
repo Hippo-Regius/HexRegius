@@ -1,6 +1,7 @@
 mod a2l;
 mod ecu_id;
 mod engine;
+mod hexfile;
 mod maps;
 mod patch;
 

@@ -16,7 +16,7 @@ document.querySelector('.brand')?.setAttribute('title', `Home screen — HexRegi
 
 const RECENT_KEY = 'hexregius.recent';
 const RECENT_MAX = 8;
-const DUMP_FILTERS = [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 'rom', 'ecu', '*'] }];
+const DUMP_FILTERS = [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 's19', 'mot', 'srec', 'rom', 'ecu', '*'] }];
 
 const baseName = (p) => String(p).split(/[\\/]/).pop();
 

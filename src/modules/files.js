@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
-import { fmtBytes, normalizeBlock, normalizeMaps, setStatus } from './utils.js';
+import { binaryName, fmtBytes, normalizeBlock, normalizeMaps, setStatus } from './utils.js';
 import { confirmDiscardEdits, pushBufferToRust } from './session.js';
 import { openSidePanel, setOverview, showView } from './layout.js';
 import { renderOverview } from './overview.js';
@@ -111,7 +111,7 @@ document.getElementById('btn-file1')?.addEventListener('click', async () => {
   try {
     const selected = await open({
       multiple: false,
-      filters: [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 'rom', 'ecu', '*'] }],
+      filters: [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 's19', 'mot', 'srec', 'rom', 'ecu', '*'] }],
     });
     if (typeof selected === 'string') {
       if (state.analyzing || !(await confirmDiscardEdits())) return;
@@ -136,7 +136,7 @@ document.getElementById('btn-file2')?.addEventListener('click', async () => {
   try {
     const selected = await open({
       multiple: false,
-      filters: [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 'rom', 'ecu', '*'] }],
+      filters: [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 's19', 'mot', 'srec', 'rom', 'ecu', '*'] }],
     });
     if (typeof selected === 'string') {
       if (state.analyzing) return;
@@ -504,7 +504,7 @@ function enableLoadedControls(enabled) {
 document.getElementById('btn-hex-save')?.addEventListener('click', async () => {
   if (!state.activeBytes.length) return;
   const outPath = await save({
-    defaultPath: state.file2Name ? `edited_${state.file2Name}` : `edited_${state.file1Name || 'output.bin'}`,
+    defaultPath: binaryName(`edited_${state.file2Name || state.file1Name || 'output.bin'}`),
     filters: [{ name: 'Binary File', extensions: ['bin', 'mod', 'ori', '*'] }],
   });
   if (!outPath) return;

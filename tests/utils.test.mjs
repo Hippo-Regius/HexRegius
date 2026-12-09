@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decimalBytes, isHexRun, normalizeMaps, parseHexBytes, pctChange } from '../src/modules/utils.js';
+import { binaryName, decimalBytes, isHexRun, normalizeMaps, parseHexBytes, pctChange } from '../src/modules/utils.js';
 
 test('project edit runs of millions of bytes are validated without a stack overflow', () => {
   // A single run of 16 MiB (a whole dump changed): the former check
@@ -61,4 +61,11 @@ test('decimal find values become bytes in the chosen format', () => {
   assert.ok(decimalBytes('1.5', '16-bit LoHi').error, 'not an integer');
   assert.ok(decimalBytes('0x10', '16-bit LoHi').error, 'hex is not decimal');
   assert.ok(decimalBytes('1e39', 'float LoHi').error, 'beyond float range');
+});
+
+test('images opened from .hex / .s19 are saved under a .bin name', () => {
+  assert.equal(binaryName('edited_flash.HEX'), 'edited_flash.bin');
+  assert.equal(binaryName('C:\d\ecu_patched.s19'), 'C:\d\ecu_patched.bin');
+  assert.equal(binaryName('edited_dump.ori'), 'edited_dump.ori');
+  assert.equal(binaryName('hex.bin'), 'hex.bin');
 });

@@ -10,7 +10,8 @@
 // ONLY="6" runs only the listed sections (section 6, decimal find, needs no
 // test data: ONLY=6 with an empty dataDir works).
 // Optional: ECU_SPEC=<spec.json> runs sections 7 (ECU type / HW / SW shown for
-// real dumps) and 8 (A2L imported on its flash): format in section 7.
+// real dumps), 8 (A2L imported on its flash) and 9 (the same flashes opened
+// from their .hex / .s19, "src" in the a2l entries): format in section 7.
 // Optional: SIGNED_DUMPS="<dump>;<dump>" checks the 16S / 16U map labels on
 // real dumps. The app runs with its own WebView2 profile in <dataDir>: the
 // bookmarks / recent files of the installed app are not touched.
@@ -95,7 +96,7 @@ const HOOK = `(() => {
     const cmd = decodeURIComponent(url.slice('http://ipc.localhost/'.length).split('?')[0]);
     let args = null;
     try { args = typeof init?.body === 'string' ? JSON.parse(init.body) : null; } catch {}
-    if (cmd === 'plugin:dialog|open' || cmd === 'plugin:dialog|save') { const p = T.queue.shift() ?? null; T.dialogs.push([cmd, p]); return reply(p); }
+    if (cmd === 'plugin:dialog|open' || cmd === 'plugin:dialog|save') { const p = T.queue.shift() ?? null; T.dialogs.push([cmd, p, args?.options?.defaultPath ?? null]); return reply(p); }
     if (cmd === 'plugin:dialog|ask' || cmd === 'plugin:dialog|confirm') { T.dialogs.push([cmd, args?.message]); return reply(true); }
     if (cmd === 'plugin:dialog|message') {
       // ask() / confirm() are messages with buttons: answer "yes" with the
@@ -511,6 +512,50 @@ async function main() {
         await click('btn-a2l-base');
         const st2 = await waitStatus(/^A2L |A2L not imported/, `A2L ${p.label} base ${p.lo}`, 300000);
         check(`A2L ${p.label}: base ${p.lo} applied by hand`, /^A2L /.test(st2) && maps(st2) >= 0, `maps: detected base ${maps(st)}, base ${p.lo} ${maps(st2)} — ${st2.slice(0, 90)}`);
+      }
+    }
+  });
+
+  // ------------------------- 9. .hex / .s19 opened directly, A2L on top
+  // The image starts at the first address rounded down to 64 KB: that is
+  // the A2L base expected. Saving keeps the bytes but never a .hex name.
+  await section('9. hex and s19 opened directly', async () => {
+    let saved = false;
+    for (const p of spec.a2l.filter((x) => /\.(hex|s19|s28|s37|mot|srec)$/i.test(x.src || ''))) {
+      const s = await openSingle(p.src);
+      if (!/^Loaded /.test(s)) {
+        check(`HEX ${p.label}: ${short(p.src)} opens`, false, s);
+        continue;
+      }
+      const n0 = await js(`window.__T.a2l.length`);
+      await queue(p.a2l);
+      await click('btn-a2l-import');
+      const st = await waitStatus(/^A2L |A2L not imported|several base/, `A2L ${p.label}`, 300000);
+      const r = (await js(`window.__T.a2l.length`)) > n0 ? await js(`(() => { const r = window.__T.a2l[window.__T.a2l.length - 1]; return { base: r.base, n: r.entries.length }; })()`) : null;
+      const lo = parseInt(p.lo, 16);
+      const want = lo - (lo % 0x10000);
+      check(`HEX ${p.label}: ${short(p.src)}`, !!r && r.n > 0 && r.base === want, r ? `${r.n} maps, base 0x${r.base.toString(16)} (expected 0x${want.toString(16)})` : st.slice(0, 120));
+      if (!saved) {
+        saved = true;
+        // Save is enabled by an edit: enabled here to save the image as opened.
+        await js(`document.getElementById('btn-hex-save').disabled = false`);
+        await queue(D('saved-image.hex'));
+        await click('btn-hex-save');
+        const e = await waitStatus(/^Save error|^Saved /, 'save as .hex');
+        const dlg = await js(`window.__T.dialogs.filter((d) => d[0] === 'plugin:dialog|save').pop()`);
+        check('HEX: default save name is .bin', /\.bin$/i.test(dlg?.[2] || ''), String(dlg?.[2]));
+        check('HEX: binary never written under a .hex name', /binary images/.test(e) && !fs.existsSync(D('saved-image.hex')), e.slice(0, 120));
+        fs.rmSync(D('saved-image.bin'), { force: true });
+        await js(`document.getElementById('btn-hex-save').disabled = false`);
+        await js(`document.getElementById('status-text').textContent = ''`);
+        await queue(D('saved-image.bin'));
+        await click('btn-hex-save');
+        const e2 = await waitStatus(/^Save error|^Saved /, 'save as .bin');
+        // The reference conversion (p.flash) starts at the first address.
+        const len = lo - want + fs.statSync(p.flash).size;
+        const size = fs.existsSync(D('saved-image.bin')) ? fs.statSync(D('saved-image.bin')).size : -1;
+        check('HEX: image saved as .bin', /^Saved /.test(e2) && size === len, `${size} bytes (expected ${len}) — ${e2.slice(0, 80)}`);
+        fs.rmSync(D('saved-image.bin'), { force: true });
       }
     }
   });

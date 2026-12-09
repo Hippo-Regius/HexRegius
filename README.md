@@ -106,7 +106,7 @@ Download the Windows installer of the latest version from the [Releases](../../r
 2. The **Overview** shows what the file holds or what changed. Click a map to open it, or a spot of the strip to open the hex editor there.
 3. Pick a map or a difference in the side panel: the hex editor, the 2D view and the 3D view all jump to it.
 
-You can also drag and drop one or two files into the window. The logo at the top left brings back the home screen without closing the files. A quick guide shows up the first time you open a file; you can replay it from the Guide button.
+Raw dumps (.bin, .ori...) open as they are; Intel HEX and S-record files (.hex, .s19, .mot) open as their flash image and are saved as .bin. You can also drag and drop one or two files into the window. The logo at the top left brings back the home screen without closing the files. A quick guide shows up the first time you open a file; you can replay it from the Guide button.
 
 ### Keyboard shortcuts
 

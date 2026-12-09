@@ -1,4 +1,5 @@
 use crate::ecu_id::{EcuInfo, identify_ecu, refine_with_file_name};
+use crate::hexfile;
 use crate::maps::{detect_single_file_maps, grid_quality};
 use serde::Serialize;
 use std::fs;
@@ -15,8 +16,24 @@ pub(crate) const MAX_DUMP_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Reads a dump, refusing files bigger than MAX_DUMP_BYTES.
 /// `label` names the file in the messages ("File 1", "The target file"...).
+/// Intel HEX and S-record files (by extension or content) are converted to
+/// a flat image (see `hexfile`).
 pub(crate) fn read_dump(path: &str, label: &str) -> Result<Vec<u8>, String> {
-    read_limited(path, label, MAX_DUMP_BYTES)
+    let named_image = hexfile::has_text_image_extension(path);
+    let max = if named_image {
+        hexfile::MAX_TEXT_BYTES
+    } else {
+        MAX_DUMP_BYTES
+    };
+    let data = read_limited(path, label, max)?;
+    if named_image || hexfile::looks_like_text_image(&data) {
+        match hexfile::parse(&data, MAX_DUMP_BYTES) {
+            Ok(img) => return Ok(img.bytes),
+            Err(e) if named_image => return Err(format!("{} ({}): {}", label, path, e)),
+            Err(_) => {} // starts like a record but is not one: raw bytes
+        }
+    }
+    Ok(data)
 }
 
 fn read_limited(path: &str, label: &str, max: u64) -> Result<Vec<u8>, String> {
@@ -352,6 +369,13 @@ impl EditorBuffer {
 ///   disk, then the temporary file replaces the target in one step (rename).
 pub fn write_file_safely(path: &Path, data: &[u8]) -> Result<(), String> {
     check_not_executable(path)?;
+    // Every image is written as raw binary: never under a .hex / .s19 name.
+    if hexfile::has_text_image_extension(&path.to_string_lossy()) {
+        return Err(
+            "HexRegius saves binary images: choose a .bin name (not .hex, .s19 or .mot)"
+                .to_string(),
+        );
+    }
     let file_name = path
         .file_name()
         .ok_or_else(|| format!("Invalid file path: {}", path.display()))?

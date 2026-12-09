@@ -9,7 +9,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { ask, message, open, save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
-import { fmtHex, setStatus } from './utils.js';
+import { binaryName, fmtHex, setStatus } from './utils.js';
 import { pushBufferToRust } from './session.js';
 import { openFiles } from './files.js';
 
@@ -21,7 +21,7 @@ const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
 /** "car_b.bin" -> "car_b_patched.bin", in the target's folder. */
 function patchedPath(target) {
   const m = /^(.*?)(\.[^.\\/]+)?$/.exec(target);
-  return `${m[1]}_patched${m[2] || '.bin'}`;
+  return binaryName(`${m[1]}_patched${m[2] || '.bin'}`);
 }
 
 function summaryText(plan, target) {
@@ -46,7 +46,7 @@ async function applyDiff() {
     const target = await open({
       multiple: false,
       title: 'File to apply the changes to',
-      filters: [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 'rom', 'ecu', '*'] }],
+      filters: [{ name: 'Binary / ECU Dumps', extensions: ['bin', 'ori', 'mod', 'hex', 's19', 'mot', 'srec', 'rom', 'ecu', '*'] }],
     });
     if (typeof target !== 'string') return;
 
