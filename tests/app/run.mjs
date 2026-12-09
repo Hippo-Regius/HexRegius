@@ -4,7 +4,7 @@
 // Not part of `npm test` (needs the built app and a Windows desktop).
 //
 //   npx tauri build --no-bundle
-//   node tests/app/gen-data.mjs <dataDir> <8 MiB dump> <dir with ori.bin, mod.bin, test.a2l>
+//   node tests/app/gen-data.mjs <dataDir>      (synthetic data, see its header)
 //   node tests/app/run.mjs src-tauri/target/release/hexregius.exe <dataDir> [port]
 //
 // ONLY="6" runs only the listed sections (section 6, decimal find, needs no
@@ -334,11 +334,11 @@ async function main() {
     }
   });
 
-  // ------------------- 5. Reproduction projects of the 0.6.0 audit (optional)
-  // AUDIT_DIR: folder holding large.hxr (4 MiB of zeros, one byte in two
+  // ------------------------- 5. Reproduction projects of the 0.6.0 audit
+  // AUDIT_DIR (default <dataDir>/audit, written by gen-data.mjs): folder holding large.hxr (4 MiB of zeros, one byte in two
   // edited: one run of 4,194,303 bytes) and curve.hxr (A2L curve whose axis
   // count was edited from 2 to 3 points). Only read: the output goes to dataDir.
-  const audit = process.env.AUDIT_DIR;
+  const audit = process.env.AUDIT_DIR || (fs.existsSync(D('audit/large.hxr')) ? D('audit') : null);
   if (audit) {
     await section('5. audit large.hxr', async () => {
       const A = (f) => path.resolve(audit, f);
