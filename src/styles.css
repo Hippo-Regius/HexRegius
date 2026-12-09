@@ -861,13 +861,11 @@ body.no-file .topbar-right {
   width: 26px;
   height: 26px;
 }
-.welcome-card-icon.f1 {
-  background: rgba(var(--f1-rgb), 0.16);
-  color: var(--f1);
-}
-.welcome-card-icon.f2 {
-  background: rgba(var(--f2-rgb), 0.16);
-  color: var(--pink);
+/* Home screen: every icon in the accent blue (green / red stay for File 1 /
+   File 2 in the workspace). */
+.welcome-card-icon {
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent);
 }
 .welcome-card-title {
   font-size: 16px;
@@ -996,13 +994,9 @@ body.no-file .topbar-right {
   flex-shrink: 0;
   font-weight: 800;
 }
-.recent-icon.f1 {
-  background: rgba(var(--f1-rgb), 0.14);
-  color: var(--f1);
-}
-.recent-icon.f2 {
-  background: rgba(var(--f2-rgb), 0.14);
-  color: var(--pink);
+.recent-icon {
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent);
 }
 .recent-names {
   display: flex;
@@ -1018,7 +1012,7 @@ body.no-file .topbar-right {
   white-space: nowrap;
 }
 .recent-name.second {
-  color: var(--pink);
+  color: var(--text-muted);
 }
 .recent-date {
   color: var(--text-faint);
