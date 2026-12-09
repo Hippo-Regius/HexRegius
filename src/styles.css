@@ -1372,6 +1372,29 @@ body.no-file .topbar-right {
   color: var(--text-muted);
   line-height: 1.45;
 }
+/* A2L items: names are long identifiers without spaces, they wrap anywhere
+   instead of widening the card; the size and the offset keep their place. */
+.a2l-card .map-card-top,
+.a2l-card .map-card-sub {
+  align-items: flex-start;
+  gap: 10px;
+}
+.a2l-card .map-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.a2l-card .map-card-top .amber,
+.a2l-card .map-card-sub > span:last-child {
+  flex: none;
+}
+.a2l-card .map-card-sub .muted {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.a2l-kind-group {
+  flex-wrap: wrap;
+}
 .a2l-epk {
   font-family: var(--font-mono);
   overflow-wrap: anywhere;

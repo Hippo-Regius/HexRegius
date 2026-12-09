@@ -41,6 +41,13 @@ fn unescape(s: &str) -> String {
 // Tokens and blocks
 // ---------------------------------------------------------------------------
 
+/// A2L files are UTF-8 or, often, Latin-1 (German descriptions): a file
+/// that is not valid UTF-8 is read as Latin-1, each byte one character
+/// (byte FC gives "für", not "f\u{FFFD}r").
+pub fn decode_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| b as char).collect())
+}
+
 /// Splits the A2L text into tokens: words, and quoted strings (without the
 /// quotes). Comments (/* */ and //) are skipped.
 fn tokenize(text: &str) -> Vec<&str> {
@@ -1173,7 +1180,7 @@ mod tests {
             };
             let expected = u64::from_str_radix(f[2].trim_start_matches("0x"), 16).unwrap();
             let t = std::time::Instant::now();
-            let r = import(&String::from_utf8_lossy(&raw), &buf, None);
+            let r = import(&decode_text(raw), &buf, None);
             let maps = |r: &A2lImport| r.entries.iter().filter(|e| e.cols * e.rows > 1).count();
             match r {
                 Ok(r) => eprintln!(
@@ -1577,6 +1584,12 @@ mod tests {
         assert_eq!(r.base, 0x1C_2000);
         assert_eq!(r.entries.len(), 20);
         assert!(r.base_candidates.is_empty());
+    }
+
+    #[test]
+    fn latin1_and_utf8_descriptions() {
+        assert_eq!(decode_text(b"f\xfcr".to_vec()), "für");
+        assert_eq!(decode_text("für".as_bytes().to_vec()), "für");
     }
 
     #[test]

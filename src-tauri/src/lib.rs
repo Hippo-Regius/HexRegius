@@ -440,9 +440,7 @@ async fn cmd_import_a2l(
             return Err(format!("{} is too large for an A2L file", path));
         }
         let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {}: {}", path, e))?;
-        // A2L files are often Latin-1: invalid UTF-8 bytes only touch descriptions.
-        let text = String::from_utf8_lossy(&bytes);
-        a2l::import(&text, &buf, base)
+        a2l::import(&a2l::decode_text(bytes), &buf, base)
     })
     .await
 }

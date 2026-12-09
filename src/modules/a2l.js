@@ -37,6 +37,9 @@ let generation = 0;
 
 const listEl = document.getElementById('a2l-list');
 const searchEl = document.getElementById('a2l-search');
+const kindGroup = document.getElementById('a2l-kind-group');
+// Kind of item shown: 'all', or MAP / CURVE / VALUE / VAL_BLK.
+let kindFilter = 'all';
 const baseEl = document.getElementById('a2l-base');
 const nameOf = (p) => String(p).split(/[\\/]/).pop();
 
@@ -263,6 +266,7 @@ function renderA2lList() {
   document.getElementById('btn-a2l-clear')?.classList.toggle('hidden', !a2l);
   document.getElementById('a2l-base-row')?.classList.toggle('hidden', !a2l);
   searchEl?.classList.toggle('hidden', !a2l);
+  kindGroup?.classList.toggle('hidden', !a2l || !!a2l.candidates);
   const src = document.getElementById('a2l-source');
   if (src) src.textContent = a2l ? nameOf(a2l.path) : '';
   if (baseEl && a2l && document.activeElement !== baseEl) baseEl.value = a2l.base === null ? '' : fmtHex(a2l.base, 8);
@@ -292,11 +296,18 @@ function renderA2lList() {
     return;
   }
   const q = (searchEl?.value || '').trim().toLowerCase();
-  const hits = q
+  const found = q
     ? a2l.entries.filter(
         (e) => e.name.toLowerCase().includes(q) || e.description.toLowerCase().includes(q) || fmtHex(e.offset).toLowerCase().includes(q)
       )
     : a2l.entries;
+  // Counts of each kind among the search results, then the kind filter.
+  const counts = { all: found.length, MAP: 0, CURVE: 0, VALUE: 0, VAL_BLK: 0 };
+  for (const e of found) if (e.kind in counts) counts[e.kind]++;
+  kindGroup?.querySelectorAll('[data-count]').forEach((el) => {
+    el.textContent = counts[el.dataset.count].toLocaleString('en-US');
+  });
+  const hits = kindFilter === 'all' ? found : found.filter((e) => e.kind === kindFilter);
   if (!hits.length) {
     listEl.innerHTML = `<div class="empty-state compact"><span class="empty-sub">No A2L item matches.</span></div>`;
     return;
@@ -310,7 +321,7 @@ function renderA2lList() {
         const unitText = raw ? 'raw' : e.scaling.unit;
         const unit = unitText ? ` · ${escapeHtml(unitText)}` : '';
         const tip = raw ? `${e.description}\nConversion ${e.scaling.unsupported} not supported: raw values` : e.description;
-        return `<div class="map-card" data-k="${k}" title="${escapeHtml(tip.trim())}">
+        return `<div class="map-card a2l-card" data-k="${k}" title="${escapeHtml(tip.trim())}">
         <div class="map-card-top"><span class="map-name">${escapeHtml(e.name)}</span><span class="amber">${dims}</span></div>
         <div class="map-card-sub"><span class="muted">${escapeHtml(e.description || e.kind)}</span><span><span class="cyan">${fmtHex(e.offset)}</span>${unit}</span></div>
       </div>`;
@@ -347,6 +358,13 @@ document.getElementById('btn-a2l-import')?.addEventListener('click', async () =>
 
 document.getElementById('btn-a2l-clear')?.addEventListener('click', clearA2l);
 searchEl?.addEventListener('input', renderA2lList);
+kindGroup?.querySelectorAll('.seg-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    kindFilter = btn.dataset.kind;
+    kindGroup.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    renderA2lList();
+  });
+});
 
 function applyBase() {
   if (!a2l) return;
