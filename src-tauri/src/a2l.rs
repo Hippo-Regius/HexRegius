@@ -879,6 +879,33 @@ fn best_bases(addresses: &[u64], len: usize) -> Vec<u64> {
         .collect()
 }
 
+/// Bases off the 64 KB grid of `best_bases`, for a file that does not start
+/// at a round address (a DAMOS .hex / .s19 without the start of the flash, a
+/// partial read): 0x80004000, 0x1C2000. The lowest addresses rounded down
+/// and the highest ones minus the file length rounded up, on 4-32 KB; the
+/// 1st / 99th percentiles too, the extreme address can be an outlier.
+fn fine_bases(addresses: &[u64], len: usize) -> Vec<u64> {
+    let mut sorted = addresses.to_vec();
+    sorted.sort_unstable();
+    let n = sorted.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for step in [0x1000u64, 0x2000, 0x4000, 0x8000] {
+        for a in [sorted[0], sorted[n / 100]] {
+            out.push(a & !(step - 1));
+        }
+        for a in [sorted[n - 1], sorted[n - 1 - n / 100]] {
+            let first = (a + 1).saturating_sub(len as u64);
+            out.push(first.div_ceil(step) * step);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Reads the A2L text and places its maps in `buf`.
 pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, String> {
     let tokens = tokenize(text);
@@ -974,6 +1001,28 @@ pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, St
                 _ => best = vec![(b, placed)],
             }
         }
+        // A base off the 64 KB grid only when it places clearly more than
+        // every round one (1 %, at least 10): a few values more is chance
+        // (scalars read anywhere look plausible), the round base is likely.
+        let tried: Vec<u64> = best.iter().map(|x| x.0).collect();
+        let round_best = best.first().map_or(0, |x| x.1.len());
+        let mut fine_best: Option<(u64, Vec<A2lEntry>)> = None;
+        for b in fine_bases(&addresses, buf.len()) {
+            if tried.contains(&b) {
+                continue;
+            }
+            ctx.base = b;
+            let placed = place(&ctx);
+            let to_beat = fine_best
+                .as_ref()
+                .map_or(round_best + (round_best / 100).max(10), |x| x.1.len());
+            if placed.len() > to_beat {
+                fine_best = Some((b, placed));
+            }
+        }
+        if let Some(f) = fine_best {
+            best = vec![f];
+        }
         if best.len() > 1 && !best[0].1.is_empty() {
             // Still tied: each base puts the maps at other offsets, all inside
             // the file. Guessing could edit the wrong bytes: the user chooses.
@@ -1005,6 +1054,44 @@ pub fn import(text: &str, buf: &[u8], base: Option<u64>) -> Result<A2lImport, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Manual check on real A2L files: `HEXREGIUS_A2L_PAIRS` lists one pair
+    /// per line, "flash <tab> a2l <tab> expected base (0x...)"; prints the
+    /// base found and the maps placed.
+    /// `HEXREGIUS_A2L_PAIRS=pairs.tsv cargo test real_a2l_pairs -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_a2l_pairs() {
+        let list = std::env::var("HEXREGIUS_A2L_PAIRS").expect("set HEXREGIUS_A2L_PAIRS");
+        for line in std::fs::read_to_string(list).unwrap().lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 3 {
+                continue;
+            }
+            let (Ok(buf), Ok(raw)) = (std::fs::read(f[0]), std::fs::read(f[1])) else {
+                continue;
+            };
+            let expected = u64::from_str_radix(f[2].trim_start_matches("0x"), 16).unwrap();
+            let t = std::time::Instant::now();
+            let r = import(&String::from_utf8_lossy(&raw), &buf, None);
+            let maps = |r: &A2lImport| r.entries.iter().filter(|e| e.cols * e.rows > 1).count();
+            match r {
+                Ok(r) => eprintln!(
+                    "{}\t0x{:x}\t0x{:x}\t{}\t{}\t{}\t{}\t{:?}\t{}",
+                    if r.base == expected { "OK" } else { "DIFF" },
+                    r.base,
+                    expected,
+                    r.entries.len(),
+                    r.characteristics,
+                    maps(&r),
+                    r.base_candidates.len(),
+                    t.elapsed(),
+                    f[1]
+                ),
+                Err(e) => eprintln!("ERR\t{e}\t{}", f[1]),
+            }
+        }
+    }
 
     const A2L: &str = r#"
 /* test */
@@ -1359,6 +1446,29 @@ mod tests {
         assert!(r.base_candidates.is_empty());
         assert_eq!(r.base, 0x8001_0000);
         assert_eq!(r.entries[0].offset, 0x41);
+    }
+
+    #[test]
+    fn base_off_the_64k_grid_when_it_places_clearly_more() {
+        // A DAMOS flash that starts at 0x1C2000 (MED9.1.2): 20 curves whose
+        // point count is plausible (3) only there; the round base 0x1C0000
+        // reads 0xFF counts 8 KB lower.
+        let mut a2l = String::from(
+            "/begin MODULE M \"\"\n /begin RECORD_LAYOUT RL NO_AXIS_PTS_X 1 UBYTE FNC_VALUES 2 UBYTE ROW_DIR DIRECT /end RECORD_LAYOUT\n",
+        );
+        let mut buf = vec![0xFFu8; 0x4000];
+        for k in 0..20u64 {
+            let address = 0x1C_2100 + k * 0x10;
+            a2l.push_str(&format!(
+                " /begin CHARACTERISTIC C{k} \"\" CURVE 0x{address:X} RL 0 NO 0 255\n   /begin AXIS_DESCR STD_AXIS NQ NO 8 0 100 /end AXIS_DESCR\n /end CHARACTERISTIC\n"
+            ));
+            buf[(address - 0x1C_2000) as usize] = 3;
+        }
+        a2l.push_str("/end MODULE\n");
+        let r = import(&a2l, &buf, None).unwrap();
+        assert_eq!(r.base, 0x1C_2000);
+        assert_eq!(r.entries.len(), 20);
+        assert!(r.base_candidates.is_empty());
     }
 
     #[test]
