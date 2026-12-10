@@ -445,6 +445,26 @@ async fn cmd_import_a2l(
     .await
 }
 
+/// Address of the source repository, shown in the About dialog.
+const REPO_URL: &str = "https://github.com/Hippo-Regius/HexRegius";
+
+/// Opens the source repository in the default browser. The URL is fixed
+/// here, never taken from the UI, so this cannot be used to launch anything
+/// else.
+#[tauri::command]
+fn cmd_open_repo() -> Result<(), String> {
+    #[cfg(windows)]
+    let mut cmd = std::process::Command::new("explorer");
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(REPO_URL)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Cannot open the browser: {}", e))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -471,7 +491,8 @@ pub fn run() {
             cmd_apply_diff,
             cmd_read_project,
             cmd_write_project,
-            cmd_import_a2l
+            cmd_import_a2l,
+            cmd_open_repo
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

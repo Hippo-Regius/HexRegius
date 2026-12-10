@@ -2,6 +2,9 @@
 // (home screen footer, rail). Closed by Close, Escape or a click outside.
 
 /* global __APP_VERSION__ */
+import { invoke } from '@tauri-apps/api/core';
+import { setStatus } from './utils.js';
+
 const overlay = document.getElementById('about-overlay');
 const version = document.getElementById('about-title');
 if (version) version.textContent = `HexRegius v${__APP_VERSION__}`;
@@ -17,6 +20,12 @@ document.querySelectorAll('[data-about]').forEach((btn) => {
   });
 });
 document.getElementById('btn-about-close')?.addEventListener('click', close);
+// The repository opens in the default browser (Rust side: the WebView
+// does not navigate away from the app).
+document.getElementById('about-repo-link')?.addEventListener('click', (e) => {
+  e.preventDefault();
+  invoke('cmd_open_repo').catch((err) => setStatus(String(err), 'error'));
+});
 overlay?.addEventListener('click', (e) => {
   if (e.target === overlay) close();
 });

@@ -3195,3 +3195,10 @@ body.no-file .hex-inspector {
 .about-author strong {
   color: var(--text);
 }
+.about-repo a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.about-repo a:hover {
+  text-decoration: underline;
+}
