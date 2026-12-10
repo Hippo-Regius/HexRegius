@@ -41,3 +41,6 @@ opt-level = 3
 # error message instead of closing the app with the unsaved edits.
 panic = "unwind"
 strip = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"

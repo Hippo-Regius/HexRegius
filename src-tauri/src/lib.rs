@@ -478,6 +478,11 @@ pub fn run() {
                 let title = format!("HexRegius v{}", app.package_info().version);
                 let _ = win.set_title(&title);
             }
+            // Updates (updater.js): latest.json of the latest GitHub release,
+            // installer checked against the public key of tauri.conf.json.
+            #[cfg(desktop)]
+            app.handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

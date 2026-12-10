@@ -28,9 +28,19 @@
       "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost ws://localhost:1420; object-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNBQUMyREFBNzk1M0M1MjYKUldRbXhWTjVxaTJzT3A5YjFNRTc4MHNUUStLZjh2eEpEM2tzcnBpcVllWFNVRk95WmxMaFZpdisK",
+      "endpoints": ["https://github.com/Hippo-Regius/HexRegius/releases/latest/download/latest.json"],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
+    "createUpdaterArtifacts": true,
     "publisher": "AAE PERFORMANCE",
     "copyright": "© 2026 AAE PERFORMANCE",
     "category": "DeveloperTool",

@@ -3195,6 +3195,18 @@ body.no-file .hex-inspector {
 .about-author strong {
   color: var(--text);
 }
+.about-actions {
+  display: flex;
+  gap: 8px;
+}
+.about-card .about-update:empty {
+  display: none;
+}
+.update-chip {
+  margin-left: 6px;
+  color: var(--accent);
+  font-weight: 600;
+}
 .about-repo a {
   color: var(--accent);
   text-decoration: none;

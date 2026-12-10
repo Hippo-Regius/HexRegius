@@ -22,6 +22,7 @@
 //   theme.js        light / dark theme (button in the top bar; public/theme-boot.js
 //                   applies the saved theme before the first paint)
 //   about.js        About: version and credits (home screen footer, rail)
+//   updater.js      updates: check at start-up and from About, download, install
 
 import './modules/icons.js';
 import './modules/theme.js';
@@ -48,5 +49,6 @@ import './modules/project.js';
 import './modules/a2l.js';
 import './modules/home.js';
 import './modules/about.js';
+import './modules/updater.js';
 
 rebuildFluidSplit();

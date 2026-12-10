@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test": "node --test tests/",
     "tauri": "tauri",
-    "installer": "node -e \"require('fs').rmSync('src-tauri/target/release/bundle',{recursive:true,force:true})\" && tauri build"
+    "installer": "node scripts/installer.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
@@ -19,6 +19,7 @@
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-dialog": "^2.8.4",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "lucide": "^1.76.0",
     "split.js": "^1.6.5",
     "three": "^0.187.0"
