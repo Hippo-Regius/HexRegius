@@ -96,6 +96,8 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 
 Download the Windows installer of the latest version from the [Releases](../../releases) tab, then run it.
 
+From version 0.9.0 on, HexRegius updates itself: when a new version is out, a link shows up at the bottom of the home screen, and **About → Check for updates** looks for one on demand. Each update is checked against the project's signing key before it is installed. Versions 0.8.1 and older have to install 0.9.0 by hand once.
+
 ## Getting started
 
 <p align="center">
