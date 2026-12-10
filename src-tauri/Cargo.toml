@@ -3,6 +3,8 @@ name = "hexregius"
 version = "0.8.1"
 description = "Binary comparator and hex editor for ECU dumps"
 authors = ["Hippo-Regius"]
+license = "MIT"
+repository = "https://github.com/Hippo-Regius/HexRegius"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

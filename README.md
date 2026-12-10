@@ -133,3 +133,23 @@ The installer is created in `src-tauri/target/release/bundle/`.
 ## Built with
 
 [Tauri 2](https://tauri.app/) · Rust · JavaScript · [Three.js](https://threejs.org/) · [Vite](https://vite.dev/)
+
+## Contributing
+
+Bug reports and feature ideas are welcome in the [Issues](../../issues) tab. For a bug, include the HexRegius version, the ECU type and the steps to reproduce it. Never attach a customer's file without their consent.
+
+Pull requests are welcome too. Before opening one, run the checks from the `src-tauri` folder:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
+
+and `npm test` from the project root.
+
+## License
+
+HexRegius is released under the [MIT License](LICENSE).
+
+HexRegius is provided as is, without warranty. Flashing a modified file to an ECU is done at your own risk: always keep a copy of the original read.
