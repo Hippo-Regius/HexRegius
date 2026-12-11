@@ -9,7 +9,9 @@
 //
 // ONLY="6" runs only the listed sections (section 6, decimal find, needs no
 // test data: ONLY=6 with an empty dataDir works). Section 10: TunerPro XDF
-// import (synthetic data of gen-data.mjs).
+// import (synthetic data of gen-data.mjs). Section 11: "What's new" windows
+// (update installed, update found: the updater's check is answered by the
+// hook), run last as it reloads the page.
 // Optional: ECU_SPEC=<spec.json> runs sections 7 (ECU type / HW / SW shown for
 // real dumps), 8 (A2L imported on its flash) and 9 (the same flashes opened
 // from their .hex / .s19, "src" in the a2l entries): format in section 7.
@@ -99,6 +101,8 @@ const HOOK = `(() => {
     let args = null;
     try { args = typeof init?.body === 'string' ? JSON.parse(init.body) : null; } catch {}
     if (cmd === 'plugin:dialog|open' || cmd === 'plugin:dialog|save') { const p = T.queue.shift() ?? null; T.dialogs.push([cmd, p, args?.options?.defaultPath ?? null]); return reply(p); }
+    // Section 11: the update "found" by the updater, set by the test.
+    if (cmd === 'plugin:updater|check' && 'fakeUpdate' in T) return reply(T.fakeUpdate);
     if (cmd === 'plugin:dialog|ask' || cmd === 'plugin:dialog|confirm') { T.dialogs.push([cmd, args?.message]); return reply(true); }
     if (cmd === 'plugin:dialog|message') {
       // ask() / confirm() are messages with buttons: answer "yes" with the
@@ -671,6 +675,79 @@ async function main() {
     await sleep(1500);
     check('XDF: not re-imported after removal', (await xdfCount()) === '0', await xdfCount());
     check('XDF: the BIN on disk is still unchanged', fs.readFileSync(D('xdf-dump.bin')).equals(bin));
+  });
+
+  // ------------------------------------------- 11. "What's new" windows
+  // After an update (version of the last start older than the app's): the
+  // notes of CHANGELOG.md. An update found: the "What's new" part of its
+  // notes (latest.json), once per version at start-up, and from About.
+  await section("11. what's new", async () => {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+    const shown = () => js(`!document.getElementById('update-overlay').classList.contains('hidden')`);
+    const win = () =>
+      js(`({ title: document.getElementById('update-title').textContent, sub: document.getElementById('update-sub').textContent,
+        notes: document.getElementById('update-notes').innerHTML, install: !document.getElementById('btn-update-install').classList.contains('hidden') })`);
+    // Reload of the page (a new start of the UI), hook installed again at once.
+    const reload = async (before = '', fake) => {
+      await js(`(() => { ${before}; setTimeout(() => location.reload(), 0); return true; })()`);
+      await sleep(800);
+      for (let i = 0; i < 100; i++) {
+        try {
+          if (await js(`document.readyState === 'complete' && !!window.__TAURI_INTERNALS__ && !!document.getElementById('update-overlay') && !window.__T`)) break;
+        } catch {
+          /* page loading */
+        }
+        await sleep(100);
+      }
+      await js(HOOK);
+      if (fake !== undefined) await js(`window.__T.fakeUpdate = ${JSON.stringify(fake)}`);
+    };
+    check('no "What\'s new" window on a first start', !(await shown()));
+
+    await reload(`localStorage.setItem('hexregius.lastVersion', '0.9.0')`);
+    const up = await until(`!document.getElementById('update-overlay').classList.contains('hidden')`, 'updated window', 5000).catch(() => false);
+    const w = await win();
+    check('updated: window shown after an update', !!up && w.title === `HexRegius was updated to v${pkg.version}`, w.title);
+    check('updated: from the version used before, notes of CHANGELOG.md', /from v0\.9\.0/.test(w.sub) && /<li>/.test(w.notes) && !w.install, `${w.sub} — ${w.notes.slice(0, 80)}`);
+    await click('btn-update-close');
+    check('updated: closed by OK', !(await shown()));
+    await reload();
+    await sleep(1500);
+    check('updated: shown once only', !(await shown()));
+    // From 0.9.0, which did not record its version: the app was used before
+    // (recent files, tour done), so this start follows an update.
+    await reload(`localStorage.removeItem('hexregius.lastVersion'); localStorage.setItem('hexregius.tourDone', '1')`);
+    const old = await until(`!document.getElementById('update-overlay').classList.contains('hidden')`, 'updated from 0.9.0', 5000).catch(() => false);
+    const o = await win();
+    check('updated: from 0.9.0 (version not recorded), notes of this version', !!old && o.title === `HexRegius was updated to v${pkg.version}` && /<li>/.test(o.notes), `${o.title} — ${o.sub}`);
+    await click('btn-update-close');
+
+    const fake = {
+      rid: 999999,
+      currentVersion: pkg.version,
+      version: '9.9.9',
+      date: null,
+      body: "### What's new\n\n- **Test item** <img src=x onerror=\"window.__xss=1\">\n\n### Install\n\nDownload the installer.",
+      rawJson: {},
+    };
+    // Start-up check (4 s after the start): the window opens by itself.
+    await reload('', fake);
+    const auto = await until(`!document.getElementById('update-overlay').classList.contains('hidden')`, 'available window', 9000).catch(() => false);
+    const a = await win();
+    check('available: window opened by the start-up check', !!auto && a.title === 'HexRegius v9.9.9 is available', a.title);
+    check("available: What's new only, Install now offered", /<strong>Test item<\/strong>/.test(a.notes) && !/Download the installer/.test(a.notes) && a.install, a.notes.slice(0, 120));
+    check('available: no markup from the notes', !/<img/.test(a.notes) && !(await js(`!!window.__xss`)), a.notes.slice(0, 120));
+    await click('btn-update-close');
+    const chipText = await js(`document.getElementById('update-chip').classList.contains('hidden') ? '' : document.getElementById('update-chip').textContent`);
+    check('available: Later closes it, the footer link stays', !(await shown()) && /v9\.9\.9/.test(chipText), chipText);
+    await reload('', fake);
+    await sleep(6000);
+    check('available: start-up window not shown again for the same version', !(await shown()));
+    // From About: the update button shows the window again.
+    await click('btn-check-update');
+    const fromAbout = await until(`!document.getElementById('update-overlay').classList.contains('hidden')`, 'window from About', 5000).catch(() => false);
+    check('available: About "Check for updates" shows the window', !!fromAbout && (await win()).title === 'HexRegius v9.9.9 is available');
+    await click('btn-update-close');
   });
 
   const errs = await js(`window.__T.errors`);

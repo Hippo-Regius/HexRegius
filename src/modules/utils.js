@@ -282,3 +282,117 @@ export function evalProgram(program, x) {
   }
   return stack.length === 1 ? stack[0] : NaN;
 }
+
+// ---------------------------------------------------------------------------
+// Release notes: CHANGELOG.md (bundled in the app, read by the release
+// workflow through scripts/release-notes.mjs) and the notes of latest.json.
+// ---------------------------------------------------------------------------
+
+/** Order of two "X.Y.Z" versions (a leading "v" is ignored): -1, 0 or 1. */
+export function compareVersions(a, b) {
+  const parts = (v) =>
+    String(v ?? '')
+      .trim()
+      .replace(/^v/i, '')
+      .split(/[.+-]/)
+      .slice(0, 3)
+      .map((n) => parseInt(n, 10) || 0);
+  const x = parts(a);
+  const y = parts(b);
+  for (let i = 0; i < 3; i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d) return d < 0 ? -1 : 1;
+  }
+  return 0;
+}
+
+/**
+ * Sections of CHANGELOG.md, in file order: [{ version, text }]. A section
+ * starts at a "## X.Y.Z" line (a "v" before the number and text after it,
+ * such as a date, are allowed) and ends at the next "## " or "# " line.
+ */
+export function changelogSections(md) {
+  const out = [];
+  let cur = null;
+  for (const line of String(md ?? '').split(/\r?\n/)) {
+    const m = /^##\s+v?(\d+\.\d+\.\d+)(?![\w.])/.exec(line);
+    if (m) {
+      cur = { version: m[1], lines: [] };
+      out.push(cur);
+    } else if (/^#{1,2}\s/.test(line)) {
+      cur = null;
+    } else if (cur) {
+      cur.lines.push(line);
+    }
+  }
+  return out.map((s) => ({ version: s.version, text: s.lines.join('\n').trim() }));
+}
+
+/**
+ * Notes of the versions after `from` up to `to` included, newest first.
+ * Without `from`, only the notes of `to`.
+ */
+export function changelogBetween(md, from, to) {
+  return changelogSections(md)
+    .filter((s) => (from ? compareVersions(s.version, from) > 0 : compareVersions(s.version, to) === 0) && compareVersions(s.version, to) <= 0)
+    .sort((a, b) => compareVersions(b.version, a.version));
+}
+
+/**
+ * The "### What's new" part of release notes (the notes of latest.json):
+ * its lines up to the next heading of level 1 to 3. '' when there is none.
+ */
+export function whatsNewOf(notes) {
+  const lines = String(notes ?? '').split(/\r?\n/);
+  const start = lines.findIndex((l) => /^###\s+What['’]s new\s*$/i.test(l.trim()));
+  if (start < 0) return '';
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^#{1,3}\s/.test(l));
+  return (end < 0 ? rest : rest.slice(0, end)).join('\n').trim();
+}
+
+/** Inline Markdown of release notes: **bold**, `code`; links keep their text only. */
+function notesInline(text) {
+  return escapeHtml(text)
+    .replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+}
+
+/**
+ * Release notes (a small Markdown subset: "- " lists, "#### " headings,
+ * paragraphs, **bold**, `code`) as HTML. Every text is escaped: the notes
+ * come from the network (latest.json), nothing in them becomes markup.
+ */
+export function renderNotes(md) {
+  const html = [];
+  let list = null;
+  let para = null;
+  const flush = () => {
+    if (list) html.push(`<ul>${list.map((li) => `<li>${notesInline(li)}</li>`).join('')}</ul>`);
+    if (para) html.push(`<p>${notesInline(para.join(' '))}</p>`);
+    list = null;
+    para = null;
+  };
+  for (const raw of String(md ?? '').split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    const item = /^\s*[-*]\s+(.*)$/.exec(line);
+    const head = /^#{1,6}\s+(.*)$/.exec(line);
+    if (!line.trim()) {
+      flush();
+    } else if (head) {
+      flush();
+      html.push(`<h4>${notesInline(head[1])}</h4>`);
+    } else if (item) {
+      if (para) flush();
+      (list ??= []).push(item[1]);
+    } else if (list && /^\s/.test(raw)) {
+      list[list.length - 1] += ` ${line.trim()}`; // continuation of a list item
+    } else {
+      if (list) flush();
+      (para ??= []).push(line.trim());
+    }
+  }
+  flush();
+  return html.join('');
+}

@@ -1,7 +1,8 @@
 # Release: on every vX.Y.Z tag pushed to GitHub, builds the Windows
 # installer and uploads it to the repository's Releases.
 #
-#   1. update the version number in package.json and src-tauri/Cargo.toml
+#   1. update the version number in package.json and src-tauri/Cargo.toml,
+#      and write its section in CHANGELOG.md (the release notes)
 #   2. commit, then: git tag -a v0.3.0 -m "HexRegius 0.3.0" && git push origin v0.3.0
 name: Release
 
@@ -33,6 +34,22 @@ jobs:
             echo "::error::Tag ${GITHUB_REF_NAME} does not match the package.json version ($app)"
             exit 1
           fi
+
+      # Release notes: the version's section of CHANGELOG.md ("What's new")
+      # and the install instructions. tauri-action writes them into the
+      # release and into latest.json, which the app shows when it finds the
+      # update (updater.js). Fails when CHANGELOG.md has no notes for this
+      # version.
+      - name: Release notes
+        id: notes
+        shell: bash
+        run: |
+          notes="$(node scripts/release-notes.mjs "${GITHUB_REF_NAME}")"
+          {
+            echo 'body<<HEXREGIUS_NOTES_EOF'
+            echo "$notes"
+            echo 'HEXREGIUS_NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -81,11 +98,6 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: HexRegius ${{ github.ref_name }}
-          releaseBody: |
-            ### Install
-
-            Download **HexRegius_*_x64-setup.exe** below and run it.
-
-            On first launch, Windows may show "Windows protected your PC": click **More info**, then **Run anyway**.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false

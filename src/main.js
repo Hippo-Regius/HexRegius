@@ -23,7 +23,8 @@
 //   theme.js        light / dark theme (button in the top bar; public/theme-boot.js
 //                   applies the saved theme before the first paint)
 //   about.js        About: version and credits (home screen footer, rail)
-//   updater.js      updates: check at start-up and from About, download, install
+//   updater.js      updates: check at start-up and from About, download, install,
+//                   "What's new" window (update found, update installed)
 
 import './modules/icons.js';
 import './modules/theme.js';

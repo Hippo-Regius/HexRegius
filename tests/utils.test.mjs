@@ -3,7 +3,20 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { binaryName, decimalBytes, evalProgram, isHexRun, normalizeMaps, parseHexBytes, pctChange } from '../src/modules/utils.js';
+import {
+  binaryName,
+  changelogBetween,
+  changelogSections,
+  compareVersions,
+  decimalBytes,
+  evalProgram,
+  isHexRun,
+  normalizeMaps,
+  parseHexBytes,
+  pctChange,
+  renderNotes,
+  whatsNewOf,
+} from '../src/modules/utils.js';
 
 test('project edit runs of millions of bytes are validated without a stack overflow', () => {
   // A single run of 16 MiB (a whole dump changed): the former check
@@ -108,4 +121,63 @@ test('broken XDF conversion programs give NaN', () => {
   assert.ok(Number.isNaN(evalProgram(['x'], null)), 'no raw value');
   assert.ok(Number.isNaN(evalProgram(new Array(2000).fill(1), 1)), 'too long');
   assert.ok(Number.isNaN(evalProgram([Number.NaN, 'abs'], 1)));
+});
+
+test('versions are compared number by number', () => {
+  assert.equal(compareVersions('1.0.0', '0.9.0'), 1);
+  assert.equal(compareVersions('0.10.0', '0.9.0'), 1, 'not as text');
+  assert.equal(compareVersions('v1.2.3', '1.2.3'), 0);
+  assert.equal(compareVersions('1.2.3', '1.2.10'), -1);
+  assert.equal(compareVersions('2.0.0', null), 1);
+});
+
+const CHANGELOG = `# Changelog
+
+Intro text, not a version.
+
+## 1.1.0 — 2027-01-02
+
+- Second
+  continued
+
+## v1.0.0
+
+- **First** with \`code\`
+
+## 0.9.0
+`;
+
+test('changelog sections and the notes between two versions', () => {
+  const s = changelogSections(CHANGELOG);
+  assert.deepEqual(s.map((x) => x.version), ['1.1.0', '1.0.0', '0.9.0']);
+  assert.equal(s[1].text, '- **First** with `code`');
+  assert.equal(s[2].text, '', 'empty section');
+  assert.deepEqual(changelogBetween(CHANGELOG, '0.9.0', '1.1.0').map((x) => x.version), ['1.1.0', '1.0.0'], 'skipped versions too, newest first');
+  assert.deepEqual(changelogBetween(CHANGELOG, '1.0.0', '1.0.0'), [], 'same version: nothing');
+  assert.deepEqual(changelogBetween(CHANGELOG, null, '1.0.0').map((x) => x.version), ['1.0.0'], 'unknown previous version: this one only');
+  assert.deepEqual(changelogBetween(CHANGELOG, '0.9.0', '1.0.0').map((x) => x.version), ['1.0.0'], 'nothing newer than the running app');
+});
+
+test("the What's new part of release notes", () => {
+  const notes = "### What's new\n\n- A\n- B\n\n### Install\n\nDownload it.";
+  assert.equal(whatsNewOf(notes), '- A\n- B');
+  assert.equal(whatsNewOf('### Install\n\nDownload it.'), '', 'older releases: none');
+  assert.equal(whatsNewOf(null), '');
+  assert.equal(whatsNewOf("### What's new\n- only"), '- only', 'up to the end');
+});
+
+test('release notes rendered as escaped HTML', () => {
+  assert.equal(renderNotes('- **Bold** and `x`\n- Second\n  line'), '<ul><li><strong>Bold</strong> and <code>x</code></li><li>Second line</li></ul>');
+  assert.equal(renderNotes('#### Title\nSome\ntext'), '<h4>Title</h4><p>Some text</p>');
+  assert.equal(renderNotes('- <img src=x onerror=alert(1)>'), '<ul><li>&lt;img src=x onerror=alert(1)&gt;</li></ul>', 'never markup from the notes');
+  assert.equal(renderNotes('[site](javascript:alert(1))'), '<p>site</p>', 'links keep their text only');
+  assert.equal(renderNotes(''), '');
+});
+
+test('CHANGELOG.md has notes for the version of package.json', async () => {
+  const fs = await import('node:fs');
+  const md = fs.readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const s = changelogSections(md).find((x) => x.version === version);
+  assert.ok(s && s.text, `no "## ${version}" section with notes in CHANGELOG.md`);
 });

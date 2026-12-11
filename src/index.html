@@ -785,6 +785,19 @@
       </div>
     </div>
 
+    <!-- What's new (see updater.js): an update found, or one just installed -->
+    <div class="about-overlay hidden" id="update-overlay" role="dialog" aria-modal="true" aria-labelledby="update-title">
+      <div class="about-card update-card">
+        <strong id="update-title" class="about-version"></strong>
+        <p id="update-sub"></p>
+        <div class="update-notes" id="update-notes"></div>
+        <div class="about-actions">
+          <button type="button" class="btn btn-gradient" id="btn-update-install">Install now</button>
+          <button type="button" class="btn btn-soft" id="btn-update-close">Later</button>
+        </div>
+      </div>
+    </div>
+
     <script type="module" src="./main.js"></script>
   </body>
 </html>
