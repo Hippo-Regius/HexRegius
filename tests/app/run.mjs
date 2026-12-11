@@ -8,7 +8,8 @@
 //   node tests/app/run.mjs src-tauri/target/release/hexregius.exe <dataDir> [port]
 //
 // ONLY="6" runs only the listed sections (section 6, decimal find, needs no
-// test data: ONLY=6 with an empty dataDir works).
+// test data: ONLY=6 with an empty dataDir works). Section 10: TunerPro XDF
+// import (synthetic data of gen-data.mjs).
 // Optional: ECU_SPEC=<spec.json> runs sections 7 (ECU type / HW / SW shown for
 // real dumps), 8 (A2L imported on its flash) and 9 (the same flashes opened
 // from their .hex / .s19, "src" in the a2l entries): format in section 7.
@@ -24,7 +25,7 @@ const port = Number(portArg);
 const D = (f) => path.resolve(dataDir, f);
 const profile = path.resolve(dataDir, `profile-${port}`);
 fs.rmSync(profile, { recursive: true, force: true });
-for (const f of ['out-big.bin', 'cmp.hxr', 'a2l.hxr', 'report.txt']) fs.rmSync(D(f), { force: true });
+for (const f of ['out-big.bin', 'cmp.hxr', 'a2l.hxr', 'xdf.hxr', 'report.txt']) fs.rmSync(D(f), { force: true });
 
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -572,6 +573,104 @@ async function main() {
         fs.rmSync(D('saved-image.bin'), { force: true });
       }
     }
+  });
+
+  // ------------------------------------------- 10. TunerPro XDF (read only)
+  // xdf-dump.bin and test.xdf of gen-data.mjs: import report, items opened
+  // from the panel, map read only in the table, BIN never changed, XDF
+  // remembered per file, kept in a project (reopened without the .xdf),
+  // removal, and an XDF that does not parse.
+  await section('10. XDF import', async () => {
+    const xdfCount = () => text('xdf-count');
+    const openItem = async (name) => {
+      await setField('xdf-search', name);
+      await clearStatus();
+      await js(`[...document.querySelectorAll('#xdf-list .xdf-card')].find((c) => c.querySelector('.map-name')?.textContent === ${JSON.stringify(name)})?.click()`);
+      return waitStatus(new RegExp(`^${name}`), `open ${name}`, 10000);
+    };
+    const bin = fs.readFileSync(D('xdf-dump.bin'));
+
+    await openSingle('xdf-dump.bin');
+    await js(`document.querySelector('.side-tab-btn[data-side="side-xdf"]')?.click()`);
+    await queue(D('bad.xdf'));
+    await click('btn-xdf-import');
+    const bad = await waitStatus(/^XDF /, 'bad.xdf');
+    check('XDF: a broken file is refused', /^XDF not imported/.test(bad) && (await xdfCount()) === '0', bad.slice(0, 120));
+
+    await queue(D('test.xdf'));
+    await click('btn-xdf-import');
+    const st = await waitStatus(/^XDF test\.xdf|^XDF not imported/, 'test.xdf');
+    check('XDF: imported, 3 of 4 items usable, 1 map', /3 of 4 item\(s\) usable \(1 map\(s\)\), read only/.test(st), st);
+    check('XDF: patch listed as not shown', /1 not shown/.test(st), st);
+    check('XDF: badge counts 3 items', (await xdfCount()) === '3', await xdfCount());
+    const report = (await js(`document.getElementById('xdf-report').textContent`)).replace(/\s+/g, ' ');
+    check('XDF: report shows the title and the statuses', /HexRegius test XDF/.test(report) && /3 usable/.test(report) && /1 not supported/.test(report), report.slice(0, 160));
+    const cats = await js(`[...document.querySelectorAll('#xdf-list .xdf-cat-name')].map((e) => e.textContent)`);
+    check('XDF: items grouped by category', ['Ignition', 'Fuel', 'Uncategorized'].every((c) => cats.includes(c)), JSON.stringify(cats));
+
+    const inj = await openItem('Injector');
+    check('XDF: constant converted (655.36 / 256 = 2.560 s)', /Injector = 2\.560 s \(raw 256\) at 0x000050/.test(inj), inj);
+    const sw = await openItem('Switch');
+    check('XDF: flag read (0x05 & 0x04: set)', /Switch: set/.test(sw), sw);
+    const pt = await openItem('Patch');
+    check('XDF: patch not supported, shown as such', /not supported|not placed/.test(pt), pt);
+
+    // The map, in the table: XDF tag, 2×3 cells, an edit refused.
+    await js(`document.querySelector('#map-view-group .seg-btn[data-mapview="table"]')?.click()`);
+    const mp = await openItem('Ignition map');
+    check('XDF: map opened (2×3 at 0x100)', /Ignition map \(2×3\) at 0x000100 — XDF, read only/.test(mp), mp);
+    await sleep(500);
+    const cells = await js(`document.querySelectorAll('#map-table td[data-i]').length`);
+    const title = await js(`document.querySelector('#map-table .mt-title')?.textContent ?? document.querySelector('.mt-title')?.textContent ?? ''`);
+    check('XDF: table shows 6 cells, tagged read only', cells === 6 && /XDF · read only/.test(title), `${cells} cell(s) — ${title}`);
+    const heads = await js(`[...document.querySelectorAll('#map-table th.mt-col, #map-table th.mt-row')].map((e) => e.textContent)`);
+    check('XDF: axes shown (rpm 1000..3000, labels Low / High)', /1000/.test(heads.join(' ')) && heads.includes('Low') && heads.includes('High'), JSON.stringify(heads));
+    await clearStatus();
+    await js(`(() => {
+      const td = document.querySelector('#map-table td[data-i]');
+      td.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('mouseup'));
+      document.getElementById('map-table-scroll').dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+    })()`);
+    const ro = await waitStatus(/read only|Table:/, 'edit refused', 5000).catch((e) => e.message);
+    const edited = await js(`!document.getElementById('hex-edited-badge').classList.contains('hidden')`);
+    check('XDF: table edit refused, no byte edited', /XDF maps are read only/.test(ro) && !edited, ro.slice(0, 100));
+    check('XDF: the BIN on disk is unchanged', fs.readFileSync(D('xdf-dump.bin')).equals(bin));
+
+    // Remembered for this file: re-imported when it is opened again.
+    await openSingle('long-f1.bin');
+    await until(`document.getElementById('xdf-count').textContent === '0'`, 'XDF cleared on another file', 10000).catch(() => {});
+    check('XDF: not shown on another file', (await xdfCount()) === '0', await xdfCount());
+    await openSingle('xdf-dump.bin');
+    const back = await until(`document.getElementById('xdf-count').textContent === '3'`, 'XDF re-imported', 15000).catch(() => false);
+    check('XDF: re-imported when the file is opened again', !!back, await xdfCount());
+
+    // Project: keeps the XDF text, reopened without the .xdf file.
+    await queue(D('xdf.hxr'));
+    await menu('Save project…');
+    await waitStatus(/^Project saved|Project not saved/, 'save xdf project');
+    const moved = D('test.xdf.moved');
+    fs.renameSync(D('test.xdf'), moved);
+    try {
+      await openSingle('long-f1.bin');
+      const s = await openProject('xdf.hxr');
+      check('XDF project reopens', / opened — /.test(s), s);
+      const ok = await until(`document.getElementById('xdf-count').textContent === '3'`, 'XDF from the project', 15000).catch(() => false);
+      check('XDF: restored from the project without the .xdf file', !!ok && (await text('xdf-source')) === 'test.xdf', `${await xdfCount()} item(s), source ${await text('xdf-source')}`);
+    } finally {
+      fs.renameSync(moved, D('test.xdf'));
+    }
+
+    // Removal: forgotten for this file, BIN unchanged.
+    await clearStatus();
+    await click('btn-xdf-clear');
+    const rm = await waitStatus(/^XDF removed/, 'XDF removed', 5000);
+    check('XDF: removed', (await xdfCount()) === '0', rm);
+    await openSingle('long-f1.bin');
+    await openSingle('xdf-dump.bin');
+    await sleep(1500);
+    check('XDF: not re-imported after removal', (await xdfCount()) === '0', await xdfCount());
+    check('XDF: the BIN on disk is still unchanged', fs.readFileSync(D('xdf-dump.bin')).equals(bin));
   });
 
   const errs = await js(`window.__T.errors`);

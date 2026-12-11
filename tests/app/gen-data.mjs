@@ -205,4 +205,70 @@ fs.writeFileSync(
   )
 );
 
+// ------------------------------------------- 10. TunerPro XDF (read only)
+// xdf-dump.bin (512 bytes, 16-bit LoHi): map axis 1000 / 2000 / 3000 at
+// 0x40, map 2×3 at 0x100, constant 0x0100 at 0x50, flag byte 0x05 at 0x60.
+// test.xdf: the map, the constant (655.36 / X: 2.560 s), the flag (mask
+// 0x04: set) and a patch (listed, not supported). bad.xdf does not parse.
+const xdfBin = Buffer.alloc(0x200);
+[1000, 2000, 3000].forEach((v, k) => xdfBin.writeUInt16LE(v, 0x40 + 2 * k));
+[1, 2, 3, 0xffff, 5, 6].forEach((v, k) => xdfBin.writeUInt16LE(v, 0x100 + 2 * k));
+xdfBin.writeUInt16LE(0x0100, 0x50);
+xdfBin[0x60] = 0x05;
+fs.writeFileSync(P('xdf-dump.bin'), xdfBin);
+fs.writeFileSync(
+  P('test.xdf'),
+  `<!-- Written by gen-data.mjs -->
+<XDFFORMAT version="1.70">
+<XDFHEADER>
+  <deftitle>HexRegius test XDF</deftitle>
+  <description>Synthetic definition</description>
+  <BASEOFFSET offset="0" subtract="0" />
+  <REGION type="0xFFFFFFFF" startaddress="0x0" size="0x200" regionflags="0x0" name="Binary File" desc="" />
+  <CATEGORY index="0x0" name="Ignition" />
+  <CATEGORY index="0x1" name="Fuel" />
+</XDFHEADER>
+<XDFTABLE uniqueid="0x10" flags="0x30">
+  <title>Ignition map</title>
+  <description>Timing base</description>
+  <CATEGORYMEM index="0" category="1" />
+  <XDFAXIS id="x" uniqueid="0x0">
+    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x40" mmedelementsizebits="16" mmedmajorstridebits="16" mmedminorstridebits="0" />
+    <units>rpm</units><indexcount>3</indexcount><decimalpl>0</decimalpl>
+    <embedinfo type="1" />
+    <MATH equation="X"><VAR id="X" /></MATH>
+  </XDFAXIS>
+  <XDFAXIS id="y" uniqueid="0x0">
+    <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
+    <units>load</units><indexcount>2</indexcount>
+    <LABEL index="0" value="Low" /><LABEL index="1" value="High" />
+    <MATH equation="X"><VAR id="X" /></MATH>
+  </XDFAXIS>
+  <XDFAXIS id="z">
+    <EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x100" mmedelementsizebits="16" mmedrowcount="2" mmedcolcount="3" mmedmajorstridebits="0" mmedminorstridebits="0" />
+    <units>deg</units><decimalpl>1</decimalpl><outputtype>1</outputtype>
+    <MATH equation="X/2"><VAR id="X" /></MATH>
+  </XDFAXIS>
+</XDFTABLE>
+<XDFCONSTANT uniqueid="0x20">
+  <title>Injector</title>
+  <CATEGORYMEM index="0" category="2" />
+  <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x50" mmedelementsizebits="16" />
+  <units>s</units><decimalpl>3</decimalpl>
+  <MATH equation="655.36 / X"><VAR id="X" /></MATH>
+</XDFCONSTANT>
+<XDFFLAG uniqueid="0x30">
+  <title>Switch</title>
+  <EMBEDDEDDATA mmedaddress="0x60" mmedelementsizebits="8" />
+  <mask>0x04</mask>
+</XDFFLAG>
+<XDFPATCH uniqueid="0x40">
+  <title>Patch</title>
+  <XDFPATCHENTRY name="e" address="0x30" datasize="0x2" patchdata="0102" basedata="0000" />
+</XDFPATCH>
+</XDFFORMAT>
+`
+);
+fs.writeFileSync(P('bad.xdf'), '<XDFFORMAT version="1.70"><XDFHEADER><deftitle>broken');
+
 console.log(JSON.stringify({ big: big.length, long: long.length, short: mod.length, zero: z, hxr: fs.statSync(P('big.hxr')).size }));
