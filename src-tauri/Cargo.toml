@@ -3,7 +3,7 @@ name = "hexregius"
 version = "0.9.0"
 description = "Binary comparator and hex editor for ECU dumps"
 authors = ["Hippo-Regius"]
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 repository = "https://github.com/Hippo-Regius/HexRegius"
 edition = "2024"
 

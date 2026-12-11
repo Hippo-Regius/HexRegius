@@ -153,6 +153,6 @@ and `npm test` from the project root.
 
 ## License
 
-HexRegius is free software, released under the [GNU General Public License v3.0 or later](LICENSE).
+HexRegius is free software, released under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only).
 
 HexRegius is provided as is, without warranty. Flashing a modified file to an ECU is done at your own risk: always keep a copy of the original read.
