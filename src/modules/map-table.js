@@ -14,13 +14,15 @@
 // - copy / paste of cells (Ctrl+C / Ctrl+V) as real values, into the same
 //   map, another map or another file; one copied cell fills the selection.
 // Values are shown and edited as real values when the zone has a definition
-// (factor / offset / unit, see map-defs.js), raw values otherwise.
+// (factor / offset / unit, see map-defs.js), raw values otherwise. Maps of an
+// XDF are read only here (copy, reference and CSV export still work).
 
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { currentFormat, escapeHtml, fmtHex, isTextInput, parseFormat, pctChange, setStatus, toSigned } from './utils.js';
 import { a2lEntryAt } from './a2l.js';
+import { xdfEntryAt } from './xdf.js';
 import { renderHexViewport, selRange, setCursorOffset, setRectSelection } from './hex-view.js';
 import { isEditedAt, writeBytesAt } from './edits.js';
 import { readSampleValue, render2DView } from './view2d.js';
@@ -47,6 +49,7 @@ const opEl = document.getElementById('tbl-op');
 const valEl = document.getElementById('tbl-val');
 const applyBtn = document.getElementById('btn-tbl-apply');
 const smoothBtn = document.getElementById('btn-tbl-smooth');
+const VAL_TITLE = valEl?.title || '';
 
 /** Current grid (null = nothing to show). */
 let grid = null;
@@ -110,11 +113,12 @@ function computeGrid() {
   const base = state.view3d.offset;
   const avail = Math.max(0, Math.floor((state.activeBytes.length - base) / step));
   const total = Math.min(Math.floor(state.view3d.length / step), avail);
-  // A2L map shown exactly: its own size (curves have a single row), even
-  // when short (a 3-point curve).
-  const e = a2lEntryAt(base);
-  if (e && total > 0 && e.cols * e.rows === total && parseFormat(e.format).step === step) {
-    return { base, step, endian, width, bits, float, cols: e.cols, rows: Math.min(MAX_ROWS, e.rows), map: zoneMap(), a2l: e };
+  // A2L (else XDF) map shown exactly: its own size (curves have a single
+  // row), even when short (a 3-point curve). `item`: the imported map.
+  for (const e of [a2lEntryAt(base), xdfEntryAt(base)]) {
+    if (e && total > 0 && e.cols * e.rows === total && parseFormat(e.format).step === step) {
+      return { base, step, endian, width, bits, float, cols: e.cols, rows: Math.min(MAX_ROWS, e.rows), map: zoneMap(), item: e };
+    }
   }
   if (total < 4) return null;
   const requestedCols = Math.max(2, Math.min(128, Number(document.getElementById('cols-input')?.value) || 16));
@@ -173,11 +177,30 @@ function readAxis(g, axisOff, count) {
   return increasing(signed) ? signed : raw;
 }
 
+/**
+ * Breakpoints of an XDF axis read again from the edited buffer (they are
+ * read once at import: an edit in the hex must show here). null when one of
+ * them is not a number any more.
+ */
+function liveAxis(ax, n) {
+  const fmt = parseFormat(ax.format === '8-bit' ? '8-bit' : `${ax.format} ${ax.big_endian ? 'HiLo' : 'LoHi'}`);
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const v = readSampleValue(state.activeBytes, ax.offset + k * ax.stride, fmt.width, fmt.endian);
+    if (v === null) return null;
+    out.push(ax.signed && !fmt.float ? toSigned(v, fmt.bits) : v);
+  }
+  return out;
+}
+
 /** Raw axes { col, row } of a grid (null: no axis). Only with the map's own shape. */
 function axesOf(g) {
-  if (g.a2l) {
-    const ok = (ax, n) => (ax && ax.raw.length === n ? ax.raw : null);
-    return { col: ok(g.a2l.col_axis, g.cols), row: ok(g.a2l.row_axis, g.rows) };
+  if (g.item) {
+    const ok = (ax, n) => {
+      if (!ax || ax.raw.length !== n) return null;
+      return Number.isInteger(ax.offset) && ax.stride > 0 && ax.format ? liveAxis(ax, n) : ax.raw;
+    };
+    return { col: ok(g.item.col_axis, g.cols), row: ok(g.item.row_axis, g.rows) };
   }
   const mapShape = g.map && g.map.cols === g.cols && g.map.rows === g.rows;
   return {
@@ -195,8 +218,17 @@ export function zoneAxes() {
 /** Key of a grid's zone: a new zone resets the selection and the "Signed" box. */
 const zoneKeyOf = (g) => `${g.base}:${state.view3d.length}:${g.cols}:${g.rows}:${g.step}`;
 
-/** Signedness the A2L or the engine gives for a grid's zone. */
-const defaultSigned = (g) => !!(g.a2l ? g.a2l.signed : g.map?.signed);
+/** Signedness the A2L / XDF or the engine gives for a grid's zone. */
+const defaultSigned = (g) => !!(g.item ? g.item.signed : g.map?.signed);
+
+/**
+ * XDF maps are read only in this version: the XDF may not fit the BIN, and
+ * a conversion that is not linear cannot be inverted. A zone starting where
+ * an XDF item starts is protected, whatever its shape (the A2L's maps stay
+ * editable); the hex editor still edits any byte.
+ */
+const isReadOnly = (g) => !!g && !!xdfEntryAt(g.base) && !a2lEntryAt(g.base);
+const READ_ONLY_MSG = 'Table: XDF maps are read only — remove the XDF (XDF panel) to edit this zone here, or edit the bytes in the hex';
 
 /**
  * Values of the zone shown read as signed? The "Signed" box once the table
@@ -299,23 +331,32 @@ export function renderMapTable() {
   const span = max - min || 1;
 
   // Axes only apply when the grid has the map's own shape; real values when
-  // the definition gives them a scaling (raw value in the tooltip).
+  // the definition gives them a scaling (raw value in the tooltip). Labels
+  // written in an XDF are shown as they are (plain text: escaped below).
   const { col: colAxis, row: rowAxis } = axesOf(g);
-  const colText = colAxis ? colAxis.map((v) => fmtAxis(v, def?.x)) : null;
-  const rowText = rowAxis ? rowAxis.map((v) => fmtAxis(v, def?.y)) : null;
-  const axisTip = (raw, axisDef) => (axisDef ? ` title="raw ${raw}"` : '');
+  const colText = colAxis ? colAxis.map((v, c) => fmtAxis(v, def?.x, c)) : null;
+  const rowText = rowAxis ? rowAxis.map((v, r) => fmtAxis(v, def?.y, r)) : null;
+  const axisTip = (raw, axisDef) => (axisDef && !axisDef.labels ? ` title="raw ${raw}"` : '');
 
   const parts = [];
-  if (realDef) parts.push(`<div class="mt-title">${escapeHtml(defTitle(realDef))}</div>`);
+  const readOnly = isReadOnly(g);
+  if (realDef || readOnly) {
+    const tag = readOnly
+      ? ' <span class="src-tag xdf" title="Map of the XDF: read only (remove the XDF to edit it here)">XDF · read only</span>'
+      : realDef?.fromA2l
+        ? ' <span class="src-tag a2l" title="Map of the A2L">A2L</span>'
+        : '';
+    parts.push(`<div class="mt-title">${escapeHtml(realDef ? defTitle(realDef) : fmtHex(g.base))}${tag}</div>`);
+  }
   const corner = colAxis || rowAxis ? `${escapeHtml(axisLabel(def?.y, 'Y'))} \\ ${escapeHtml(axisLabel(def?.x, 'X'))}` : '#';
   const cornerTip = [def?.y?.name && `Y: ${def.y.name}`, def?.x?.name && `X: ${def.x.name}`, 'Select all (Ctrl+A)'].filter(Boolean).join(' · ');
   parts.push(`<table class="mt"><thead><tr><th class="mt-corner" title="${escapeHtml(cornerTip)}">${corner}</th>`);
   for (let c = 0; c < g.cols; c++) {
-    parts.push(`<th class="mt-col${colAxis ? ' axis' : ''}" data-col="${c}"${colAxis ? axisTip(colAxis[c], def?.x) : ''}>${colText ? colText[c] : c}</th>`);
+    parts.push(`<th class="mt-col${colAxis ? ' axis' : ''}" data-col="${c}"${colAxis ? axisTip(colAxis[c], def?.x) : ''}>${colText ? escapeHtml(colText[c]) : c}</th>`);
   }
   parts.push('</tr></thead><tbody>');
   for (let r = 0; r < g.rows; r++) {
-    parts.push(`<tr><th class="mt-row${rowAxis ? ' axis' : ''}" data-row="${r}"${rowAxis ? axisTip(rowAxis[r], def?.y) : ''}>${rowText ? rowText[r] : r}</th>`);
+    parts.push(`<tr><th class="mt-row${rowAxis ? ' axis' : ''}" data-row="${r}"${rowAxis ? axisTip(rowAxis[r], def?.y) : ''}>${rowText ? escapeHtml(rowText[r]) : r}</th>`);
     for (let c = 0; c < g.cols; c++) {
       const i = r * g.cols + c;
       const off = g.base + i * g.step;
@@ -346,6 +387,7 @@ export function renderMapTable() {
   grid.show = show;
   grid.colText = colText;
   grid.rowText = rowText;
+  grid.readOnly = readOnly;
   pullSelection();
 }
 
@@ -391,8 +433,14 @@ function paintSelection() {
 
 function syncButtons() {
   const n = selectedIndexes().length;
-  if (applyBtn) applyBtn.disabled = n === 0;
-  if (smoothBtn) smoothBtn.disabled = n < 2;
+  const ro = !!grid?.readOnly;
+  if (applyBtn) applyBtn.disabled = n === 0 || ro;
+  if (smoothBtn) smoothBtn.disabled = n < 2 || ro;
+  if (opEl) opEl.disabled = ro;
+  if (valEl) {
+    valEl.disabled = ro;
+    valEl.title = ro ? 'XDF maps are read only' : VAL_TITLE;
+  }
   const csvBtn = document.getElementById('btn-tbl-csv');
   if (csvBtn) csvBtn.disabled = !grid;
 }
@@ -401,13 +449,17 @@ function updateStatus() {
   if (!statusEl || !grid) return;
   const g = grid;
   let head = `${fmtHex(g.base)} · ${g.rows}×${g.cols} · ${g.float ? 'float' : `${g.bits}-bit`}${g.step > 1 ? ` ${g.endian}` : ''}${grid.signed ? ' signed' : ''}`;
+  if (g.readOnly) head += ' · <span class="amber" title="Maps of an XDF are read only in this version">read only (XDF)</span>';
   if (reference) {
     const fits = reference.rows === g.rows && reference.cols === g.cols;
     head += ` · <span class="${fits ? 'cyan' : 'muted'}" title="Reference map (right-click to change)">Ref ${escapeHtml(reference.label)}${fits ? '' : ` (${reference.rows}×${reference.cols}: other size)`}</span>`;
   }
   const idx = selectedIndexes();
   if (!idx.length) {
-    statusEl.innerHTML = `<span>${head}</span><span class="muted">Click or drag to select · Shift+click to extend · +/− steps by 1 · type a number to edit · Ctrl+C / Ctrl+V to copy cells</span>`;
+    const hint = g.readOnly
+      ? 'Click or drag to select · Ctrl+C to copy cells'
+      : 'Click or drag to select · Shift+click to extend · +/− steps by 1 · type a number to edit · Ctrl+C / Ctrl+V to copy cells';
+    statusEl.innerHTML = `<span>${head}</span><span class="muted">${hint}</span>`;
     return;
   }
   let mn = Infinity;
@@ -511,6 +563,10 @@ function applyToSelection(compute, label) {
   const g = grid;
   const idx = selectedIndexes();
   if (!g || !idx.length) return;
+  if (g.readOnly) {
+    setStatus(READ_ONLY_MSG, 'idle');
+    return;
+  }
   const [lo, hi] = valueRange(g, g.signed);
   const writes = [];
   let clamped = 0;
@@ -649,6 +705,10 @@ function copyCells() {
 function pasteCells() {
   const g = grid;
   if (!g) return;
+  if (g.readOnly) {
+    setStatus(READ_ONLY_MSG, 'idle');
+    return;
+  }
   if (!clip) {
     setStatus('Table: nothing to paste — copy cells first (Ctrl+C)', 'idle');
     return;
@@ -796,6 +856,8 @@ tableEl?.addEventListener('contextmenu', (e) => {
   }
   scrollEl?.focus();
   const n = selectedIndexes().length;
+  // XDF map: the operations that write are greyed out.
+  const ro = !!grid.readOnly;
   // Operation with a typed value: picks it in the toolbar and focuses the field.
   const askValue = (op) => () => {
     if (opEl) opEl.value = op;
@@ -807,15 +869,15 @@ tableEl?.addEventListener('contextmenu', (e) => {
   };
   showContextMenu(e.clientX, e.clientY, [
     { label: 'Copy', hint: 'Ctrl+C', action: copyCells, disabled: !selBlock() },
-    { label: clip ? `Paste (${clip.rows}×${clip.cols})` : 'Paste', hint: 'Ctrl+V', action: pasteCells, disabled: !clip || (!n && !focus) },
+    { label: clip ? `Paste (${clip.rows}×${clip.cols})` : 'Paste', hint: 'Ctrl+V', action: pasteCells, disabled: ro || !clip || (!n && !focus) },
     '-',
-    { label: '+1', hint: '+', action: () => applyToSelection((v) => v + 1, '+1'), disabled: !n },
-    { label: '−1', hint: '−', action: () => applyToSelection((v) => v - 1, '−1'), disabled: !n },
-    { label: 'Increase by %…', action: askValue('pct'), disabled: !n },
-    { label: 'Add a value…', action: askValue('add'), disabled: !n },
-    { label: 'Set to a value…', action: askValue('set'), disabled: !n },
-    { label: 'Multiply by…', action: askValue('mul'), disabled: !n },
-    { label: 'Smooth', action: smoothSelection, disabled: n < 2 },
+    { label: '+1', hint: '+', action: () => applyToSelection((v) => v + 1, '+1'), disabled: ro || !n },
+    { label: '−1', hint: '−', action: () => applyToSelection((v) => v - 1, '−1'), disabled: ro || !n },
+    { label: 'Increase by %…', action: askValue('pct'), disabled: ro || !n },
+    { label: 'Add a value…', action: askValue('add'), disabled: ro || !n },
+    { label: 'Set to a value…', action: askValue('set'), disabled: ro || !n },
+    { label: 'Multiply by…', action: askValue('mul'), disabled: ro || !n },
+    { label: 'Smooth', action: smoothSelection, disabled: ro || n < 2 },
     '-',
     { label: 'Set as reference', action: setReference },
     ...(reference ? [{ label: 'Clear reference', action: clearReference }] : []),
@@ -877,6 +939,10 @@ scrollEl?.addEventListener('keydown', (e) => {
   // Typing a number: goes to the value field (the chosen operation is kept).
   if (/^[0-9.,]$/.test(e.key) && selectedIndexes().length) {
     e.preventDefault();
+    if (g.readOnly) {
+      setStatus(READ_ONLY_MSG, 'idle');
+      return;
+    }
     if (valEl) {
       valEl.value = e.key;
       valEl.focus();
@@ -912,14 +978,18 @@ function buildCsv() {
     return /[";,\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
 
+  // Axis breakpoint: a number (with the user's decimal mark), or a label
+  // written in an XDF (text: protected like the corner cell).
+  const axisCell = (text) => (/^[+-]?\d+(\.\d+)?$/.test(text) ? num(text) : cell(text));
+
   const what = { pct: 'Δ % vs F1', f1: 'F1', refv: `Reference: ${reference?.label}`, refpct: `Δ % vs ${reference?.label}` }[g.show] || '';
   const corner = [g.def && g.def !== FLOAT_DISPLAY ? defTitle(g.def) : 'Raw values', what, fmtHex(g.base)].filter(Boolean).join(' · ');
   const lines = [];
   const head = [cell(corner)];
-  for (let c = 0; c < g.cols; c++) head.push(num(g.colText ? g.colText[c] : String(c)));
+  for (let c = 0; c < g.cols; c++) head.push(axisCell(g.colText ? g.colText[c] : String(c)));
   lines.push(head.join(sep));
   for (let r = 0; r < g.rows; r++) {
-    const row = [num(g.rowText ? g.rowText[r] : String(r))];
+    const row = [axisCell(g.rowText ? g.rowText[r] : String(r))];
     for (let c = 0; c < g.cols; c++) {
       const v = g.shown[r * g.cols + c];
       if (v === null || !Number.isFinite(v)) row.push('');

@@ -176,6 +176,11 @@
             <span class="rail-label">A2L</span>
             <span class="badge" id="a2l-count">0</span>
           </button>
+          <button type="button" class="side-tab-btn rail-btn" data-side="side-xdf" title="XDF (TunerPro) definitions">
+            <i data-lucide="list-tree"></i>
+            <span class="rail-label">XDF</span>
+            <span class="badge" id="xdf-count">0</span>
+          </button>
           <button type="button" class="side-tab-btn rail-btn" data-side="side-ecu" title="ECU identification">
             <i data-lucide="cpu"></i>
             <span class="rail-label">ECU</span>
@@ -282,6 +287,28 @@
               </div>
             </div>
             <div class="map-cards" id="a2l-list"></div>
+          </div>
+
+          <div id="side-xdf" class="side-pane">
+            <div class="drawer-head"><h3>XDF definitions</h3><span class="muted" id="xdf-source"></span></div>
+            <div class="drawer-tools">
+              <div class="drawer-tools-row">
+                <button type="button" id="btn-xdf-import" class="btn btn-soft" disabled title="Import the TunerPro XDF of this BIN: names, scalings and axes of its maps, shown read only. The BIN is never changed.">
+                  <i data-lucide="upload"></i><span>Import XDF…</span>
+                </button>
+                <button type="button" id="btn-xdf-clear" class="btn btn-ghost hidden" title="Remove the XDF of this file (the BIN is not changed)">Remove</button>
+              </div>
+              <div id="xdf-report" class="drawer-hint xdf-report hidden"></div>
+              <input type="text" id="xdf-search" class="field hidden" placeholder="Search: name, description, category, address…" />
+              <div class="seg-group xdf-kind-group hidden" id="xdf-kind-group" title="Show one kind of XDF item">
+                <button type="button" class="seg-btn active" data-kind="all">All <span data-count="all">0</span></button>
+                <button type="button" class="seg-btn" data-kind="MAP">Maps <span data-count="MAP">0</span></button>
+                <button type="button" class="seg-btn" data-kind="CURVE">Curves <span data-count="CURVE">0</span></button>
+                <button type="button" class="seg-btn" data-kind="VALUE">Values <span data-count="VALUE">0</span></button>
+                <button type="button" class="seg-btn" data-kind="other" title="Flags, functions, patches, checksums">Other <span data-count="other">0</span></button>
+              </div>
+            </div>
+            <div class="map-cards" id="xdf-list"></div>
           </div>
 
           <div id="side-ecu" class="side-pane">

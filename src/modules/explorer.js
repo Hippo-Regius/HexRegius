@@ -105,6 +105,13 @@ function getFilteredMaps() {
     });
 }
 
+/** Tag of a name given by an imported file: tells it from the maps HexRegius detected and the user's names. */
+function sourceTag(def) {
+  if (def?.fromXdf) return ' <span class="src-tag xdf" title="Name and scaling from the XDF (read only)">XDF</span>';
+  if (def?.fromA2l) return ' <span class="src-tag a2l" title="Name and scaling from the A2L">A2L</span>';
+  return '';
+}
+
 export function renderMapCards() {
   const container = document.getElementById('map-cards');
   const filtered = getFilteredMaps();
@@ -144,7 +151,7 @@ export function renderMapCards() {
         </div>
         <div class="map-card-sub">
           <span class="map-kind ${kind}" title="${mapTooltip(m, score)}">
-            ${def ? `<span class="map-name">${escapeHtml(defTitle(def))}</span>` : `${escapeHtml(kindLabel)}${score ? ` · ${score}` : ''}`}
+            ${def ? `<span class="map-name">${escapeHtml(defTitle(def))}</span>${sourceTag(def)}` : `${escapeHtml(kindLabel)}${score ? ` · ${score}` : ''}`}
           </span>
           <span>${compare && m.changed_bytes ? `<span class="pink" title="Bytes changed between File 1 and File 2${m.axes_changed ? ` (${m.axes_changed} in the header / axes: breakpoints changed)` : ''}${m.max_diff_pct != null ? ` — max ${m.max_diff_pct}%` : m.changed_bytes > (m.axes_changed || 0) ? ' — no % (values changed from 0)' : ''}">Δ ${m.changed_bytes} B${m.axes_changed ? ' · axes' : ''}</span> · ` : ''}${m.length} B</span>
         </div>

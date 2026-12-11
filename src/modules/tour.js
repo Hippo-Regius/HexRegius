@@ -36,6 +36,7 @@ const STEPS = [
       '<li><strong>Diffs</strong> — differences between File 1 and File 2</li>' +
       '<li><strong>Maps</strong> — maps found automatically</li>' +
       '<li><strong>A2L</strong> — import the A2L of the ECU: map names, scalings, axes</li>' +
+      '<li><strong>XDF</strong> — import a TunerPro XDF: map names, scalings, axes (read only)</li>' +
       '<li><strong>ECU</strong> — ECU type, hardware and software numbers</li>' +
       '<li><strong>Marks</strong> — your bookmarks</li>' +
       '<li><strong>Find</strong> — search, replace, fill (Ctrl+F)</li>' +
@@ -67,7 +68,7 @@ const STEPS = [
     target: () => document.getElementById('btn-project'),
     title: 'Save your work',
     text: () =>
-      '<strong>Project</strong> → <strong>Save project…</strong> keeps your session in a <strong>.hxr</strong> file: the files used, map names and scalings, bookmarks, the A2L and your <strong>unsaved edits</strong>.<br>' +
+      '<strong>Project</strong> → <strong>Save project…</strong> keeps your session in a <strong>.hxr</strong> file: the files used, map names and scalings, bookmarks, the A2L / XDF and your <strong>unsaved edits</strong>.<br>' +
       '<strong>Open project…</strong> takes you back exactly where you stopped.',
   },
   {

@@ -31,6 +31,7 @@ function mapSummary() {
 import { loadBookmarksForFile } from './bookmarks.js';
 import { loadMapDefsForFile } from './map-defs.js';
 import { loadA2lForFile } from './a2l.js';
+import { loadXdfForFile } from './xdf.js';
 import { hexScroller, initHexEditor, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { countEdits, updateEditBadges } from './edits.js';
 import { render2DMinimap, render2DView } from './view2d.js';
@@ -316,6 +317,7 @@ async function runAnalysis(options = {}) {
     loadBookmarksForFile(state.file1Path, f1Bytes);
     loadMapDefsForFile(state.file1Path, f1Bytes);
     loadA2lForFile(state.file1Path, f1Bytes);
+    loadXdfForFile(state.file1Path, f1Bytes);
     const ecuCmp = renderEcuInfo(summary);
     renderBlocksTable();
     renderMapCards();
@@ -494,6 +496,7 @@ function enableLoadedControls(enabled) {
     'btn-add-bookmark',
     'btn-hex-fill',
     'btn-a2l-import',
+    'btn-xdf-import',
   ].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.disabled = !enabled;

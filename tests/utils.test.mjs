@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { binaryName, decimalBytes, isHexRun, normalizeMaps, parseHexBytes, pctChange } from '../src/modules/utils.js';
+import { binaryName, decimalBytes, evalProgram, isHexRun, normalizeMaps, parseHexBytes, pctChange } from '../src/modules/utils.js';
 
 test('project edit runs of millions of bytes are validated without a stack overflow', () => {
   // A single run of 16 MiB (a whole dump changed): the former check
@@ -68,4 +68,44 @@ test('images opened from .hex / .s19 are saved under a .bin name', () => {
   assert.equal(binaryName('C:\d\ecu_patched.s19'), 'C:\d\ecu_patched.bin');
   assert.equal(binaryName('edited_dump.ori'), 'edited_dump.ori');
   assert.equal(binaryName('hex.bin'), 'hex.bin');
+});
+
+test('XDF conversion programs give the physical value, never a guess', () => {
+  // 655.36 / X: the program xdf.rs makes of a non-linear equation.
+  assert.equal(evalProgram([655.36, 'x', '/'], 256), 2.56);
+  // (X*2+40)*5/9-40 evaluated in order.
+  assert.equal(evalProgram(['x', 2, '*', 40, '+', 5, '*', 9, '/', 40, '-'], 50), ((50 * 2 + 40) * 5) / 9 - 40);
+  assert.equal(evalProgram(['x', 'neg'], 3), -3);
+  assert.equal(evalProgram(['x', 'abs'], -3), 3);
+  assert.equal(evalProgram(['x', 10, 'min'], 12), 10);
+  assert.equal(evalProgram(['x', 10, 'max'], 12), 12);
+  assert.equal(evalProgram(['x', 128, '>=', 'x', 256, '-', 'x', 'if'], 200), -56, 'if(X >= 128; X - 256; X)');
+  assert.equal(evalProgram(['x', 128, '>=', 'x', 256, '-', 'x', 'if'], 100), 100);
+  assert.equal(evalProgram(['x', 3, '%'], 7), 1);
+  assert.equal(evalProgram([1, 2, '<', 3, 3, '==', '&&'], 0), 1);
+  assert.equal(evalProgram([0, 1, '||', 2, 2, '!=', '&&'], 0), 0);
+  // Bitwise operations on whole, non-negative values (exact up to 2^53).
+  assert.equal(evalProgram(['x', 0xff00, '&', 8, '>>'], 0x1234), 0x12);
+  assert.equal(evalProgram(['x', 1, '|'], 2), 3);
+  assert.equal(evalProgram(['x', 4, '<<'], 3), 48);
+  assert.equal(evalProgram(['x', 0xffff_ffff, '&'], 2 ** 52 + 7), 7, 'past 32 bits');
+  assert.ok(Number.isNaN(evalProgram(['x', 1, '&'], -1)), 'negative operand: sign extension unknown');
+  assert.ok(Number.isNaN(evalProgram(['x', 1, '|'], 1.5)), 'fraction');
+  assert.ok(Number.isNaN(evalProgram(['x', 64, '<<'], 1)), 'shift past 63');
+  // Division by zero is not a number to show.
+  assert.equal(evalProgram([1, 'x', '/'], 0), Infinity);
+  assert.ok(Number.isNaN(evalProgram(['x', 0, '%'], 5)));
+});
+
+test('broken XDF conversion programs give NaN', () => {
+  assert.ok(Number.isNaN(evalProgram(['+'], 1)), 'stack too short');
+  assert.ok(Number.isNaN(evalProgram([1, 2], 1)), 'leftover value');
+  assert.ok(Number.isNaN(evalProgram([], 1)));
+  assert.ok(Number.isNaN(evalProgram(['x', '??'], 1)), 'unknown code');
+  assert.ok(Number.isNaN(evalProgram(['x', 'constructor'], 1)), 'not an operation');
+  assert.ok(Number.isNaN(evalProgram(['x', null, '+'], 1)), 'a NaN serialized as null');
+  assert.ok(Number.isNaN(evalProgram(null, 1)));
+  assert.ok(Number.isNaN(evalProgram(['x'], null)), 'no raw value');
+  assert.ok(Number.isNaN(evalProgram(new Array(2000).fill(1), 1)), 'too long');
+  assert.ok(Number.isNaN(evalProgram([Number.NaN, 'abs'], 1)));
 });

@@ -168,3 +168,117 @@ export function decimalBytes(text, formatValue) {
 export function binaryName(name) {
   return String(name).replace(/\.(hex|ihex|s19|s28|s37|mot|srec)$/i, '.bin');
 }
+
+// ---------------------------------------------------------------------------
+// XDF conversion programs
+// ---------------------------------------------------------------------------
+
+const PROGRAM_ARITY = new Map([
+  ['neg', 1],
+  ['abs', 1],
+  ['min', 2],
+  ['max', 2],
+  ['if', 3],
+]);
+const PROGRAM_BINARY = new Set(['+', '-', '*', '/', '%', '&', '|', '<<', '>>', '<', '>', '<=', '>=', '==', '!=', '&&', '||']);
+const MAX_PROGRAM = 1024;
+
+/** Operand of a bitwise operation: a whole number, 0 to 2^53 (exact), else null. */
+const wholeOperand = (v) => (Number.isInteger(v) && v >= 0 && v <= 2 ** 53 ? v : null);
+
+function programBinary(op, a, b) {
+  if (Number.isNaN(a) || Number.isNaN(b)) return NaN;
+  switch (op) {
+    case '+':
+      return a + b;
+    case '-':
+      return a - b;
+    case '*':
+      return a * b;
+    case '/':
+      return a / b;
+    case '%':
+      return a % b;
+    case '&':
+    case '|': {
+      // Bitwise operations need whole, non-negative operands: the sign
+      // extension of a negative or fractional value is not known.
+      const x = wholeOperand(a);
+      const y = wholeOperand(b);
+      if (x === null || y === null) return NaN;
+      return Number(op === '&' ? BigInt(x) & BigInt(y) : BigInt(x) | BigInt(y));
+    }
+    case '<<':
+    case '>>': {
+      const x = wholeOperand(a);
+      const n = wholeOperand(b);
+      if (x === null || n === null || n >= 64) return NaN;
+      return op === '<<' ? x * 2 ** n : Math.floor(x / 2 ** n);
+    }
+    case '<':
+      return a < b ? 1 : 0;
+    case '>':
+      return a > b ? 1 : 0;
+    case '<=':
+      return a <= b ? 1 : 0;
+    case '>=':
+      return a >= b ? 1 : 0;
+    case '==':
+      return a === b ? 1 : 0;
+    case '!=':
+      return a !== b ? 1 : 0;
+    case '&&':
+      return a !== 0 && b !== 0 ? 1 : 0;
+    case '||':
+      return a !== 0 || b !== 0 ? 1 : 0;
+    default:
+      return NaN;
+  }
+}
+
+function programCall(f, args) {
+  if (args.some((v) => Number.isNaN(v))) return NaN;
+  switch (f) {
+    case 'neg':
+      return -args[0];
+    case 'abs':
+      return Math.abs(args[0]);
+    case 'min':
+      return Math.min(args[0], args[1]);
+    case 'max':
+      return Math.max(args[0], args[1]);
+    case 'if':
+      return args[0] !== 0 ? args[1] : args[2];
+    default:
+      return NaN;
+  }
+}
+
+/**
+ * Physical value of the raw value `x` with the conversion program of an XDF
+ * equation that is not linear (xdf.rs turns the equation into numbers and
+ * operation codes on a stack: [655.36, "x", "/"] for 655.36 / X). The
+ * equation itself is never executed as code. NaN when the value cannot be
+ * computed (a bitwise operation on a fraction, a broken program...): shown
+ * as "—", never as a guess. Same rules as expr::eval in xdf.rs.
+ */
+export function evalProgram(program, x) {
+  if (!Array.isArray(program) || program.length > MAX_PROGRAM) return NaN;
+  const stack = [];
+  for (const op of program) {
+    if (typeof op === 'number') {
+      stack.push(op);
+      continue;
+    }
+    if (op === 'x') {
+      stack.push(typeof x === 'number' ? x : NaN);
+      continue;
+    }
+    const binary = typeof op === 'string' && PROGRAM_BINARY.has(op);
+    const n = binary ? 2 : typeof op === 'string' ? PROGRAM_ARITY.get(op) || 0 : 0;
+    if (!n || stack.length < n) return NaN;
+    const args = stack.splice(stack.length - n, n);
+    stack.push(binary ? programBinary(op, args[0], args[1]) : programCall(op, args));
+  }
+  return stack.length === 1 ? stack[0] : NaN;
+}

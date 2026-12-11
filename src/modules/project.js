@@ -3,8 +3,11 @@
 //
 // A project is JSON holding the paths of File 1 / File 2 (with their size and
 // fingerprint, to detect a changed file), the map definitions, the
-// bookmarks, the unsaved edits (runs of bytes), the A2L file and the view
-// (map shown, format, columns, 3D / table). The dumps themselves are not copied.
+// bookmarks, the unsaved edits (runs of bytes), the A2L file, the XDF (its
+// text when it is not too large: the project reopens without the XDF file)
+// and the view (map shown, format, columns, 3D / table). The dumps
+// themselves are not copied. Fields are only added: older projects open as
+// they are (no XDF).
 
 import { invoke } from '@tauri-apps/api/core';
 import { ask, message, open, save } from '@tauri-apps/plugin-dialog';
@@ -20,6 +23,7 @@ import { isTableMode, setMapView } from './map-table.js';
 import { openFiles } from './files.js';
 import { showContextMenu } from './context-menu.js';
 import { a2lSource, importA2l } from './a2l.js';
+import { importXdf, xdfSource } from './xdf.js';
 import { confirmDiscardEdits } from './session.js';
 
 const FORMAT = 'hexregius-project';
@@ -76,6 +80,7 @@ function buildProject() {
     bookmarks: state.bookmarks.map((b) => ({ offset: b.offset, label: b.label })),
     edits: editRuns(),
     a2l: a2lSource(true),
+    xdf: xdfSource(),
     view: {
       cursor: state.cursorOffset,
       view3d: { ...state.view3d },
@@ -205,6 +210,11 @@ export async function openProject(path = null) {
     // (edits included: point counts are read from the dump), with the base
     // that was in use: its maps come back at the same offsets and sizes.
     if (p.a2l?.path) await importA2l(p.a2l.path, Number.isFinite(p.a2l.base) ? p.a2l.base : null, true);
+    // Same for the XDF: from the text kept in the project (checked by Rust
+    // like a file), else from its path.
+    if (p.xdf && typeof p.xdf === 'object' && (typeof p.xdf.text === 'string' || typeof p.xdf.path === 'string')) {
+      await importXdf({ path: p.xdf.path, text: p.xdf.text, name: p.xdf.name }, true);
+    }
 
     restoreView(p.view);
     renderHexViewport();

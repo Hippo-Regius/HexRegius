@@ -3,15 +3,19 @@
 //
 // Real value = raw × factor + offset. Used by the map table, the 3D view and
 // the map cards. Definitions are keyed by the zone's start offset, so they
-// work for detected maps and for any zone shown with "Cursor".
+// work for detected maps and for any zone shown with "Cursor". Without one of
+// the user, the A2L's or the XDF's definition is used (getMapDef); an XDF may
+// also give a conversion that is not linear (`program`, shown only) and axis
+// labels.
 
 import { state } from './state.js';
-import { fmtHex, setStatus } from './utils.js';
+import { evalProgram, fmtHex, setStatus } from './utils.js';
 import { fileStorageKeys } from './bookmarks.js';
 import { renderMapCards } from './explorer.js';
 import { render3DMap } from './view3d.js';
 import { zoneAxes } from './map-table.js';
-import { a2lDefAt } from './a2l.js';
+import { a2lDefAt, a2lEntryAt } from './a2l.js';
+import { xdfDefAt, xdfEntryAt } from './xdf.js';
 
 const DEFS_PREFIX = 'hexregius.mapdefs.';
 const DEFS_MAX_FILES = 300;
@@ -138,24 +142,40 @@ function pruneOldDefs() {
 // Conversions
 // ---------------------------------------------------------------------------
 
-/** Definition of the zone starting at `offset` (the user's, else the A2L's), or null. */
+/**
+ * Item an imported file describes at `offset` (the A2L's, else the XDF's):
+ * its shape, format, signedness and axes. null when there is none.
+ */
+export function importedEntryAt(offset) {
+  return a2lEntryAt(offset) || xdfEntryAt(offset);
+}
+
+/** Definition of the zone starting at `offset` (the user's, else the A2L's, else the XDF's), or null. */
 export function getMapDef(offset) {
-  // The user's definition wins over the A2L's.
-  return defs[String(offset)] || a2lDefAt(offset);
+  // The user's definition wins over the imported ones, the A2L over the XDF.
+  return defs[String(offset)] || a2lDefAt(offset) || xdfDefAt(offset);
 }
 
 export function toPhys(raw, def) {
-  return def ? raw * def.factor + def.add : raw;
+  if (!def) return raw;
+  // XDF equation that is not linear: evaluated (NaN when it cannot be).
+  return def.program ? evalProgram(def.program, raw) : raw * def.factor + def.add;
 }
 
+/** Raw value of a real value: NaN when the conversion cannot be inverted (XDF program). */
 export function toRaw(phys, def) {
-  return def ? (phys - def.add) / def.factor : phys;
+  if (!def) return phys;
+  return def.program ? NaN : (phys - def.add) / def.factor;
 }
 
-/** Real value as text, with the definition's decimals. */
+/** Real value as text, with the definition's decimals (or in hex: XDF output type). */
 export function fmtPhys(v, def) {
   if (v === null || !Number.isFinite(v)) return '—';
   if (!def) return String(Math.round(v));
+  if (def.hex) {
+    const n = Math.round(v);
+    return `${n < 0 ? '-' : ''}0x${Math.abs(n).toString(16).toUpperCase()}`;
+  }
   return v.toFixed(def.decimals);
 }
 
@@ -166,8 +186,14 @@ export function defTitle(def) {
   return `${def.name || 'Unnamed map'}${unit}`;
 }
 
-/** Breakpoint of an axis as text: real value when the axis has a scaling. */
-export function fmtAxis(raw, axisDef) {
+/**
+ * Breakpoint `index` of an axis as text: the label the XDF writes for it,
+ * else the real value when the axis has a scaling. Plain text (labels come
+ * from the file): escape it before putting it in HTML.
+ */
+export function fmtAxis(raw, axisDef, index) {
+  const label = axisDef?.labels?.[index];
+  if (typeof label === 'string') return label;
   return fmtPhys(toPhys(raw, axisDef), axisDef);
 }
 
@@ -273,11 +299,18 @@ function fillScaling(prefix, d) {
   fieldOf(prefix, 'preset').value = presetFor(s);
 }
 
+/**
+ * A scaling as the form can show it: an XDF conversion that is not linear
+ * has no factor / offset, the form starts from raw values (never a factor
+ * that would show other values than the XDF's).
+ */
+const editable = (s) => (s?.program ? { ...s, factor: 1, add: 0, unit: '', decimals: 0 } : s);
+
 function fillForm() {
   const off = state.view3d.offset;
   const d = getMapDef(off);
   field('mapdef-offset').textContent = fmtHex(off);
-  fillScaling('mapdef-', d);
+  fillScaling('mapdef-', editable(d));
   // Axis sections: only for the axes found in the map header.
   const axes = zoneAxes();
   for (const [k, axis] of [
@@ -287,7 +320,7 @@ function fillForm() {
     const box = field(`mapdef-${k}-box`);
     if (!box) continue;
     box.classList.toggle('hidden', !axis);
-    fillScaling(`mapdef-${k}-`, d?.[k]);
+    fillScaling(`mapdef-${k}-`, editable(d?.[k]));
     box.open = !!d?.[k];
     const sum = field(`mapdef-${k}-sum`);
     if (sum && axis) sum.textContent = `${axis.length} pts · ${axis[0]}…${axis[axis.length - 1]} raw`;

@@ -9,9 +9,8 @@ import { currentFormat, escapeHtml, fmtHex, pctChange, setStatus, toSigned } fro
 import { isOffsetSelected, selRange, setCursorOffset } from './hex-view.js';
 import { isEditedAt } from './edits.js';
 import { readSampleValue } from './view2d.js';
-import { FLOAT_DISPLAY, axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, toPhys } from './map-defs.js';
+import { FLOAT_DISPLAY, axisLabel, defTitle, fmtAxis, fmtPhys, getMapDef, importedEntryAt, toPhys } from './map-defs.js';
 import { zoneAxes, zoneSigned } from './map-table.js';
-import { a2lEntryAt } from './a2l.js';
 import { themeColor } from './theme.js';
 
 const EMPTY_HINT = 'Pick a map in the Maps panel or click "Cursor".';
@@ -229,8 +228,8 @@ function tickIndexes(n) {
 function addAxes3D(d) {
   const { rows, cols, cell, W, D, H, minZ, maxZ, zMode, axes } = d;
   // Axis breakpoints from the map header (real values with the definition), else indexes.
-  const colLabel = (c) => (axes?.col ? fmtAxis(axes.col[c], def3d?.x) : String(c));
-  const rowLabel = (r) => (axes?.row ? fmtAxis(axes.row[r], def3d?.y) : String(r));
+  const colLabel = (c) => (axes?.col ? fmtAxis(axes.col[c], def3d?.x, c) : String(c));
+  const rowLabel = (r) => (axes?.row ? fmtAxis(axes.row[r], def3d?.y, r) : String(r));
   const x0 = -W / 2 - 0.9;
   const zFront = D / 2 + 0.9;
   const zBack = -D / 2 - 0.9;
@@ -419,8 +418,8 @@ function showTooltip3D(pick, clientX, clientY) {
   const { axes } = cell3d;
   if (axes?.col || axes?.row) {
     const at = [];
-    if (axes.row) at.push(`${escapeHtml(axisLabel(def3d?.y, 'Y'))} ${fmtAxis(axes.row[pick.r], def3d?.y)}`);
-    if (axes.col) at.push(`${escapeHtml(axisLabel(def3d?.x, 'X'))} ${fmtAxis(axes.col[pick.c], def3d?.x)}`);
+    if (axes.row) at.push(`${escapeHtml(axisLabel(def3d?.y, 'Y'))} ${escapeHtml(fmtAxis(axes.row[pick.r], def3d?.y, pick.r))}`);
+    if (axes.col) at.push(`${escapeHtml(axisLabel(def3d?.x, 'X'))} ${escapeHtml(fmtAxis(axes.col[pick.c], def3d?.x, pick.c))}`);
     lines.push(`<span class="muted">${at.join(' · ')}</span>`);
   }
   if (state.isSingleMode) {
@@ -635,13 +634,13 @@ export function draw3DMap() {
   // Samples of the zone itself: the surface never reads past it (a 3-point
   // curve must not borrow the next item's value to make a 2×2 surface).
   const totalSamples = Math.min(Math.floor(state.view3d.length / step), availSamples);
-  // A2L curve: one row of values, not a surface.
-  const a2lItem = a2lEntryAt(baseOff);
-  const curve = a2lItem && a2lItem.rows === 1 && a2lItem.cols * a2lItem.rows === totalSamples;
+  // A2L / XDF curve: one row of values, not a surface.
+  const item = importedEntryAt(baseOff);
+  const curve = item && item.rows === 1 && item.cols * item.rows === totalSamples;
   if (totalSamples < 4 || curve) {
     if (emptyHint && availSamples >= 4) {
       emptyHint.textContent = curve
-        ? `${a2lItem.name} is a curve (one row of values): see it in the Table view.`
+        ? `${item.name} is a curve (one row of values): see it in the Table view.`
         : 'This zone is too short for a 3D surface: see it in the Table view.';
     }
     empty?.classList.remove('hidden');

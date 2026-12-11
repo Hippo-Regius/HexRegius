@@ -69,6 +69,7 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 **Editing**
 - Map table: the selected map as a grid of values with its axes and a heat map; select cells (click, drag, Shift, row / column headers) and apply + %, + value, = value, × factor or smoothing, or step with the + / − keys
 - Map definitions: name a map and set its factor, offset and unit (with common Bosch presets) to read and edit real values (Nm, mg/st, bar…) in the table and the 3D view; saved per file
+- XDF import (TunerPro definitions): the maps, curves, values and flags of the XDF over the open BIN, by category, with their scalings, units and axes, shown read only; an import report tells whether the XDF fits this BIN and lists what is not supported (functions, patches, checksums…). An import never changes the BIN
 - CSV export of the map table (axes and values as shown), ready to open in Excel
 - Hex and ASCII editor, built for large files
 - Find, replace, fill a range
@@ -76,7 +77,7 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 - Bookmarks saved per file
 - Value inspector at the cursor (8, 16 and 32 bits, LoHi and HiLo, binary, ASCII)
 - Re-analysis of the file after editing
-- Projects (`.hxr`): files, map definitions, bookmarks and unsaved edits saved together
+- Projects (`.hxr`): files, map definitions, bookmarks, unsaved edits and the XDF saved together
 - "Apply to…": copy the changes from File 1 to File 2 onto another file of the same ECU and software
 
 <table>

@@ -4,6 +4,7 @@ mod engine;
 mod hexfile;
 mod maps;
 mod patch;
+mod xdf;
 
 use engine::{AppState, CompareSummary, EditorStatus, LoadedFiles, analyze_buffers};
 use std::path::Path;
@@ -445,6 +446,48 @@ async fn cmd_import_a2l(
     .await
 }
 
+/// Imports a TunerPro XDF: its tables, constants and flags placed in the
+/// edited buffer. Read only: nothing is written, to the BIN or elsewhere.
+/// `path`: the XDF file; `text`: an XDF kept in a project (reopened without
+/// the original file). The result carries the XDF text for projects.
+#[tauri::command]
+async fn cmd_import_xdf(
+    path: Option<String>,
+    text: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<xdf::XdfImport, String> {
+    let buf = {
+        let b = state.0.lock().map_err(lock_err)?;
+        if !b.loaded {
+            return Err("Open the BIN first, then import its XDF".to_string());
+        }
+        b.target_bytes.clone()
+    };
+    blocking(move || {
+        let text = match (text, path) {
+            (Some(text), _) => text,
+            (None, Some(path)) => {
+                let size = std::fs::metadata(&path)
+                    .map_err(|e| format!("Cannot read {}: {}", path, e))?
+                    .len();
+                if size > xdf::MAX_XDF_BYTES as u64 {
+                    return Err(format!("{} is too large for an XDF file", path));
+                }
+                let bytes =
+                    std::fs::read(&path).map_err(|e| format!("Cannot read {}: {}", path, e))?;
+                xdf::decode(bytes)?
+            }
+            (None, None) => return Err("No XDF to import".to_string()),
+        };
+        let mut r = xdf::import(&text, &buf)?;
+        if text.len() <= xdf::MAX_EMBED_BYTES {
+            r.text = Some(text);
+        }
+        Ok(r)
+    })
+    .await
+}
+
 /// Address of the source repository, shown in the About dialog.
 const REPO_URL: &str = "https://github.com/Hippo-Regius/HexRegius";
 
@@ -497,6 +540,7 @@ pub fn run() {
             cmd_read_project,
             cmd_write_project,
             cmd_import_a2l,
+            cmd_import_xdf,
             cmd_open_repo
         ])
         .run(tauri::generate_context!())

@@ -1376,31 +1376,39 @@ body.no-file .topbar-right {
   color: var(--text-muted);
   line-height: 1.45;
 }
-/* A2L items: names are long identifiers without spaces, they wrap anywhere
-   instead of widening the card; the size and the offset keep their place. */
+/* A2L / XDF items: names are long identifiers without spaces, they wrap
+   anywhere instead of widening the card; the size and the offset keep their place. */
 .a2l-card .map-card-top,
-.a2l-card .map-card-sub {
+.a2l-card .map-card-sub,
+.xdf-card .map-card-top,
+.xdf-card .map-card-sub {
   align-items: flex-start;
   gap: 10px;
 }
-.a2l-card .map-name {
+.a2l-card .map-name,
+.xdf-card .map-name {
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 .a2l-card .map-card-top .amber,
-.a2l-card .map-card-sub > span:last-child {
+.a2l-card .map-card-sub > span:last-child,
+.xdf-card .map-card-top .amber,
+.xdf-card .map-card-sub > span:last-child {
   flex: none;
 }
-.a2l-card .map-card-sub .muted {
+.a2l-card .map-card-sub .muted,
+.xdf-card .map-card-sub .muted {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.a2l-kind-group {
+.a2l-kind-group,
+.xdf-kind-group {
   display: flex;
   width: 100%;
 }
-.a2l-kind-group .seg-btn {
+.a2l-kind-group .seg-btn,
+.xdf-kind-group .seg-btn {
   flex: 1;
   padding: 0 4px;
   white-space: nowrap;
@@ -1417,6 +1425,158 @@ body.no-file .topbar-right {
 }
 .a2l-epk .btn {
   margin-top: 4px;
+}
+
+/* XDF panel (xdf.js): import report, items by category, item status */
+.xdf-report {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.xdf-title {
+  color: var(--text);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.xdf-verdict {
+  font-weight: 700;
+}
+.xdf-verdict.ok {
+  color: var(--up);
+}
+.xdf-verdict.warn {
+  color: var(--amber);
+}
+.xdf-verdict.bad {
+  color: var(--down);
+}
+.xdf-note {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+.xdf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+.xdf-chip {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.xdf-chip:hover {
+  border-color: var(--border-strong);
+}
+.xdf-chip.ok {
+  color: var(--up);
+}
+.xdf-chip.partial {
+  color: var(--amber);
+}
+.xdf-chip.incompatible,
+.xdf-chip.invalid {
+  color: var(--down);
+}
+.xdf-chip.active {
+  background: var(--surface-2);
+  border-color: currentColor;
+}
+.xdf-cat > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.xdf-cat > summary::-webkit-details-marker {
+  display: none;
+}
+.xdf-cat > summary::before {
+  content: '▸';
+  color: var(--text-faint);
+}
+.xdf-cat[open] > summary::before {
+  content: '▾';
+}
+.xdf-cat > summary:hover {
+  background: var(--surface-hover);
+}
+.xdf-cat-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.xdf-cat-items {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 0 8px 12px;
+}
+.xdf-cat-items > * {
+  flex-shrink: 0;
+}
+/* Items the views do not show: listed with the reason (tooltip). */
+.xdf-card.unsupported,
+.xdf-card.incompatible,
+.xdf-card.invalid {
+  border-style: dashed;
+}
+.xdf-card.unsupported:not(.active),
+.xdf-card.incompatible:not(.active),
+.xdf-card.invalid:not(.active) {
+  opacity: 0.78;
+}
+.xdf-st {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.xdf-st.partial {
+  color: var(--amber);
+}
+.xdf-st.unsupported {
+  color: var(--text-faint);
+}
+.xdf-st.incompatible,
+.xdf-st.invalid {
+  color: var(--down);
+}
+/* Name given by an imported file (map cards, table title): tells it from
+   the maps HexRegius detected and the user's own names. */
+.src-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  vertical-align: 1px;
+}
+.src-tag.xdf {
+  color: var(--amber);
+}
+.src-tag.a2l {
+  color: var(--accent);
 }
 .find-status {
   font-family: var(--font-mono);
