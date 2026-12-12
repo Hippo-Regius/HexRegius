@@ -74,7 +74,6 @@ export const state = {
   offsetRadix: 'hex', // offset display base in the hex editor: 'hex' or 'dec'
   analyzing: false, // analysis in progress (load buttons disabled)
   copySource: 'f2', // file copied by Ctrl+C in compare mode ('f1' or 'f2')
-  bookmarkKeys: null, // storage keys of the loaded file's bookmarks
   has3d: false, // a 3D surface has already been built
   userPicked3DZMode: false, // the user picked the 3D Z mode themselves
   view3dFitKey: null, // dimensions of the last surface framed by the camera

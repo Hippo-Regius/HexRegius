@@ -9,7 +9,7 @@
 // layout.js shows it in place of the views (setOverview).
 
 import { state } from './state.js';
-import { escapeHtml, fmtBytes, fmtHex } from './utils.js';
+import { escapeHtml, fmtBytes, fmtHex, mapValueBytes } from './utils.js';
 import { ensurePaneVisible, isOverviewShown, openSidePanel, setOverview } from './layout.js';
 import { setCursorOffset } from './hex-view.js';
 import { countMapKinds, selectMap } from './explorer.js';
@@ -212,10 +212,15 @@ export function drawThumb(canvas, m) {
   const cols = Math.max(1, m.cols || 1);
   const rows = Math.max(1, m.rows || 1);
   const buf = state.activeBytes;
+  const step = mapValueBytes(m);
   const vals = [];
   for (let i = 0; i < rows * cols; i++) {
-    const k = m.offset + i * 2;
-    if (k + 1 >= buf.length) break;
+    const k = m.offset + i * step;
+    if (k + step > buf.length) break;
+    if (step === 1) {
+      vals.push(buf[k]);
+      continue;
+    }
     let v = m.big_endian ? (buf[k] << 8) | buf[k + 1] : buf[k] | (buf[k + 1] << 8);
     if (m.signed && v > 0x7fff) v -= 0x10000;
     vals.push(v);

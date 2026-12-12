@@ -1,7 +1,7 @@
 // File loading / analysis, saving, re-analysis, report export.
 
 import { invoke } from '@tauri-apps/api/core';
-import { open, save } from '@tauri-apps/plugin-dialog';
+import { ask, message, open, save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { binaryName, fmtBytes, normalizeBlock, normalizeMaps, setStatus } from './utils.js';
 import { confirmDiscardEdits, pushBufferToRust } from './session.js';
@@ -28,6 +28,7 @@ function mapSummary() {
   if (!state.isSingleMode) return `${k.all} modified map(s)`;
   return `${k.detected} map(s) detected, ${k.potential} potential`;
 }
+import { fileSavedInPlace, isFileDataStale, openFileData } from './file-data.js';
 import { loadBookmarksForFile } from './bookmarks.js';
 import { loadMapDefsForFile } from './map-defs.js';
 import { loadA2lForFile } from './a2l.js';
@@ -47,6 +48,7 @@ const fileName = (p) => String(p).split(/[\\/]/).pop();
  * unsaved edits; on failure, the previous files stay displayed.
  * Returns true if loading succeeded.
  * options.confirmed: the caller already asked about unsaved edits.
+ * options.fromProject: the project brings its own bookmarks and definitions.
  */
 export async function openFiles(path1, path2 = null, options = {}) {
   if (!path1 || state.analyzing) return false;
@@ -213,6 +215,23 @@ function setAnalyzing(busy) {
 }
 
 /**
+ * The path of File 1 held another content the last time (another dump saved
+ * under the same name, or the file changed by another tool): asks whether what
+ * was kept for it applies to this one. It is not lost if the answer is no.
+ */
+async function askReuseFileData() {
+  try {
+    return await ask(
+      `${state.file1Name} does not have the content it had last time.\n\n` +
+        'Use its bookmarks, map definitions, A2L and XDF again? Choose "Start without" if this is the dump of another ECU.',
+      { title: 'File changed', kind: 'warning', okLabel: 'Use them', cancelLabel: 'Start without' }
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Loads and analyzes the selected files. Returns true if everything went well.
  * options.keepView: view to restore after loading (see captureView), used by
  * the F1 <-> F2 swap to stay on the same map / position.
@@ -238,6 +257,8 @@ async function runAnalysis(options = {}) {
     const f2Bytes = state.file2Path
       ? new Uint8Array(await invoke('cmd_get_loaded_buffer', { which: 'file2' }))
       : null;
+
+    const reuseData = !options.fromProject && isFileDataStale(state.file1Path, f1Bytes) && (await askReuseFileData());
 
     // Drawing the views is synchronous: let the bar paint first.
     setLoadStage('render');
@@ -314,10 +335,11 @@ async function runAnalysis(options = {}) {
     }
 
     enableLoadedControls(true);
-    loadBookmarksForFile(state.file1Path, f1Bytes);
-    loadMapDefsForFile(state.file1Path, f1Bytes);
-    loadA2lForFile(state.file1Path, f1Bytes);
-    loadXdfForFile(state.file1Path, f1Bytes);
+    openFileData(state.file1Path, f1Bytes, reuseData);
+    loadBookmarksForFile();
+    loadMapDefsForFile(f1Bytes.length);
+    loadA2lForFile();
+    loadXdfForFile();
     const ecuCmp = renderEcuInfo(summary);
     renderBlocksTable();
     renderMapCards();
@@ -371,6 +393,12 @@ async function runAnalysis(options = {}) {
       maybeStartTour();
     }
     addRecentFile(state.file1Path, state.file2Path);
+    if (summary.warnings?.length) {
+      setStatus(`⚠ ${summary.warnings.join(' ')}`, 'error');
+      message(summary.warnings.join('\n\n'), { title: 'File may be incomplete', kind: 'warning' }).catch((err) =>
+        console.error('Warning dialog failed:', err)
+      );
+    }
     return true;
   } catch (err) {
     console.error(err);
@@ -526,6 +554,7 @@ document.getElementById('btn-hex-save')?.addEventListener('click', async () => {
     if (state.loadId !== loadId) return;
     state.originalActiveBytes = snapshot;
     state.savedPath = outPath;
+    if (state.isSingleMode) fileSavedInPlace(outPath, snapshot);
     state.editedCount = countEdits(snapshot);
     updateEditBadges();
     renderHexViewport();
@@ -537,11 +566,15 @@ document.getElementById('btn-hex-save')?.addEventListener('click', async () => {
 });
 
 document.getElementById('btn-hex-sync')?.addEventListener('click', async () => {
-  if (!state.activeBytes.length) return;
+  if (!state.activeBytes.length || state.analyzing) return;
   try {
     setStatus('Re-analyzing edited buffer...', 'busy');
+    const loadId = state.loadId;
     await pushBufferToRust();
     const summary = await invoke('cmd_reanalyze_buffer');
+    // Other files were opened (or are being opened) meanwhile: these maps
+    // are not theirs.
+    if (state.loadId !== loadId || state.analyzing) return;
     if (state.isSingleMode) {
       state.maps = normalizeMaps(summary.map_candidates ?? summary.maps);
     } else {

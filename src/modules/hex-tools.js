@@ -2,7 +2,7 @@
 
 import { state } from './state.js';
 import { toggleSidePanel } from './layout.js';
-import { decimalBytes, fmtHex, latin1Bytes, parseHexBytes, setStatus } from './utils.js';
+import { decimalBytes, fmtHex, latin1Bytes, parseHexBytes, parseOffset, setStatus } from './utils.js';
 import { hexScroller, refreshOffsetRadix, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { editZone, writeByte, writeBytesBatch } from './edits.js';
 import { render2DView } from './view2d.js';
@@ -11,17 +11,12 @@ function jumpToInputOffset() {
   const raw = (document.getElementById('hex-goto-input')?.value || '').trim();
   if (!raw || !state.activeBytes.length) return;
   const val = parseOffset(raw, state.offsetRadix);
-  if (!Number.isNaN(val)) {
-    setCursorOffset(val, true);
-    hexScroller?.focus();
+  if (Number.isNaN(val)) {
+    setStatus(`Go to: "${raw}" is not a ${state.offsetRadix === 'dec' ? 'decimal' : 'hex'} offset`, 'error');
+    return;
   }
-}
-
-/** Reads an offset typed in the chosen base; the 0x prefix always forces hexadecimal. */
-function parseOffset(raw, radix) {
-  const t = String(raw).trim();
-  if (/^0x/i.test(t)) return parseInt(t.slice(2), 16);
-  return radix === 'dec' ? parseInt(t, 10) : parseInt(t, 16);
+  setCursorOffset(val, true);
+  hexScroller?.focus();
 }
 
 // Hex / Dec selector: offset display base (address column, indicator,
@@ -410,7 +405,7 @@ document.getElementById('btn-hex-fill')?.addEventListener('click', () => {
   // "1000" filled from 0x1000.
   const fromVal = parseOffset(document.getElementById('hex-fill-from')?.value || '', state.offsetRadix);
   const toVal = parseOffset(document.getElementById('hex-fill-to')?.value || '', state.offsetRadix);
-  const byteVal = parseInt((document.getElementById('hex-fill-byte')?.value || '00').trim(), 16);
+  const byteVal = parseOffset(document.getElementById('hex-fill-byte')?.value || '00', 'hex');
 
   if (Number.isNaN(fromVal) || Number.isNaN(toVal) || Number.isNaN(byteVal)) {
     const base = state.offsetRadix === 'dec' ? 'decimal' : 'hex';

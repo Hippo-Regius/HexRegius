@@ -4,7 +4,7 @@
 // by the button of the hex toolbar (remembered).
 
 import { state } from './state.js';
-import { escapeHtml, fmtHex } from './utils.js';
+import { escapeHtml, fmtHex, mapValueBytes } from './utils.js';
 import { selectMap } from './explorer.js';
 import { defTitle, getMapDef } from './map-defs.js';
 import { drawThumb, fmtPct } from './overview.js';
@@ -24,7 +24,7 @@ function renderMap(off) {
     return;
   }
   const cols = Math.max(1, m.cols || 1);
-  const cell = Math.floor((off - m.offset) / 2);
+  const cell = Math.floor((off - m.offset) / mapValueBytes(m));
   const where = `row ${Math.floor(cell / cols) + 1}, column ${(cell % cols) + 1}`;
   if (lastMap !== m) {
     lastMap = m;

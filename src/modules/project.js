@@ -13,7 +13,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { ask, message, open, save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { isHexRun, setStatus } from './utils.js';
-import { fnv1a32, importBookmarks } from './bookmarks.js';
+import { importBookmarks } from './bookmarks.js';
+import { fnv1a32 } from './file-data.js';
 import { exportMapDefs, importMapDefs } from './map-defs.js';
 import { renderHexViewport, setCursorOffset } from './hex-view.js';
 import { editZone, viewLength, writeByte } from './edits.js';
@@ -174,7 +175,7 @@ export async function openProject(path = null) {
 
     // Asked here so that declining is not reported as "files not found".
     if (state.analyzing || !(await confirmDiscardEdits())) return;
-    if (!(await openFiles(p.file1.path, p.file2?.path || null, { confirmed: true }))) {
+    if (!(await openFiles(p.file1.path, p.file2?.path || null, { confirmed: true, fromProject: true }))) {
       const missing = [p.file1.path, p.file2?.path].filter(Boolean).join('\n');
       await message(`The files of this project could not be opened:\n${missing}\n\nMoved or renamed? Put them back at this place, then open the project again.`, {
         title: 'Open project',

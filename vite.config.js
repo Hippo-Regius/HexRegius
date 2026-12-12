@@ -15,7 +15,9 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
   },
-  envPrefix: ['VITE_', 'TAURI_'],
+  // Never 'TAURI_': it would also expose TAURI_SIGNING_PRIVATE_KEY (and its
+  // password) to the frontend bundle.
+  envPrefix: ['VITE_', 'TAURI_ENV_'],
   build: {
     outDir: '../dist',
     emptyOutDir: true,

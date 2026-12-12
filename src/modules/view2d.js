@@ -1,7 +1,7 @@
 // 2D view (File 1 / File 2 curves), minimap, navigation between differences.
 
 import { state } from './state.js';
-import { fmtHex, setStatus } from './utils.js';
+import { fmtHex, parseOffset, setStatus } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
 import { selRange, setCursorOffset } from './hex-view.js';
 import { isDiffAt, viewLength } from './edits.js';
@@ -478,8 +478,8 @@ function applyNav2DOffsetInput() {
     inp.value = fmtHex(state.view2d.startOffset);
     return;
   }
-  const isHex = /^0x/i.test(raw) || (/^[0-9a-fA-F]+$/.test(raw) && !/^\d+$/.test(raw));
-  const val = isHex ? parseInt(raw.replace(/^0x/i, ''), 16) : parseInt(raw, 10);
+  // Same base as the hex editor's "Go to" (Hex / Dec); 0x forces hex.
+  const val = parseOffset(raw, state.offsetRadix);
   if (!Number.isNaN(val)) {
     const clamped = Math.max(0, Math.min(viewLength() - 1, val));
     state.view2d.startOffset = clamped;
@@ -487,6 +487,7 @@ function applyNav2DOffsetInput() {
     render2DMinimap();
   } else {
     inp.value = fmtHex(state.view2d.startOffset);
+    setStatus(`2D: "${raw}" is not a ${state.offsetRadix === 'dec' ? 'decimal' : 'hex'} offset`, 'error');
   }
 }
 

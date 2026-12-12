@@ -11,6 +11,7 @@
 //   files.js        load / save           view3d.js     3D map view
 //   ecu.js          ECU identification    explorer.js   blocks and maps (sidebar)
 //   bookmarks.js    bookmarks             home.js       home screen, recent files, drag & drop
+//   file-data.js    what is kept per file (bookmarks, definitions, A2L, XDF) in local storage
 //   map-table.js    map values as an editable table ("Table" mode of the 3D pane)
 //   map-defs.js     map names, factor / offset / unit (saved per file)
 //   apply-diff.js   "Apply to…": File 1 -> File 2 changes applied to another file

@@ -43,22 +43,23 @@ pub struct EcuInfo {
     pub fields: Vec<EcuField>,
 }
 
+const MAKERS: [&str; 9] = [
+    "BOSCH",
+    "SIEMENS",
+    "CONTINENTAL",
+    "DELPHI",
+    "MARELLI",
+    "TEMIC",
+    "DENSO",
+    "VALEO",
+    "VISTEON",
+];
+
 /// Comparison key of an ECU type: alphanumeric runs, split between letters
 /// and digits, upper case, without the maker name. "Bosch EDC17_C46",
 /// "EDC17C46" and "edc17 c46" all give "EDC.17.C.46"; "MED17_5_2" and
 /// "MED17.5.2" give "MED.17.5.2". Same rule as familyKey in ecu.js.
 pub fn family_key(ecu_type: &str) -> String {
-    const MAKERS: [&str; 9] = [
-        "BOSCH",
-        "SIEMENS",
-        "CONTINENTAL",
-        "DELPHI",
-        "MARELLI",
-        "TEMIC",
-        "DENSO",
-        "VALEO",
-        "VISTEON",
-    ];
     let mut parts: Vec<String> = Vec::new();
     let mut cur = String::new();
     for c in ecu_type.to_uppercase().chars() {
@@ -87,6 +88,33 @@ pub fn same_family(a: &str, b: &str) -> bool {
     let (x, y): (Vec<&str>, Vec<&str>) = (a.split('.').collect(), b.split('.').collect());
     let n = x.len().min(y.len());
     n > 0 && x[..n] == y[..n]
+}
+
+/// Maker named in an ECU type. Siemens VDO became Continental: one maker.
+fn maker(ecu_type: &str) -> Option<&'static str> {
+    let upper = ecu_type.to_uppercase();
+    let found = upper
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .find_map(|w| MAKERS.iter().find(|m| **m == w))?;
+    Some(if *found == "SIEMENS" {
+        "CONTINENTAL"
+    } else {
+        found
+    })
+}
+
+/// Two ECU types (with their `family_key`) that can be the same ECU. A type
+/// that only names the maker ("Continental": the bytes of a SID310 do not give
+/// the model) has no family: the model is unknown, so only two different
+/// makers tell the types apart. Same rule as sameEcuType in utils.js.
+pub fn same_ecu_type(x: &str, family_x: &str, y: &str, family_y: &str) -> bool {
+    if family_x.is_empty() || family_y.is_empty() {
+        return match (maker(x), maker(y)) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        };
+    }
+    same_family(family_x, family_y)
 }
 
 fn re(pattern: &str) -> Regex {
@@ -623,13 +651,13 @@ fn norm(v: &str) -> String {
 /// Fields (ECU, HW, SW) found in both files but different.
 /// Same rule as the UI (ecu.js, compareEcu): a value missing on one
 /// side is not considered a difference, and the ECU type is compared by
-/// family (`same_family`), not by its displayed text.
+/// family (`same_ecu_type`), not by its displayed text.
 pub fn ecu_mismatches(a: &EcuInfo, b: &EcuInfo) -> Vec<(&'static str, String, String)> {
     let mut out = Vec::new();
     if let (Some(x), Some(y)) = (&a.ecu_type, &b.ecu_type) {
         let fx = a.ecu_family.clone().unwrap_or_else(|| family_key(x));
         let fy = b.ecu_family.clone().unwrap_or_else(|| family_key(y));
-        if !same_family(&fx, &fy) {
+        if !same_ecu_type(x, &fx, y, &fy) {
             out.push(("ECU", x.clone(), y.clone()));
         }
     }
@@ -649,6 +677,23 @@ mod tests {
 
     fn place(buf: &mut [u8], off: usize, s: &str) {
         buf[off..off + s.len()].copy_from_slice(s.as_bytes());
+    }
+
+    #[test]
+    fn a_type_without_a_model_is_no_mismatch() {
+        let info = |t: &str| EcuInfo {
+            ecu_type: Some(t.to_string()),
+            ecu_family: Some(family_key(t)),
+            ..Default::default()
+        };
+        let differ = |a: &str, b: &str| !ecu_mismatches(&info(a), &info(b)).is_empty();
+        // Same bytes, only one file name gives the model.
+        assert!(!differ("Continental SID310", "Continental"));
+        assert!(!differ("Continental", "Siemens SID803"));
+        assert!(!differ("Continental", "SID310"));
+        // Another maker, or another model, is still a difference.
+        assert!(differ("Continental", "Bosch EDC17C46"));
+        assert!(differ("Continental SID310", "Continental SID305"));
     }
 
     #[test]

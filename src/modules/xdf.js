@@ -21,7 +21,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { escapeHtml, fmtHex, setStatus, toSigned } from './utils.js';
-import { fileStorageKeys } from './bookmarks.js';
+import { FILE_DATA, readFileData, writeFileData } from './file-data.js';
 import { pushBufferToRust } from './session.js';
 import { ensurePaneVisible } from './layout.js';
 import { setCursorOffset } from './hex-view.js';
@@ -30,7 +30,6 @@ import { render3DMap } from './view3d.js';
 import { renderMapCards } from './explorer.js';
 import { fmtPhys, toPhys } from './map-defs.js';
 
-const PREFIX = 'hexregius.xdf.';
 const MAX_SHOWN = 400;
 /** Items the views can show (the others are listed only). */
 const SHOWN_KINDS = new Set(['MAP', 'CURVE', 'VALUE']);
@@ -57,7 +56,6 @@ const VERDICT = {
  * cmd_import_xdf), byOffset, groups, none } or null.
  */
 let xdf = null;
-let storageKeys = null;
 /**
  * Incremented by each import, each file opened and each removal: an import
  * that ends after another file was opened (or another import started) is
@@ -157,13 +155,8 @@ export function xdfSource() {
 // ---------------------------------------------------------------------------
 
 function remember() {
-  if (!storageKeys) return;
   try {
-    const value = xdf?.path ? JSON.stringify({ updated: Date.now(), path: xdf.path }) : null;
-    for (const key of storageKeys) {
-      if (value) localStorage.setItem(key, value);
-      else localStorage.removeItem(key);
-    }
+    writeFileData(FILE_DATA.xdf, xdf?.path ? { path: xdf.path } : null);
   } catch {
     /* storage unavailable */
   }
@@ -241,24 +234,12 @@ export async function importXdf(source, quiet = false) {
 }
 
 /** File opened: forgets the previous XDF, re-imports the one remembered for this file. */
-export function loadXdfForFile(path, bytes) {
+export function loadXdfForFile() {
   generation++;
   xdf = null;
   resetFilters();
-  storageKeys = fileStorageKeys(PREFIX, path, bytes);
   renderXdfList();
-  let saved = null;
-  try {
-    for (const key of storageKeys) {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        saved = JSON.parse(raw);
-        break;
-      }
-    }
-  } catch {
-    /* unreadable entry */
-  }
+  const saved = readFileData(FILE_DATA.xdf);
   if (typeof saved?.path === 'string') importXdf({ path: saved.path }, true);
 }
 

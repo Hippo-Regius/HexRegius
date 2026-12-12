@@ -3,7 +3,7 @@
 // 3D is drawn while its pane is visible: Three.js stays out of the main bundle.
 
 import { state } from './state.js';
-import { currentFormat, fmtHex, setStatus } from './utils.js';
+import { currentFormat, fmtHex, mapValueBytes, setStatus } from './utils.js';
 import { ensurePaneVisible } from './layout.js';
 import { isTableMode, renderMapTable } from './map-table.js';
 import { refreshDefineButton } from './map-defs.js';
@@ -66,12 +66,9 @@ window.addEventListener('hexregius:cursor', () => {
   follow3DToCursor();
 });
 
-/**
- * Format of a map found by the engine (detected map or difference block):
- * 8-bit when it holds one byte per cell, else 16-bit in its byte order.
- */
+/** Format of a map found by the engine: 8-bit, or 16-bit in its byte order. */
 function engineMapFormat(m) {
-  if (m.length === m.rows * m.cols) return '8-bit';
+  if (mapValueBytes(m) === 1) return '8-bit';
   return `16-bit ${m.big_endian ? 'HiLo' : 'LoHi'}`;
 }
 

@@ -10,11 +10,15 @@ import {
   compareVersions,
   decimalBytes,
   evalProgram,
+  familyKey,
   isHexRun,
+  mapValueBytes,
   normalizeMaps,
   parseHexBytes,
+  parseOffset,
   pctChange,
   renderNotes,
+  sameEcuType,
   whatsNewOf,
 } from '../src/modules/utils.js';
 
@@ -48,6 +52,33 @@ test('signed engine maps are labelled 16S, unsigned ones 16U', () => {
   assert.equal(a.data_width, '8U', 'an explicit width is kept');
   assert.equal(s.rows, 2);
   assert.equal(s.cols, 8);
+});
+
+test('a map of one byte per cell is read and labelled 8-bit', () => {
+  const [bytes, words] = normalizeMaps([
+    { offset: 0, length: 99, suggested_rows: 9, suggested_cols: 11 },
+    { offset: 0, length: 100, suggested_rows: 5, suggested_cols: 10 },
+  ]);
+  assert.deepEqual([bytes.data_width, mapValueBytes(bytes)], ['8U', 1]);
+  assert.deepEqual([words.data_width, mapValueBytes(words)], ['16U', 2]);
+});
+
+test('offsets: every character must be a digit of the base', () => {
+  assert.equal(parseOffset('1000', 'hex'), 0x1000);
+  assert.equal(parseOffset('1000', 'dec'), 1000);
+  assert.equal(parseOffset(' 0x1F ', 'dec'), 0x1f, '0x forces hex');
+  for (const [text, radix] of [['10O0', 'hex'], ['1G', 'hex'], ['12F', 'dec'], ['-5', 'dec'], ['0x', 'hex'], ['', 'hex'], [null, 'dec'], ['1 000', 'dec']]) {
+    assert.ok(Number.isNaN(parseOffset(text, radix)), `${text} (${radix})`);
+  }
+});
+
+test('ECU types: a maker without a model is not a difference', () => {
+  assert.equal(familyKey('Bosch EDC17_C46'), familyKey('EDC17C46'));
+  assert.equal(sameEcuType('Continental SID310', 'Continental'), true);
+  assert.equal(sameEcuType('Continental', 'Siemens SID803'), true);
+  assert.equal(sameEcuType('Continental', 'Bosch EDC17C46'), false);
+  assert.equal(sameEcuType('EDC17', 'Bosch EDC17_C46'), true);
+  assert.equal(sameEcuType('EDC17C6', 'EDC17C64'), false);
 });
 
 test('one hex grammar for paste, find and replace', () => {

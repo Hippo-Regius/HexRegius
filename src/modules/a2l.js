@@ -13,7 +13,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
 import { escapeHtml, fmtHex, setStatus } from './utils.js';
-import { fileStorageKeys } from './bookmarks.js';
+import { FILE_DATA, readFileData, writeFileData } from './file-data.js';
 import { pushBufferToRust } from './session.js';
 import { ensurePaneVisible, openSidePanel } from './layout.js';
 import { setCursorOffset } from './hex-view.js';
@@ -21,12 +21,10 @@ import { render2DView } from './view2d.js';
 import { render3DMap } from './view3d.js';
 import { renderMapCards } from './explorer.js';
 
-const PREFIX = 'hexregius.a2l.';
 const MAX_SHOWN = 400;
 
 /** Import of the loaded file: { path, base, baseDetected, entries, byOffset } or null. */
 let a2l = null;
-let storageKeys = null;
 /**
  * Incremented by each import, each file opened and each removal. A big A2L
  * takes seconds to read: an import that ends after another file was opened
@@ -92,13 +90,8 @@ export function a2lSource(resolved = false) {
 // ---------------------------------------------------------------------------
 
 function remember() {
-  if (!storageKeys) return;
   try {
-    const value = a2l ? JSON.stringify({ updated: Date.now(), ...a2lSource() }) : null;
-    for (const key of storageKeys) {
-      if (value) localStorage.setItem(key, value);
-      else localStorage.removeItem(key);
-    }
+    writeFileData(FILE_DATA.a2l, a2l ? a2lSource() : null);
   } catch {
     /* storage unavailable */
   }
@@ -159,23 +152,11 @@ export async function importA2l(path, base = null, quiet = false) {
 }
 
 /** File opened: forgets the previous A2L, re-imports the one remembered for this file. */
-export function loadA2lForFile(path, bytes) {
+export function loadA2lForFile() {
   generation++;
   a2l = null;
-  storageKeys = fileStorageKeys(PREFIX, path, bytes);
   renderA2lList();
-  let saved = null;
-  try {
-    for (const key of storageKeys) {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        saved = JSON.parse(raw);
-        break;
-      }
-    }
-  } catch {
-    /* unreadable entry */
-  }
+  const saved = readFileData(FILE_DATA.a2l);
   if (saved?.path) importA2l(saved.path, Number.isFinite(saved.base) ? saved.base : null, true);
 }
 

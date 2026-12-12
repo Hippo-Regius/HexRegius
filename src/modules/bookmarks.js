@@ -4,32 +4,9 @@ import { state } from './state.js';
 import { escapeHtml, fmtHex, setStatus } from './utils.js';
 import { setCursorOffset } from './hex-view.js';
 import { viewLength } from './edits.js';
+import { FILE_DATA, readFileData, writeFileData } from './file-data.js';
 
-// --- Bookmarks saved per file (app local storage) ----------------------------
-// Each list is saved under two keys: the File 1 path (keeps the bookmarks
-// after saving the edits to the same place) and a fingerprint of the loaded
-// content (keeps the bookmarks if the file is moved / renamed). On load,
-// the first key found wins.
-const BOOKMARK_PREFIX = 'hexregius.bookmarks.';
-const BOOKMARK_MAX_FILES = 300;
-
-export function fnv1a32(bytes) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < bytes.length; i++) {
-    h ^= bytes[i];
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, '0');
-}
-
-/** Storage keys of a file: by path, then by content fingerprint (also used by map-defs.js). */
-export function fileStorageKeys(prefix, path, bytes) {
-  return [`${prefix}path:${String(path || '').toLowerCase()}`, `${prefix}hash:${bytes.length}:${fnv1a32(bytes)}`];
-}
-
-function bookmarkKeysFor(path, bytes) {
-  return fileStorageKeys(BOOKMARK_PREFIX, path, bytes);
-}
+// Saved per file (see file-data.js).
 
 /**
  * Bookmarks inside what the cursor can reach (viewLength: the longer file
@@ -44,56 +21,19 @@ function validBookmarks(list) {
     .sort((a, b) => a.offset - b.offset);
 }
 
-export function loadBookmarksForFile(path, bytes) {
-  state.bookmarkKeys = bookmarkKeysFor(path, bytes);
-  state.bookmarks = [];
-  try {
-    for (const key of state.bookmarkKeys) {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const list = JSON.parse(raw)?.bookmarks;
-      if (Array.isArray(list)) {
-        state.bookmarks = validBookmarks(list);
-        break;
-      }
-    }
-  } catch (err) {
-    console.warn('Bookmarks could not be loaded:', err);
-  }
+/** Bookmarks of the file just opened (openFileData). */
+export function loadBookmarksForFile() {
+  const list = readFileData(FILE_DATA.bookmarks)?.bookmarks;
+  state.bookmarks = Array.isArray(list) ? validBookmarks(list) : [];
   renderBookmarks();
 }
 
 function saveBookmarks() {
-  if (!state.bookmarkKeys) return;
   try {
-    const value = JSON.stringify({ updated: Date.now(), bookmarks: state.bookmarks });
-    for (const key of state.bookmarkKeys) {
-      if (state.bookmarks.length) localStorage.setItem(key, value);
-      else localStorage.removeItem(key);
-    }
-    pruneOldBookmarks();
+    writeFileData(FILE_DATA.bookmarks, state.bookmarks.length ? { bookmarks: state.bookmarks } : null);
   } catch (err) {
     setStatus(`Bookmarks could not be saved: ${err}`, 'error');
   }
-}
-
-/** Keeps at most BOOKMARK_MAX_FILES lists (the oldest are forgotten). */
-function pruneOldBookmarks() {
-  const entries = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (!key?.startsWith(BOOKMARK_PREFIX)) continue;
-    let updated = 0;
-    try {
-      updated = JSON.parse(localStorage.getItem(key))?.updated || 0;
-    } catch {
-      /* unreadable entry: removed first */
-    }
-    entries.push({ key, updated });
-  }
-  if (entries.length <= BOOKMARK_MAX_FILES * 2) return;
-  entries.sort((a, b) => a.updated - b.updated);
-  entries.slice(0, entries.length - BOOKMARK_MAX_FILES * 2).forEach((e) => localStorage.removeItem(e.key));
 }
 
 function renderBookmarks() {

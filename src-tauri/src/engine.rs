@@ -14,11 +14,18 @@ pub(crate) const MINIMAP_BINS: usize = 1024;
 /// take all the memory (several copies are kept, here and in the UI).
 pub(crate) const MAX_DUMP_BYTES: u64 = 128 * 1024 * 1024;
 
+/// A dump read from disk.
+pub(crate) struct Dump {
+    pub bytes: Vec<u8>,
+    /// Something to tell the user about the file (a text image cut short).
+    pub warning: Option<String>,
+}
+
 /// Reads a dump, refusing files bigger than MAX_DUMP_BYTES.
 /// `label` names the file in the messages ("File 1", "The target file"...).
 /// Intel HEX and S-record files (by extension or content) are converted to
 /// a flat image (see `hexfile`).
-pub(crate) fn read_dump(path: &str, label: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_dump(path: &str, label: &str) -> Result<Dump, String> {
     let named_image = hexfile::has_text_image_extension(path);
     let max = if named_image {
         hexfile::MAX_TEXT_BYTES
@@ -28,12 +35,27 @@ pub(crate) fn read_dump(path: &str, label: &str) -> Result<Vec<u8>, String> {
     let data = read_limited(path, label, max)?;
     if named_image || hexfile::looks_like_text_image(&data) {
         match hexfile::parse(&data, MAX_DUMP_BYTES) {
-            Ok(img) => return Ok(img.bytes),
+            Ok(img) => {
+                let warning = (!img.complete).then(|| {
+                    format!(
+                        "{} ({}) has no end-of-file record: it may be cut short. \
+                         The bytes it does not give are shown as FF.",
+                        label, path
+                    )
+                });
+                return Ok(Dump {
+                    bytes: img.bytes,
+                    warning,
+                });
+            }
             Err(e) if named_image => return Err(format!("{} ({}): {}", label, path, e)),
             Err(_) => {} // starts like a record but is not one: raw bytes
         }
     }
-    Ok(data)
+    Ok(Dump {
+        bytes: data,
+        warning: None,
+    })
 }
 
 fn read_limited(path: &str, label: &str, max: u64) -> Result<Vec<u8>, String> {
@@ -164,6 +186,8 @@ pub struct CompareSummary {
     pub file1_ecu: EcuInfo,
     /// ECU identification of File 2 (editor buffer), in compare mode.
     pub file2_ecu: Option<EcuInfo>,
+    /// What to tell the user about the files just read (see `Dump`).
+    pub warnings: Vec<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -212,23 +236,27 @@ pub struct LoadedFiles {
     file2_path: Option<String>,
     file1_bytes: Vec<u8>,
     file2_bytes: Option<Vec<u8>>,
+    warnings: Vec<String>,
 }
 
 impl LoadedFiles {
     pub fn read(file1_path: &str, file2_path: Option<&str>) -> Result<Self, String> {
         let f1 = read_dump(file1_path, "File 1")?;
+        let mut warnings: Vec<String> = f1.warning.into_iter().collect();
         let (p2, f2) = match file2_path {
             Some(p2) if !p2.trim().is_empty() => {
                 let f2 = read_dump(p2, "File 2")?;
-                (Some(p2.to_string()), Some(f2))
+                warnings.extend(f2.warning);
+                (Some(p2.to_string()), Some(f2.bytes))
             }
             _ => (None, None),
         };
         Ok(Self {
             file1_path: file1_path.to_string(),
             file2_path: p2,
-            file1_bytes: f1,
+            file1_bytes: f1.bytes,
             file2_bytes: f2,
+            warnings,
         })
     }
 
@@ -242,6 +270,7 @@ impl LoadedFiles {
             &self.file1_path,
             self.file2_path.as_deref().unwrap_or(""),
         );
+        summary.warnings = self.warnings.clone();
         summary
     }
 }
@@ -635,6 +664,72 @@ fn block_map_score(bytes: &[u8], cols: usize, rows: usize) -> (f64, bool, bool) 
         })
 }
 
+/// A difference block as it is listed: its bounds, and its grid when it has
+/// the size of a map.
+struct BlockGrid {
+    start: usize,
+    end: usize, // exclusive
+    cols: usize,
+    rows: usize,
+    is_map: bool,
+    /// Values on 16 bits (maps only), else on 8 bits.
+    wide: bool,
+    score: f64,
+    big_endian: bool,
+    smooth: bool,
+}
+
+/// Grid of the difference block [`start`, `end`). A block starts and ends at
+/// a byte that differs: when the high byte of the last 16-bit value did not
+/// change (or of the first one, in HiLo), it misses one byte. Read as it is,
+/// its odd length made an 8-bit map out of a 16-bit one, and an edit in the
+/// table then changed single bytes. The block is therefore first widened to
+/// whole 16-bit values; an odd length is taken for an 8-bit map only when the
+/// surface is clearly one.
+fn block_grid(f2: &[u8], start: usize, end: usize, max_len: usize) -> BlockGrid {
+    let read = |start: usize, end: usize, wide: bool| {
+        let (cols, rows, is_map) = guess_grid_dimensions(end - start);
+        let (score, big_endian, smooth) = if is_map {
+            block_map_score(&f2[start.min(f2.len())..end.min(f2.len())], cols, rows)
+        } else {
+            (0.0, false, false)
+        };
+        BlockGrid {
+            start,
+            end,
+            cols,
+            rows,
+            is_map,
+            wide,
+            score,
+            big_endian,
+            smooth: smooth && score >= DIFF_DETECTED_SCORE,
+        }
+    };
+    let (wide_start, wide_end) = (start & !1, end.next_multiple_of(2));
+    let wide = (wide_end <= max_len).then(|| read(wide_start, wide_end, true));
+    let bytes = (!(end - start).is_multiple_of(2)).then(|| read(start, end, false));
+    match (wide, bytes) {
+        (Some(w), _) if w.smooth => w,
+        (_, Some(b)) if b.smooth => b,
+        (Some(w), _) if w.is_map => w,
+        _ => {
+            let (cols, rows, _) = guess_grid_dimensions(end - start);
+            BlockGrid {
+                start,
+                end,
+                cols,
+                rows,
+                is_map: false,
+                wide: false,
+                score: 0.0,
+                big_endian: false,
+                smooth: false,
+            }
+        }
+    }
+}
+
 /// Difference blocks listed in a CompareSummary. Two unrelated files (or
 /// one byte in four changed) give millions of blocks: building, sending and
 /// keeping them all took gigabytes, while the UI lists 2000. Counters,
@@ -668,6 +763,7 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
             minimap_bins,
             file1_ecu: identify_ecu(f2),
             file2_ecu: None,
+            warnings: Vec::new(),
         };
     }
 
@@ -719,10 +815,11 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
                 }
             }
 
-            let len = end - start;
             total_blocks += 1;
             i = end;
-            let (cols, rows, is_map) = guess_grid_dimensions(len);
+            // Blocks are at least 3 bytes apart: widened ones never overlap.
+            let grid = block_grid(f2, start, end, max_len);
+            let (start, end, is_map) = (grid.start, grid.end, grid.is_map);
             // Past MAX_DIFF_BLOCKS, only map-sized blocks are still built
             // (modified_maps may suggest them); the others are only counted.
             let listed = blocks.len() < MAX_DIFF_BLOCKS;
@@ -740,41 +837,47 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
                 &[]
             };
 
-            // Bytes compared as unsigned 8-bit values, same rule as the maps.
-            let stats = change_stats(
-                f1_slice
-                    .iter()
-                    .zip(f2_slice)
-                    .map(|(&a, &b)| (f64::from(a), f64::from(b))),
-            );
-
-            // A block of the right size is only a "real" map if its surface is smooth.
-            let (map_score, map_be, smooth_map) = if is_map {
-                block_map_score(f2_slice, cols, rows)
+            // A 16-bit map: its values, as for the detected maps (modified_maps).
+            // Otherwise the bytes, as unsigned 8-bit values.
+            let stats = if is_map && grid.wide {
+                let n = f1_slice.len().min(f2_slice.len());
+                let value = |s: &[u8], k| f64::from(read_u16_at(s, k, grid.big_endian));
+                change_stats(
+                    (0..n.saturating_sub(1))
+                        .step_by(2)
+                        .map(|k| (value(f1_slice, k), value(f2_slice, k))),
+                )
             } else {
-                (0.0, false, false)
+                change_stats(
+                    f1_slice
+                        .iter()
+                        .zip(f2_slice)
+                        .map(|(&a, &b)| (f64::from(a), f64::from(b))),
+                )
             };
 
             let block = DiffBlock {
                 offset: start,
-                length: len,
+                length: end - start,
                 file1_hex: format_hex_preview(f1_slice, 16),
                 file2_hex: format_hex_preview(f2_slice, 16),
                 is_map_candidate: is_map,
-                suggested_cols: cols,
-                suggested_rows: rows,
+                suggested_cols: grid.cols,
+                suggested_rows: grid.rows,
                 max_diff_pct: stats.max_pct,
                 mean_diff_pct: stats.mean_pct,
                 raised: stats.raised,
                 lowered: stats.lowered,
-                confidence: match (is_map, smooth_map && map_score >= DIFF_DETECTED_SCORE) {
+                // A block of the right size is only a "real" map if its
+                // surface is smooth.
+                confidence: match (is_map, grid.smooth) {
                     (false, _) => "none",
                     (true, true) => "detected",
                     (true, false) => "potential",
                 },
-                map_score,
+                map_score: grid.score,
                 method: if is_map { "diff" } else { "none" },
-                big_endian: map_be,
+                big_endian: grid.big_endian,
                 changed_bytes: (start..end)
                     .filter(|&k| k >= min_len || f1[k] != f2[k])
                     .count(),
@@ -837,6 +940,7 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
         minimap_bins,
         file1_ecu: identify_ecu(f1),
         file2_ecu: Some(identify_ecu(f2)),
+        warnings: Vec::new(),
     }
 }
 
@@ -1503,6 +1607,72 @@ mod tests {
             .find(|x| x.method == "header")
             .unwrap();
         assert_eq!(mm.max_diff_pct, Some(50.0));
+    }
+
+    #[test]
+    fn diff_zone_of_16_bit_values_is_not_read_as_8_bit() {
+        // Every value raised by about 2 %: the high byte of the value at one
+        // end does not change, so the differing bytes are an odd number.
+        for (cols, rows, be) in [(10, 5, false), (10, 5, true), (8, 6, false), (8, 6, true)] {
+            let map = smooth_map(cols, rows, be);
+            let mut f1 = vec![0u8; 4096];
+            f1[1000..1000 + map.len()].copy_from_slice(&map);
+            let mut f2 = f1.clone();
+            for k in (1000..1000 + map.len()).step_by(2) {
+                let v = read_u16_at(&f1, k, be);
+                let v = v + v / 50;
+                f2[k..k + 2].copy_from_slice(&if be { v.to_be_bytes() } else { v.to_le_bytes() });
+            }
+            let differing: Vec<usize> = (0..f1.len()).filter(|&k| f1[k] != f2[k]).collect();
+            let span = differing[differing.len() - 1] - differing[0] + 1;
+            assert_eq!(span % 2, 1, "{cols}x{rows} be {be}: the case tested");
+
+            let s = analyze_buffers(&f1, &f2, false);
+            let m = s.map_candidates.iter().find(|m| m.offset == 1000);
+            let m = m.unwrap_or_else(|| panic!("{cols}x{rows} be {be}: no zone at 1000"));
+            assert_eq!(m.length, cols * rows * 2, "16-bit values");
+            assert_eq!(m.suggested_cols * m.suggested_rows, cols * rows);
+            // Its values, not its bytes: all raised by about 2 %.
+            assert_eq!(m.big_endian, be, "{cols}x{rows} be {be}: byte order");
+            assert_eq!((m.raised, m.lowered), (cols * rows, 0));
+            assert!(m.max_diff_pct.is_some_and(|p| (1.5..=2.0).contains(&p)));
+        }
+    }
+
+    #[test]
+    fn diff_zone_of_8_bit_values_keeps_its_size() {
+        // A smooth 11x9 map of bytes, entirely changed: 99 bytes.
+        let mut f1 = vec![0u8; 4096];
+        for r in 0..9usize {
+            for c in 0..11usize {
+                f1[1000 + r * 11 + c] = (40 + r * 9 + c * 6) as u8;
+            }
+        }
+        let mut f2 = f1.clone();
+        for b in &mut f2[1000..1099] {
+            *b += 3;
+        }
+        let s = analyze_buffers(&f1, &f2, false);
+        assert_eq!(s.blocks.len(), 1);
+        let b = &s.blocks[0];
+        assert_eq!((b.offset, b.length, b.confidence), (1000, 99, "detected"));
+        assert_eq!(b.suggested_cols * b.suggested_rows, 99);
+    }
+
+    #[test]
+    fn a_text_image_cut_short_is_opened_with_a_warning() {
+        let d = temp_dir("cut");
+        let p = d.join("flash.hex");
+        let path = p.to_string_lossy().to_string();
+        fs::write(&p, ":0200000001 02FB\n".replace(' ', "")).unwrap();
+        let files = LoadedFiles::read(&path, None).unwrap();
+        assert_eq!(files.file1_bytes, vec![1, 2]);
+        let w = files.analyze().warnings;
+        assert!(w.len() == 1 && w[0].contains("end-of-file"), "{w:?}");
+        fs::write(&p, ":020000000102FB\n:00000001FF\n").unwrap();
+        let files = LoadedFiles::read(&path, None).unwrap();
+        assert!(files.analyze().warnings.is_empty());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

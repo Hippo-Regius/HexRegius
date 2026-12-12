@@ -33,6 +33,7 @@ function summaryText(plan, target) {
     const more = plan.conflicts > 8 ? '…' : '';
     lines.push(`• ${plural(plan.conflicts, 'zone')} NOT applied: the target differs from the ORI there (${list}${more})`);
   }
+  if (plan.target_warning) lines.push('', `⚠ ${plan.target_warning}`);
   if (plan.ecu_mismatches.length) {
     lines.push('', '⚠ The ECU identification differs from the ORI:');
     for (const [label, a, b] of plan.ecu_mismatches) lines.push(`   ${label}: ORI ${a} — target ${b}`);
@@ -61,7 +62,7 @@ async function applyDiff() {
       setStatus(`Apply: nothing to write to ${nameOf(target)}`, 'idle');
       return;
     }
-    const warn = plan.conflicts > 0 || plan.ecu_mismatches.length > 0;
+    const warn = plan.conflicts > 0 || plan.ecu_mismatches.length > 0 || !!plan.target_warning;
     const go = await ask(`${text}\n\nSave the patched file?`, {
       title: 'Apply changes',
       kind: warn ? 'warning' : 'info',

@@ -17,13 +17,23 @@ export function normalizeBlock(b) {
   };
 }
 
+/**
+ * Bytes per value of a map found by the engine (detected map or difference
+ * block): 1 when it holds one byte per cell, else 2. The only rule: labels,
+ * thumbnails, cursor cell and edits must all read the same values.
+ */
+export function mapValueBytes(m) {
+  const cells = (m.rows ?? m.suggested_rows) * (m.cols ?? m.suggested_cols);
+  return m.length === cells ? 1 : 2;
+}
+
 function normalizeMap(m) {
   return {
     ...m,
     rows: m.rows ?? m.suggested_rows,
     cols: m.cols ?? m.suggested_cols,
-    // The engine reads 16-bit maps; signed ones (temperatures, offsets...) are 16S.
-    data_width: m.data_width || (m.signed ? '16S' : '16U'),
+    // Signed maps (temperatures, offsets...) are 16S.
+    data_width: m.data_width || (mapValueBytes(m) === 1 ? '8U' : m.signed ? '16S' : '16U'),
   };
 }
 
@@ -76,6 +86,57 @@ export function parseHexBytes(text) {
   const bytes = new Array(cleaned.length / 2);
   for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(cleaned.substr(i * 2, 2), 16);
   return { bytes };
+}
+
+/**
+ * Offset typed by the user, in the chosen base ('hex' / 'dec'); the 0x prefix
+ * always forces hexadecimal. NaN unless every character is a digit of the
+ * base: parseInt stops at the first wrong one ("10O0" was read as 0x10).
+ */
+export function parseOffset(raw, radix) {
+  const t = String(raw ?? '').trim();
+  const prefixed = /^0x/i.test(t);
+  const digits = prefixed ? t.slice(2) : t;
+  if (prefixed || radix !== 'dec') return /^[0-9a-f]+$/i.test(digits) ? parseInt(digits, 16) : NaN;
+  return /^\d+$/.test(digits) ? parseInt(digits, 10) : NaN;
+}
+
+// ---------------------------------------------------------------------------
+// ECU types (same rules as family_key / same_ecu_type in ecu_id.rs)
+// ---------------------------------------------------------------------------
+
+const ECU_MAKERS = new Set(['BOSCH', 'SIEMENS', 'CONTINENTAL', 'DELPHI', 'MARELLI', 'TEMIC', 'DENSO', 'VALEO', 'VISTEON']);
+const ecuWords = (v) => String(v || '').toUpperCase().match(/[A-Z]+|[0-9]+/g) || [];
+
+/** Comparison key of an ECU type: "Bosch EDC17_C46" and "EDC17C46" both give "EDC.17.C.46". */
+export function familyKey(v) {
+  return ecuWords(v)
+    .filter((p) => !ECU_MAKERS.has(p))
+    .join('.');
+}
+
+/** Maker named in an ECU type, or null. Siemens VDO became Continental: one maker. */
+function ecuMaker(v) {
+  const found = ecuWords(v).find((p) => ECU_MAKERS.has(p)) || null;
+  return found === 'SIEMENS' ? 'CONTINENTAL' : found;
+}
+
+/**
+ * Two ECU types (with their family keys) that can be the same ECU: same
+ * family, or one is a less precise reading of the other. A type that only
+ * names the maker ("Continental") has no family: the model is unknown, so only
+ * two different makers tell the types apart.
+ */
+export function sameEcuType(a, b, familyA = familyKey(a), familyB = familyKey(b)) {
+  if (!familyA || !familyB) {
+    const x = ecuMaker(a);
+    const y = ecuMaker(b);
+    return !x || !y || x === y;
+  }
+  const x = familyA.split('.');
+  const y = familyB.split('.');
+  const n = Math.min(x.length, y.length);
+  return x.slice(0, n).every((p, k) => p === y[k]);
 }
 
 export function fmtBytes(n) {

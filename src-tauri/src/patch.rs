@@ -41,6 +41,8 @@ pub struct PatchPlan {
     /// ECU fields (ECU / HW / SW) that differ between ORI and the target.
     pub ecu_mismatches: Vec<(String, String, String)>,
     pub target_ecu: EcuInfo,
+    /// What to tell the user about the target file (see `engine::Dump`).
+    pub target_warning: Option<String>,
     /// Fingerprint of ORI + MOD + target: the write is refused if it changed
     /// since the user confirmed this plan.
     pub fingerprint: String,
@@ -118,6 +120,7 @@ pub fn apply_diff_named(
             refine_with_file_name(&mut e, target_path);
             e
         },
+        target_warning: None,
         fingerprint: fingerprint(ori, modded, target),
     };
     for z in zones(ori, modded) {

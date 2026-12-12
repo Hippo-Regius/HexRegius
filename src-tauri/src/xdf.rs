@@ -50,6 +50,7 @@ use quick_xml::XmlVersion;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::reader::Reader;
 use serde::Serialize;
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 // ---------------------------------------------------------------------------
@@ -1297,6 +1298,8 @@ struct Ctx<'a> {
     subtract: bool,
     items: &'a [Item],
     by_uid: HashMap<u64, usize>,
+    /// Values of the linked constants already computed (see `linked_value`).
+    linked: RefCell<HashMap<u64, (f64, String)>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -1557,8 +1560,15 @@ impl<'a> Ctx<'a> {
             .ok_or_else(|| format!("no number at {}", hex(address)))
     }
 
-    /// Value of a constant an equation links to, and its name.
+    /// Value of a constant an equation links to, and its name. Computed once:
+    /// equations that link to several constants, which link to several others,
+    /// would otherwise take a time multiplied at each level (a 6 KB file could
+    /// take days). Errors are not kept: the first one ends the equation, so
+    /// they cost one chain at most, and "too deeply" depends on the start.
     fn linked_value(&self, uid: u64, depth: usize) -> Result<(f64, String), String> {
+        if let Some(known) = self.linked.borrow().get(&uid) {
+            return Ok(known.clone());
+        }
         if depth > MAX_LINK_DEPTH {
             return Err("equations linked too deeply, or in a loop".to_string());
         }
@@ -1585,7 +1595,9 @@ impl<'a> Ctx<'a> {
         let (conv, _) = self.conversion(it.math.as_ref(), depth)?;
         let v = conv.apply(raw);
         if v.is_finite() {
-            Ok((v, it.title.clone()))
+            let value = (v, it.title.clone());
+            self.linked.borrow_mut().insert(uid, value.clone());
+            Ok(value)
         } else {
             Err(format!("linked constant \"{}\" has no value", it.title))
         }
@@ -1992,6 +2004,7 @@ pub fn import(text: &str, buf: &[u8]) -> Result<XdfImport, String> {
         subtract: h.subtract,
         items: &doc.items,
         by_uid,
+        linked: RefCell::new(HashMap::new()),
     };
     // CATEGORYMEM numbers categories from 1: N is the CATEGORY of index N - 1.
     let position: HashMap<u64, usize> = h
@@ -3068,6 +3081,45 @@ mod tests {
             <MATH equation="X+Y"><VAR id="X"/><VAR id="Y" type="link" linkid="0x1"/></MATH></XDFCONSTANT>"#;
         let r = import(&xdf("", looped), &bin()).unwrap();
         assert!(r.entries.iter().all(|e| !e.scaling.physical));
+    }
+
+    #[test]
+    fn linked_constants_are_computed_once() {
+        // 8 levels of 20 constants, each linked to 20 of the next level:
+        // 20^7 evaluations without the cache (it would never end).
+        let vars: Vec<char> = ('A'..='Z').filter(|c| *c != 'X').take(20).collect();
+        let sum: String = vars.iter().map(|c| format!("+{c}")).collect();
+        let mut body = String::new();
+        for level in 0..8u64 {
+            for k in 0..20u64 {
+                let uid = 0x100 * (level + 1) + k;
+                let (eq, links) = if level == 7 {
+                    ("X*0+1".to_string(), String::new())
+                } else {
+                    let links = (0u64..)
+                        .zip(&vars)
+                        .map(|(j, c)| {
+                            let to = 0x100 * (level + 2) + j;
+                            format!(r#"<VAR id="{c}" type="link" linkid="0x{to:X}"/>"#)
+                        })
+                        .collect();
+                    (format!("X*0+(0{sum})/20"), links)
+                };
+                body.push_str(&format!(
+                    r#"<XDFCONSTANT uniqueid="0x{uid:X}"><title>L{level}K{k}</title><EMBEDDEDDATA mmedaddress="0x0" mmedelementsizebits="8" />
+                    <MATH equation="{eq}"><VAR id="X"/>{links}</MATH></XDFCONSTANT>"#
+                ));
+            }
+        }
+        // A value linked to the first level: 1 all the way up, so factor 2.
+        body.push_str(
+            r#"<XDFCONSTANT uniqueid="0x1"><title>V</title><EMBEDDEDDATA mmedaddress="0x0" mmedelementsizebits="8" />
+            <MATH equation="X*(Y+1)"><VAR id="X"/><VAR id="Y" type="link" linkid="0x100"/></MATH></XDFCONSTANT>"#,
+        );
+        let r = import(&xdf("", &body), &bin()).unwrap();
+        let e = get(&r, "V");
+        assert!(e.scaling.physical, "{:?}", e.notes);
+        assert!(close_to(e.scaling.factor, 2.0), "{}", e.scaling.factor);
     }
 
     #[test]

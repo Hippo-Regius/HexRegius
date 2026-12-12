@@ -164,8 +164,13 @@ async fn export_comparison_report(
             buf.saved_path.clone(),
         )
     };
-    let (summary, target) =
-        blocking(move || Ok((analyze_buffers(&f1, &target, false), target))).await?;
+    let (p1, p2) = (file1_path.clone(), file2_path.clone());
+    let (summary, target) = blocking(move || {
+        let mut summary = analyze_buffers(&f1, &target, false);
+        engine::name_ecus(&mut summary, &p1, &p2);
+        Ok((summary, target))
+    })
+    .await?;
 
     let name_of = |p: &str| {
         Path::new(p)
@@ -259,8 +264,7 @@ async fn export_comparison_report(
         ));
     }
 
-    std::fs::write(&output_path, out)
-        .map_err(|e| format!("Cannot export report to {}: {}", output_path, e))
+    blocking(move || engine::write_file_safely(Path::new(&output_path), out.as_bytes())).await
 }
 
 /// Max change of a block in the report. None: no percentage exists (the
@@ -308,8 +312,10 @@ async fn cmd_export_map_csv(output_path: String, contents: String) -> Result<(),
     }
     // UTF-8 BOM: Excel then reads the units (°, λ...) correctly.
     blocking(move || {
-        std::fs::write(&output_path, format!("\u{FEFF}{contents}"))
-            .map_err(|e| format!("Cannot export map to {}: {}", output_path, e))
+        engine::write_file_safely(
+            Path::new(&output_path),
+            format!("\u{FEFF}{contents}").as_bytes(),
+        )
     })
     .await
 }
@@ -341,8 +347,9 @@ async fn cmd_apply_diff(
     };
     blocking(move || {
         let target = engine::read_dump(&target_path, "The target file")?;
-        let (patched, plan) =
-            patch::apply_diff_named(&ori, &modded, &target, &f1_path, &target_path)?;
+        let (patched, mut plan) =
+            patch::apply_diff_named(&ori, &modded, &target.bytes, &f1_path, &target_path)?;
+        plan.target_warning = target.warning;
         if let Some(out) = output_path {
             if expected.as_deref().is_some_and(|e| e != plan.fingerprint) {
                 return Err(

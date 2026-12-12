@@ -11,7 +11,9 @@
 // test data: ONLY=6 with an empty dataDir works). Section 10: TunerPro XDF
 // import (synthetic data of gen-data.mjs). Section 11: "What's new" windows
 // (update installed, update found: the updater's check is answered by the
-// hook), run last as it reloads the page.
+// hook), run last as it reloads the page. Section 12: another dump under the
+// same path, offsets typed, a .hex cut short, 16-bit difference zones (its
+// files are written by the section itself).
 // Optional: ECU_SPEC=<spec.json> runs sections 7 (ECU type / HW / SW shown for
 // real dumps), 8 (A2L imported on its flash) and 9 (the same flashes opened
 // from their .hex / .s19, "src" in the a2l entries): format in section 7.
@@ -109,8 +111,11 @@ const HOOK = `(() => {
       // dialog's own label (Yes, Ok or a custom okLabel).
       const b = args?.buttons;
       const yes = b === 'YesNo' || b === 'YesNoCancel' ? 'Yes' : b?.OkCancelCustom ? b.OkCancelCustom[0] : b?.YesNoCancelCustom ? b.YesNoCancelCustom[0] : b?.OkCustom ? b.OkCustom : 'Ok';
-      T.dialogs.push([cmd, args?.message, yes]);
-      return reply(yes);
+      // T.refuse (set by the test): the next question is answered "no".
+      const no = T.refuse && b?.OkCancelCustom ? b.OkCancelCustom[1] : null;
+      if (no) T.refuse = false;
+      T.dialogs.push([cmd, args?.message, no ?? yes]);
+      return reply(no ?? yes);
     }
     const res = await origFetch(input, init);
     if (cmd === 'cmd_import_a2l' || cmd === 'cmd_load_binaries') {
@@ -675,6 +680,82 @@ async function main() {
     await sleep(1500);
     check('XDF: not re-imported after removal', (await xdfCount()) === '0', await xdfCount());
     check('XDF: the BIN on disk is still unchanged', fs.readFileSync(D('xdf-dump.bin')).equals(bin));
+  });
+
+  // ------------------------------------------- 12. fixes of 1.0.1
+  await section('12. fixes of 1.0.1', async () => {
+    const count = () => text('bookmark-count');
+    const asked = () => js(`window.__T.dialogs.filter((d) => /content it had last time/.test(d[1] || '')).length`);
+
+    // Another dump under the same path: asked, kept apart when refused.
+    const dump = (seed) => Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * seed) & 0xff));
+    fs.writeFileSync(D('fix-read.bin'), dump(7));
+    await openSingle('fix-read.bin');
+    await leaveOverview();
+    await setField('bookmark-label-input', 'first car');
+    await click('btn-add-bookmark');
+    await openSingle('fix-read.bin');
+    check('same file: bookmark kept, nothing asked', (await count()) === '1' && (await asked()) === 0, `${await count()} bookmark(s), asked ${await asked()}`);
+    fs.writeFileSync(D('fix-read.bin'), dump(11));
+    await js(`window.__T.refuse = true`);
+    await openSingle('fix-read.bin');
+    check('other content, same path: asked, refused: no bookmark', (await asked()) === 1 && (await count()) === '0', `${await count()} bookmark(s), asked ${await asked()}`);
+    await openSingle('fix-read.bin');
+    check('other content, same path: accepted: bookmark used', (await asked()) === 2 && (await count()) === '1', `${await count()} bookmark(s), asked ${await asked()}`);
+    await openSingle('fix-read.bin');
+    check('other content, same path: asked once when accepted', (await asked()) === 2 && (await count()) === '1', `asked ${await asked()}`);
+
+    // Offsets typed: a wrong character is refused, not cut.
+    await leaveOverview();
+    await setField('hex-fill-from', '10O0');
+    await setField('hex-fill-to', '10F0');
+    await setField('hex-fill-byte', '55');
+    await clearStatus();
+    await click('btn-hex-fill');
+    const fill = await waitStatus(/^Fill/, 'fill refused', 5000);
+    const edited = await js(`!document.getElementById('hex-edited-badge').classList.contains('hidden')`);
+    check('fill: "10O0" refused, no byte edited', /invalid offset/.test(fill) && !edited, fill);
+    await setField('hex-goto-input', '1G');
+    await clearStatus();
+    await click('btn-hex-goto');
+    check('go to: "1G" refused', /not a hex offset/.test(await waitStatus(/^Go to/, 'go to refused', 5000)));
+    await setField('nav2d-offset', '100');
+    const nav = await js(`document.getElementById('nav2d-offset').value`);
+    check('2D offset: "100" read in hex', /^0x0*100$/i.test(nav), nav);
+
+    // A .hex without its end record: opened, with a warning.
+    const rec = (b) => `:${Buffer.from([...b, -b.reduce((s, x) => s + x, 0) & 0xff]).toString('hex').toUpperCase()}\n`;
+    const data = Array.from({ length: 16 }, (_, r) => rec([16, 0, r * 16, 0, ...Array.from({ length: 16 }, (_, c) => r + c)])).join('');
+    fs.writeFileSync(D('fix-cut.hex'), data);
+    await queue(D('fix-cut.hex'));
+    await click('btn-file1');
+    const cut = await waitStatus(/end-of-file|^Error/, 'fix-cut.hex', 15000);
+    const warned = await js(`window.__T.dialogs.some((d) => /no end-of-file record/.test(d[1] || ''))`);
+    check('HEX cut short: opened with a warning', /no end-of-file record/.test(cut) && warned, cut.slice(0, 140));
+
+    // A 10x5 16-bit map raised by 2 %: 99 bytes differ from end to end.
+    const f1 = Buffer.alloc(4096);
+    const f2 = Buffer.alloc(4096);
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 10; c++) {
+        const v = 1000 + r * 37 + c * 21 + ((r * c) % 5);
+        f1.writeUInt16LE(v, 1000 + (r * 10 + c) * 2);
+        f2.writeUInt16LE(v + Math.floor(v / 50), 1000 + (r * 10 + c) * 2);
+      }
+    }
+    fs.writeFileSync(D('fix-f1.bin'), f1);
+    fs.writeFileSync(D('fix-f2.bin'), f2);
+    await openSingle('fix-f1.bin');
+    await queue(D('fix-f2.bin'));
+    await click('btn-file2');
+    await waitStatus(/^Compared |^Error/, 'compare fix-f1 / fix-f2');
+    await js(`document.getElementById('bit-mode').value = '8-bit'`);
+    const card = await js(`(() => { const c = [...document.querySelectorAll('#map-cards .map-card')].find((e) => /0x0003E8/i.test(e.textContent)); c?.click(); return c?.textContent.replace(/\\s+/g, ' ') ?? ''; })()`);
+    await sleep(300);
+    const format = await js(`document.getElementById('bit-mode').value`);
+    check('16-bit difference zone: whole, opened in 16-bit', /16U/.test(card) && /100 B/.test(card) && format === '16-bit LoHi', `${card} — ${format}`);
+    await click('btn-clear-file2');
+    await waitStatus(/^Loaded |^Error/, 'back to a single file');
   });
 
   // ------------------------------------------- 11. "What's new" windows

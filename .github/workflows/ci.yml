@@ -9,6 +9,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -57,3 +60,20 @@ jobs:
       - name: Tests
         working-directory: src-tauri
         run: cargo test --locked
+
+  # Known vulnerabilities in the crates of Cargo.lock (RustSec). Unmaintained
+  # or unsound crates are only listed. A separate job: a new advisory does not
+  # hide the result of the checks above.
+  dependencies:
+    name: Dependency check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Check Rust dependencies
+        working-directory: src-tauri
+        run: cargo audit

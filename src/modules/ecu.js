@@ -2,7 +2,7 @@
 
 import { message } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
-import { escapeHtml, fmtHex } from './utils.js';
+import { escapeHtml, familyKey, fmtHex, sameEcuType } from './utils.js';
 import { ensurePaneVisible, openSidePanel } from './layout.js';
 import { setCursorOffset } from './hex-view.js';
 
@@ -51,23 +51,6 @@ function normEcu(v) {
 }
 
 /**
- * Comparison key of an ECU type (same rule as family_key in ecu_id.rs):
- * "Bosch EDC17_C46" and "EDC17C46" both give "EDC.17.C.46".
- */
-function familyKey(v) {
-  const makers = new Set(['BOSCH', 'SIEMENS', 'CONTINENTAL', 'DELPHI', 'MARELLI', 'TEMIC', 'DENSO', 'VALEO', 'VISTEON']);
-  return (String(v || '').toUpperCase().match(/[A-Z]+|[0-9]+/g) || []).filter((p) => !makers.has(p)).join('.');
-}
-
-/** Same family, or one is a less precise reading of the other (same_family in ecu_id.rs). */
-function sameFamily(a, b) {
-  const x = a.split('.');
-  const y = b.split('.');
-  const n = Math.min(x.length, y.length);
-  return n > 0 && x.slice(0, n).every((p, k) => p === y[k]);
-}
-
-/**
  * Compares the identification of both files. A row is "different" only
  * if the value is found on both sides and doesn't match (a reference
  * missing on one side is no proof of a difference). The ECU type is
@@ -80,7 +63,7 @@ function compareEcu(f1, f2) {
     const v2 = f2[key] || null;
     const same =
       key === 'ecu_type'
-        ? sameFamily(f1.ecu_family || familyKey(v1), f2.ecu_family || familyKey(v2))
+        ? sameEcuType(v1, v2, f1.ecu_family ?? familyKey(v1), f2.ecu_family ?? familyKey(v2))
         : normEcu(v1) === normEcu(v2);
     const differs = !!v1 && !!v2 && !same;
     return { label, v1, v2, differs };

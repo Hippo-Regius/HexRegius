@@ -1,5 +1,5 @@
 // Map definitions: name, factor, offset, unit and decimals of a zone, saved per
-// file (same keys as the bookmarks: File 1 path, then content fingerprint).
+// file (see file-data.js).
 //
 // Real value = raw × factor + offset. Used by the map table, the 3D view and
 // the map cards. Definitions are keyed by the zone's start offset, so they
@@ -10,15 +10,12 @@
 
 import { state } from './state.js';
 import { evalProgram, fmtHex, setStatus } from './utils.js';
-import { fileStorageKeys } from './bookmarks.js';
+import { FILE_DATA, readFileData, writeFileData } from './file-data.js';
 import { renderMapCards } from './explorer.js';
 import { render3DMap } from './view3d.js';
 import { zoneAxes } from './map-table.js';
 import { a2lDefAt, a2lEntryAt } from './a2l.js';
 import { xdfDefAt, xdfEntryAt } from './xdf.js';
-
-const DEFS_PREFIX = 'hexregius.mapdefs.';
-const DEFS_MAX_FILES = 300;
 
 /**
  * Common Bosch scalings (EDC16 / EDC17 / MED17). Starting points only: the
@@ -46,7 +43,6 @@ export const PRESETS = [
 export const FLOAT_DISPLAY = Object.freeze({ name: '', factor: 1, add: 0, unit: '', decimals: 3 });
 
 let defs = {};
-let storageKeys = null;
 
 // ---------------------------------------------------------------------------
 // Storage
@@ -83,59 +79,24 @@ function sanitize(d) {
   return def;
 }
 
-export function loadMapDefsForFile(path, bytes) {
-  storageKeys = fileStorageKeys(DEFS_PREFIX, path, bytes);
+/** Definitions of the file just opened (openFileData); `size`: its length. */
+export function loadMapDefsForFile(size) {
   defs = {};
-  try {
-    for (const key of storageKeys) {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const saved = JSON.parse(raw)?.defs;
-      if (saved && typeof saved === 'object') {
-        for (const [off, d] of Object.entries(saved)) {
-          if (Number(off) >= 0 && Number(off) < bytes.length) defs[off] = sanitize(d);
-        }
-        break;
-      }
+  const saved = readFileData(FILE_DATA.mapDefs)?.defs;
+  if (saved && typeof saved === 'object') {
+    for (const [off, d] of Object.entries(saved)) {
+      if (Number(off) >= 0 && Number(off) < size) defs[off] = sanitize(d);
     }
-  } catch (err) {
-    console.warn('Map definitions could not be loaded:', err);
   }
   refreshDefineButton();
 }
 
 function saveDefs() {
-  if (!storageKeys) return;
   try {
-    const value = JSON.stringify({ updated: Date.now(), defs });
-    const empty = Object.keys(defs).length === 0;
-    for (const key of storageKeys) {
-      if (empty) localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
-    }
-    pruneOldDefs();
+    writeFileData(FILE_DATA.mapDefs, Object.keys(defs).length ? { defs } : null);
   } catch (err) {
     setStatus(`Map definitions could not be saved: ${err}`, 'error');
   }
-}
-
-/** Keeps at most DEFS_MAX_FILES files (the oldest are forgotten). */
-function pruneOldDefs() {
-  const entries = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (!key?.startsWith(DEFS_PREFIX)) continue;
-    let updated = 0;
-    try {
-      updated = JSON.parse(localStorage.getItem(key))?.updated || 0;
-    } catch {
-      /* unreadable entry: removed first */
-    }
-    entries.push({ key, updated });
-  }
-  if (entries.length <= DEFS_MAX_FILES * 2) return;
-  entries.sort((a, b) => a.updated - b.updated);
-  entries.slice(0, entries.length - DEFS_MAX_FILES * 2).forEach((e) => localStorage.removeItem(e.key));
 }
 
 // ---------------------------------------------------------------------------

@@ -20,6 +20,9 @@ pub struct Image {
     #[cfg_attr(not(test), allow(dead_code))]
     pub base: u64,
     pub bytes: Vec<u8>,
+    /// The last data is followed by an end record (Intel HEX type 01,
+    /// S7 / S8 / S9). False: the file may be cut short.
+    pub complete: bool,
 }
 
 pub fn has_text_image_extension(path: &str) -> bool {
@@ -70,6 +73,7 @@ pub fn parse(data: &[u8], max_span: u64) -> Result<Image, String> {
     let mut records: Vec<(u64, usize, usize)> = Vec::new();
     let mut payload: Vec<u8> = Vec::new();
     let mut upper: u64 = 0; // Intel HEX: extended linear / segment address
+    let mut complete = false;
     for (n, raw) in data.split(|&b| b == b'\n').enumerate() {
         let Some(line) = record_line(raw) else {
             continue;
@@ -81,6 +85,9 @@ pub fn parse(data: &[u8], max_span: u64) -> Result<Image, String> {
                 let start = payload.len();
                 payload.extend_from_slice(&rec.data);
                 records.push((addr, start, rec.data.len()));
+                complete = false;
+            } else if matches!(line[1], b'7' | b'8' | b'9') {
+                complete = true;
             }
         } else {
             let rec = parse_ihex_record(line).map_err(at)?;
@@ -89,9 +96,13 @@ pub fn parse(data: &[u8], max_span: u64) -> Result<Image, String> {
                     let start = payload.len();
                     payload.extend_from_slice(&rec.data);
                     records.push((upper + rec.offset as u64, start, rec.data.len()));
+                    complete = false;
                 }
                 // End of file: some files are several files put end to end.
-                0x01 => upper = 0,
+                0x01 => {
+                    upper = 0;
+                    complete = true;
+                }
                 0x02 | 0x04 => {
                     if rec.data.len() != 2 {
                         return Err(at("bad extended address record".to_string()));
@@ -134,7 +145,11 @@ pub fn parse(data: &[u8], max_span: u64) -> Result<Image, String> {
         let off = (addr - base) as usize;
         bytes[off..off + len].copy_from_slice(&payload[start..start + len]);
     }
-    Ok(Image { base, bytes })
+    Ok(Image {
+        base,
+        bytes,
+        complete,
+    })
 }
 
 fn hex_bytes(text: &[u8]) -> Result<Vec<u8>, String> {
@@ -321,6 +336,20 @@ mod tests {
         assert_eq!(parse(below.as_bytes(), 1 << 20).unwrap().base, 0x80_0000);
         // Comments only: no data.
         assert!(parse(b"; nothing\n\x1A", 1 << 20).is_err());
+    }
+
+    #[test]
+    fn a_missing_end_record_is_noticed() {
+        let data = ihex_line(0x00, 0, &[1, 2]);
+        let end = ihex_line(0x01, 0, &[]);
+        let complete = |text: String| parse(text.as_bytes(), 1 << 20).unwrap().complete;
+        assert!(complete(format!("{data}\n{end}\n\x1A")));
+        assert!(!complete(format!("{data}\n")));
+        // Two files end to end, the second one cut.
+        assert!(!complete(format!("{data}\n{end}\n{data}\n")));
+        let s = srec_line(b'1', 0, &[1, 2]);
+        assert!(complete(format!("{s}\n{}", srec_line(b'9', 0, &[]))));
+        assert!(!complete(s));
     }
 
     #[test]
