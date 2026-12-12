@@ -1,6 +1,6 @@
 [package]
 name = "hexregius"
-version = "1.0.0"
+version = "1.0.1"
 description = "Binary comparator and hex editor for ECU dumps"
 authors = ["Hippo-Regius"]
 license = "GPL-3.0-only"

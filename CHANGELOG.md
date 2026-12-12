@@ -5,6 +5,20 @@ the "What's new" of its GitHub release and is shown in the app when an update
 is found and once it is installed. Write it before tagging: the release
 workflow fails when the version has no section here.
 
+## 1.0.1
+
+Bug fixes:
+
+- **Changed zones of 16-bit values**: when the first or last byte of a changed zone was identical in both files, the zone was read as 8-bit and an edit in the table changed single bytes instead of 16-bit values. The zone is now read whole, and its percentages are those of its 16-bit values.
+- **ECU mismatch**: no more false alert between two dumps when only one gives the ECU model ("Continental" and "Continental SID310").
+- **Another dump under the same file name**: bookmarks, map definitions, A2L and XDF of the previous file are no longer used without asking.
+- **Fill and Go to**: an offset with a wrong character (`10O0` with the letter O) is refused instead of being cut, which could fill the wrong place.
+- **2D offset field**: digits are read in the base chosen in the hex editor (hexadecimal by default), as in Go to.
+- **XDF import**: a file whose equations link many constants together no longer freezes the import.
+- **Intel HEX / S-record**: a file without its end record, so possibly cut short, is opened with a warning.
+- **Re-analysis**: its result is ignored when another file was opened in the meantime.
+- **Comparison report and CSV export**: an existing file is never left half written and its first version is kept as `.bak`; the report gives the same ECU type as the app.
+
 ## 1.0.0
 
 - **TunerPro XDF import**: open the XDF of a BIN to get the names, scalings, units and axes of its maps, curves, values and flags, grouped by category. XDF maps are shown read only. An import report tells whether the XDF fits the BIN and lists what is not supported (functions, patches, checksums). An import never changes the BIN.
