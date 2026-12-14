@@ -33,8 +33,9 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 
 **Single-file analysis**
 - Detection of maps with a header (Bosch Kennfeld format, 16-bit LoHi or HiLo, signed or unsigned)
+- 8-bit Bosch Motronic ECUs (checked on M1.5, M3.8 and M4.4): every map read through the address table of the program, with its exact position and size, and its axes when they come with the map
 - Search for maps without a header, ranked as *detected* or *potential* depending on how regular the surface is
-- ECU identification: ECU type, hardware and software references (Bosch EDC17 / MED17 / MD1 / MG1, VAG, PSA, Renault), with the offset of each value so you can check it in the editor
+- ECU identification: ECU type, hardware and software references (Bosch EDC17 / MED17 / MD1 / MG1 and 8-bit Motronic, VAG, PSA, Renault), with the offset of each value so you can check it in the editor
 
 **Comparing two files**
 - List of modified zones, with the number of differing bytes and the similarity rate

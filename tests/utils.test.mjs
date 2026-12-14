@@ -9,6 +9,7 @@ import {
   changelogSections,
   compareVersions,
   decimalBytes,
+  deltaAxis,
   evalProgram,
   familyKey,
   isHexRun,
@@ -211,4 +212,12 @@ test('CHANGELOG.md has notes for the version of package.json', async () => {
   const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const s = changelogSections(md).find((x) => x.version === version);
   assert.ok(s && s.text, `no "## ${version}" section with notes in CHANGELOG.md`);
+});
+
+test('axis of an 8-bit ECU: steps that end at 256', () => {
+  const rpm = deltaAxis(Uint8Array.from([7, 13, 12, 13, 12, 13, 12, 13, 12, 13, 12, 106])).map((v) => v * 40);
+  assert.deepEqual(rpm, [720, 1000, 1520, 2000, 2520, 3000, 3520, 4000, 4520, 5000, 5520, 6000]);
+  assert.deepEqual(deltaAxis([100, 156]), [0, 100], 'the whole range');
+  assert.equal(deltaAxis([200, 100]), null, 'more than 256: not an axis');
+  assert.equal(deltaAxis([]), null);
 });

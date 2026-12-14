@@ -20,7 +20,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { state } from './state.js';
-import { currentFormat, escapeHtml, fmtHex, isTextInput, parseFormat, pctChange, setStatus, toSigned } from './utils.js';
+import { currentFormat, deltaAxis, escapeHtml, fmtHex, isTextInput, parseFormat, pctChange, setStatus, toSigned } from './utils.js';
 import { a2lEntryAt } from './a2l.js';
 import { xdfEntryAt } from './xdf.js';
 import { renderHexViewport, selRange, setCursorOffset, setRectSelection } from './hex-view.js';
@@ -162,7 +162,12 @@ function cellValue(g, v) {
 
 /** Axis breakpoints from the map header, or null. */
 function readAxis(g, axisOff, count) {
-  if (axisOff == null || g.step !== 2) return null;
+  if (axisOff == null || g.step > 2) return null;
+  // Map of bytes: its axes are steps.
+  if (g.step === 1) {
+    const steps = state.activeBytes.subarray(axisOff, axisOff + count);
+    return steps.length === count ? deltaAxis(steps) : null;
+  }
   const endian = g.map?.big_endian ? 'HiLo' : 'LoHi';
   const raw = [];
   for (let k = 0; k < count; k++) {

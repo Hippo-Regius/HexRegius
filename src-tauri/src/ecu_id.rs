@@ -3,6 +3,9 @@
 //! Heuristics based on the ASCII strings found in flash files:
 //! - Bosch EDC17/MED17/MD1/MG1: ident string `34/1/EDC17_C46/5/P643//C643X5LA///`,
 //!   software number `1037xxxxxx`, hardware number `0281xxxxxx` / `0261xxxxxx`.
+//! - Bosch Motronic, 8-bit (M1.5, M3.8, M4.4): the references are glued
+//!   (`02612048061037359157`), or written backwards (`86300216206146537621` =
+//!   0261200368 1267356416).
 //! - VAG: block `03L907309R ... 03L906018GN  9970  R4 2,0L EDC   CLCA`
 //!   (907 = hardware, 906 = software + version, engine description, engine code).
 //! - PSA: references `96xxxxxx80` / `98xxxxxx80`, calibration `CB PSA_...`.
@@ -136,6 +139,21 @@ static BOSCH_SW: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?-u)(?:^|[^0-9])(10(?:37|39)[0-9]{6}|10SW[0-9]{6})"));
 static BOSCH_HW: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?-u)(?:^|[^0-9])(02(?:81|61)[0-9]{6})(?:[^0-9]|$)"));
+// 8-bit Motronic: hardware and software numbers glued ("02612044491037357519").
+static BOSCH_GLUED: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?-u)(02(?:81|61)[0-9]{6})((?:1037|1267|2227|2537)[0-9]{6})"));
+// The same written backwards: 0261200368 1267356416 is "8630021620" "6146537621".
+static BOSCH_REVERSED: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?-u)(?:^|[^0-9])([0-9]{6}1620)([0-9]{6}(?:7621|7301|7222|7352))(?:[^0-9]|[0-9]{8}[A-Z]{2}|$)",
+    )
+});
+// GM part number, backwards too: 90351650 GG is "05615309GG".
+static GM_REVERSED: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?-u)([0-9]{6}09)([A-Z]{2})(?:[^A-Z]|$)"));
+// Model in clear in the program: "0000000M1.5 ".
+static MOTRONIC: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?-u)0000(M[1-5]\.[0-9](?:\.[0-9])?)(?:[^0-9A-Za-z.]|$)"));
 // VAG software reference (906 = engine, 927 = gearbox) followed by the
 // 4-character version, then optionally the engine description and engine code.
 static VAG_SW_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
@@ -220,6 +238,10 @@ fn ranked(values: Vec<(String, usize)>) -> Vec<(String, usize, usize)> {
         stats.into_iter().map(|(v, (n, off))| (v, n, off)).collect();
     out.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
     out
+}
+
+fn reversed(bytes: &[u8]) -> String {
+    text(bytes).chars().rev().collect()
 }
 
 fn captures_at(regex: &Regex, buf: &[u8], group: usize) -> Vec<(String, usize)> {
@@ -327,6 +349,10 @@ pub fn identify_ecu(buf: &[u8]) -> EcuInfo {
         let name = format!("Valeo {}", text(m.as_bytes()));
         info.ecu_type = Some(name.clone());
         push(&mut info, "type", "ECU", name, m.start());
+    } else if let Some(m) = MOTRONIC.captures(buf).and_then(|c| c.get(1)) {
+        let name = format!("Bosch {}", text(m.as_bytes()));
+        info.ecu_type = Some(name.clone());
+        push(&mut info, "type", "ECU", name, m.start());
     }
     info.ecu_family = info.ecu_type.as_deref().map(family_key);
 
@@ -343,6 +369,34 @@ pub fn identify_ecu(buf: &[u8]) -> EcuInfo {
             push(&mut info, "sw", "Bosch SW", sw.clone(), *off);
         } else {
             push(&mut info, "sw", "Other SW no.", sw.clone(), *off);
+        }
+    }
+
+    // 8-bit Motronic: both numbers glued, or written backwards.
+    if info.hw.is_none() && info.sw.is_none() {
+        let glued = BOSCH_GLUED.captures(buf).map(|c| (c, false));
+        let found = glued.or_else(|| BOSCH_REVERSED.captures(buf).map(|c| (c, true)));
+        if let Some((c, backwards)) = found {
+            let (hw, sw) = (c.get(1).unwrap(), c.get(2).unwrap());
+            let read = |b: &[u8]| if backwards { reversed(b) } else { text(b) };
+            let (hw_no, sw_no) = (read(hw.as_bytes()), read(sw.as_bytes()));
+            info.hw = Some(hw_no.clone());
+            info.sw = Some(sw_no.clone());
+            push(&mut info, "hw", "Bosch HW", hw_no, hw.start());
+            push(&mut info, "sw", "Bosch SW", sw_no, sw.start());
+            if info.ecu_type.is_none() {
+                info.ecu_type = Some("Bosch".to_string());
+                info.ecu_family = Some(family_key("Bosch"));
+            }
+            if backwards && let Some(c) = GM_REVERSED.captures(buf) {
+                let (no, letters) = (c.get(1).unwrap(), c.get(2).unwrap());
+                let part = format!(
+                    "{} {}",
+                    reversed(no.as_bytes()),
+                    reversed(letters.as_bytes())
+                );
+                push(&mut info, "info", "GM part", part, no.start());
+            }
         }
     }
 
@@ -1106,5 +1160,38 @@ mod tests {
                 f.kind, f.label, f.value, f.offset
             );
         }
+    }
+
+    fn value(info: &EcuInfo, label: &str) -> Option<String> {
+        let f = info.fields.iter().find(|f| f.label == label)?;
+        Some(f.value.clone())
+    }
+
+    #[test]
+    fn motronic_m15_references_are_written_backwards() {
+        let mut buf = vec![0u8; 0x8000];
+        place(&mut buf, 0x1F1B, "8630021620614653762105615309GG171.23");
+        place(&mut buf, 0x5187, "\"0000000M1.5 ");
+        let a = identify_ecu(&buf);
+        assert_eq!(a.ecu_type.as_deref(), Some("Bosch M1.5"));
+        assert_eq!(a.hw.as_deref(), Some("0261200368"));
+        assert_eq!(a.sw.as_deref(), Some("1267356416"));
+        assert_eq!(value(&a, "GM part").as_deref(), Some("90351650 GG"));
+
+        place(&mut buf, 0x1F1B, "6730021620842653762184615309EG951.29");
+        let b = identify_ecu(&buf);
+        assert_eq!(b.hw.as_deref(), Some("0261200376"));
+        assert_eq!(value(&b, "GM part").as_deref(), Some("90351648 GE"));
+        assert_eq!(ecu_mismatches(&a, &b).len(), 2, "HW and SW differ");
+    }
+
+    #[test]
+    fn motronic_references_glued_together() {
+        let mut buf = vec![0xFFu8; 0x1000];
+        place(&mut buf, 0x7BA, "026120444910373575199155757   ");
+        let info = identify_ecu(&buf);
+        assert_eq!(info.hw.as_deref(), Some("0261204449"));
+        assert_eq!(info.sw.as_deref(), Some("1037357519"));
+        assert_eq!(info.ecu_type.as_deref(), Some("Bosch"), "model not written");
     }
 }

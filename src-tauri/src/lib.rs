@@ -3,6 +3,7 @@ mod ecu_id;
 mod engine;
 mod hexfile;
 mod maps;
+mod maps8;
 mod patch;
 mod xdf;
 

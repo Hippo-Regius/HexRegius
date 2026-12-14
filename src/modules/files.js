@@ -395,7 +395,7 @@ async function runAnalysis(options = {}) {
     addRecentFile(state.file1Path, state.file2Path);
     if (summary.warnings?.length) {
       setStatus(`⚠ ${summary.warnings.join(' ')}`, 'error');
-      message(summary.warnings.join('\n\n'), { title: 'File may be incomplete', kind: 'warning' }).catch((err) =>
+      message(summary.warnings.join('\n\n'), { title: 'Check these files', kind: 'warning' }).catch((err) =>
         console.error('Warning dialog failed:', err)
       );
     }

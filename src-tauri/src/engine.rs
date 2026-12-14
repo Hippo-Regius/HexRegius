@@ -1,6 +1,7 @@
-use crate::ecu_id::{EcuInfo, identify_ecu, refine_with_file_name};
+use crate::ecu_id::{EcuInfo, ecu_mismatches, identify_ecu, refine_with_file_name};
 use crate::hexfile;
 use crate::maps::{detect_single_file_maps, grid_quality};
+use crate::maps8;
 use serde::Serialize;
 use std::fs;
 use std::io::Write;
@@ -98,7 +99,8 @@ pub struct DiffBlock {
     pub confidence: &'static str,
     /// Surface smoothness (0-100); used to rank detected / potential.
     pub map_score: f64,
-    /// Method that found the map: "header" (dimensions + axes), "blind"
+    /// Method that found the map: "header" (dimensions + axes), "table"
+    /// (bare values found through the ECU's address table), "blind"
     /// (guessed shape), "diff" (difference block) or "none".
     pub method: &'static str,
     /// 16-bit values in HiLo (big endian) rather than LoHi.
@@ -108,14 +110,35 @@ pub struct DiffBlock {
     /// Values read as signed 16-bit (i16) rather than unsigned.
     pub signed: bool,
     /// Maps with a header: offset of the axis giving the column breakpoints
-    /// (`suggested_cols` 16-bit values, same byte order as the map).
+    /// (`suggested_cols` 16-bit values, same byte order as the map; for a map
+    /// of bytes, `suggested_cols` steps of one byte, see maps8.rs).
     pub col_axis: Option<usize>,
     /// Maps with a header: offset of the axis giving the row breakpoints
-    /// (`suggested_rows` 16-bit values).
+    /// (`suggested_rows` values, as for `col_axis`).
     pub row_axis: Option<usize>,
     /// Compare mode, maps with a header: bytes changed in the header and the
     /// axes (breakpoints). Counted in `changed_bytes` too.
     pub axes_changed: usize,
+}
+
+impl DiffBlock {
+    /// Bytes per value of a map: same rule as mapValueBytes in utils.js.
+    fn value_bytes(&self) -> usize {
+        if self.length == self.suggested_cols * self.suggested_rows {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Start of the map with its header and axes, which come right before the
+    /// values.
+    fn head(&self) -> usize {
+        match (self.col_axis, self.row_axis) {
+            (Some(c), Some(r)) => c.min(r).saturating_sub(2 * self.value_bytes()),
+            _ => self.offset,
+        }
+    }
 }
 
 /// Change from `a` to `b` in % of |a| (sign kept: -100 -> -50 is +50 %,
@@ -270,7 +293,7 @@ impl LoadedFiles {
             &self.file1_path,
             self.file2_path.as_deref().unwrap_or(""),
         );
-        summary.warnings = self.warnings.clone();
+        summary.warnings.splice(0..0, self.warnings.iter().cloned());
         summary
     }
 }
@@ -679,6 +702,24 @@ struct BlockGrid {
     smooth: bool,
 }
 
+impl BlockGrid {
+    /// A block that is not a map: a layout for the display only.
+    fn no_map(start: usize, end: usize) -> Self {
+        let (cols, rows, _) = guess_grid_dimensions(end - start);
+        Self {
+            start,
+            end,
+            cols,
+            rows,
+            is_map: false,
+            wide: false,
+            score: 0.0,
+            big_endian: false,
+            smooth: false,
+        }
+    }
+}
+
 /// Grid of the difference block [`start`, `end`). A block starts and ends at
 /// a byte that differs: when the high byte of the last 16-bit value did not
 /// change (or of the first one, in HiLo), it misses one byte. Read as it is,
@@ -713,20 +754,7 @@ fn block_grid(f2: &[u8], start: usize, end: usize, max_len: usize) -> BlockGrid 
         (Some(w), _) if w.smooth => w,
         (_, Some(b)) if b.smooth => b,
         (Some(w), _) if w.is_map => w,
-        _ => {
-            let (cols, rows, _) = guess_grid_dimensions(end - start);
-            BlockGrid {
-                start,
-                end,
-                cols,
-                rows,
-                is_map: false,
-                wide: false,
-                score: 0.0,
-                big_endian: false,
-                smooth: false,
-            }
-        }
+        _ => BlockGrid::no_map(start, end),
     }
 }
 
@@ -769,6 +797,10 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
 
     let max_len = f1.len().max(f2.len());
     let min_len = f1.len().min(f2.len());
+    // 8-bit ECU with an address table: its maps are all known, with their exact
+    // size. A difference block is then never taken for a map of its own.
+    let items = maps8::item_offsets(f1);
+    let known_maps = !items.is_empty();
 
     let mut total_diff_bytes = 0usize;
     let mut total_blocks = 0usize;
@@ -818,7 +850,11 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
             total_blocks += 1;
             i = end;
             // Blocks are at least 3 bytes apart: widened ones never overlap.
-            let grid = block_grid(f2, start, end, max_len);
+            let grid = if known_maps {
+                BlockGrid::no_map(start, end)
+            } else {
+                block_grid(f2, start, end, max_len)
+            };
             let (start, end, is_map) = (grid.start, grid.end, grid.is_map);
             // Past MAX_DIFF_BLOCKS, only map-sized blocks are still built
             // (modified_maps may suggest them); the others are only counted.
@@ -928,6 +964,20 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
         .collect();
     let map_candidates = modified_maps(f1, f2, &map_blocks);
 
+    let (file1_ecu, file2_ecu) = (identify_ecu(f1), identify_ecu(f2));
+    let mut warnings = Vec::new();
+    // Different references already raise the ECU mismatch alert.
+    if known_maps
+        && maps8::layouts_differ(&items, &maps8::item_offsets(f2))
+        && ecu_mismatches(&file1_ecu, &file2_ecu).is_empty()
+    {
+        warnings.push(
+            "The maps of these two files are not at the same addresses (other software version): \
+             the differences between them mean nothing."
+                .to_string(),
+        );
+    }
+
     CompareSummary {
         single_file_mode: false,
         file1_size: f1.len(),
@@ -938,9 +988,9 @@ pub fn analyze_buffers(f1: &[u8], f2: &[u8], single_file_mode: bool) -> CompareS
         total_blocks,
         map_candidates,
         minimap_bins,
-        file1_ecu: identify_ecu(f1),
-        file2_ecu: Some(identify_ecu(f2)),
-        warnings: Vec::new(),
+        file1_ecu,
+        file2_ecu: Some(file2_ecu),
+        warnings,
     }
 }
 
@@ -965,28 +1015,26 @@ fn modified_maps(f1: &[u8], f2: &[u8], map_blocks: &[&DiffBlock]) -> Vec<DiffBlo
     let mut out: Vec<DiffBlock> = Vec::new();
     for mut m in maps {
         let end = (m.offset + m.length).min(max_len);
-        // Maps with a header: the dimensions and both axes come right before
-        // the values. A changed breakpoint changes the map even when no
-        // value does.
-        let head = match (m.col_axis, m.row_axis) {
-            (Some(c), Some(r)) => c.min(r).saturating_sub(4),
-            _ => m.offset,
-        };
+        // A changed breakpoint changes the map even when no value does.
         let values_changed = changed_in(m.offset, end);
-        let axes_changed = changed_in(head, m.offset);
+        let axes_changed = changed_in(m.head(), m.offset);
         if values_changed + axes_changed == 0 {
             continue;
         }
-        // Changes between the 16-bit values of File 1 and File 2 (max and
+        // Changes between the values (16-bit, or bytes) of File 1 and File 2 (max and
         // average in %, values raised / lowered), read signed when the map is
         // (see pct_change).
+        let width = m.value_bytes();
         let read = |buf: &[u8], k: usize| {
+            if width == 1 {
+                return f64::from(buf[k]);
+            }
             let v = read_u16_at(buf, k, m.big_endian);
             if m.signed { v as i16 as f64 } else { v as f64 }
         };
         let stats = change_stats(
-            (m.offset..end.min(min_len).saturating_sub(1))
-                .step_by(2)
+            (m.offset..end.min(min_len).saturating_sub(width - 1))
+                .step_by(width)
                 .map(|k| (read(f1, k), read(f2, k))),
         );
         m.max_diff_pct = stats.max_pct;
@@ -1001,7 +1049,7 @@ fn modified_maps(f1: &[u8], f2: &[u8], map_blocks: &[&DiffBlock]) -> Vec<DiffBlo
 
     let inside_modified = |b: &DiffBlock, maps: &[DiffBlock]| {
         maps.iter()
-            .any(|m| b.offset < m.offset + m.length && b.offset + b.length > m.offset)
+            .any(|m| b.offset < m.offset + m.length && b.offset + b.length > m.head())
     };
     let extra: Vec<DiffBlock> = map_blocks
         .iter()

@@ -27,6 +27,23 @@ export function mapValueBytes(m) {
   return m.length === cells ? 1 : 2;
 }
 
+/**
+ * Breakpoints of an axis of an 8-bit ECU (Bosch Motronic, see maps8.rs),
+ * stored as steps that add up to 256 at the end of the range: the last point is
+ * 256 - last step, the one before it 256 - the last two steps, and so on.
+ * null when the steps do not fit (edited bytes).
+ */
+export function deltaAxis(steps) {
+  let v = 256;
+  for (const s of steps) v -= s;
+  if (!steps.length || v < 0) return null;
+  return Array.from(steps, (s) => {
+    const point = v;
+    v += s;
+    return point;
+  });
+}
+
 function normalizeMap(m) {
   return {
     ...m,

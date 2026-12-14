@@ -34,6 +34,7 @@ export const PRESETS = [
   { id: 'temp', label: 'Temperature — °C (0.1 K)', factor: 0.1, add: -273.1, unit: '°C', decimals: 1 },
   { id: 'pct', label: 'Percentage — % (×0.01)', factor: 0.01, add: 0, unit: '%', decimals: 2 },
   { id: 'rpm', label: 'Engine speed — rpm (×1)', factor: 1, add: 0, unit: 'rpm', decimals: 0 },
+  { id: 'rpm40', label: 'Engine speed — rpm (×40, 8-bit Motronic)', factor: 40, add: 0, unit: 'rpm', decimals: 0 },
 ];
 
 /**

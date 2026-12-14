@@ -189,6 +189,7 @@ syncMapKindButtons();
 
 const METHOD_LABEL = {
   header: 'Found by its header (dimensions + axes): exact size and position',
+  table: 'Found through the address table of the ECU: exact position and size, shape from the axis lengths',
   blind: 'Shape guessed from the data (no header found)',
   diff: 'Difference block with a map-like size',
 };

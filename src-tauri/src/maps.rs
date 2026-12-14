@@ -9,10 +9,13 @@
 //!    enough distinct values). Guessed shape: "potential",
 //!    or "detected" if the gradient is excellent.
 //!
+//! Dumps of 8-bit ECUs are recognized first and searched by `maps8.rs`.
+//!
 //! Plain "smoothness" (mean gap between neighbours) is not enough: an almost
 //! constant zone with a few spikes has a low mean gap and used to pass for a map.
 
 use crate::engine::{DiffBlock, MINIMAP_BINS, format_hex_preview, read_u16_at};
+use crate::maps8;
 
 /// Maximum number of maps returned.
 const MAX_MAPS: usize = 3000;
@@ -158,7 +161,7 @@ impl Quality {
         self.smooth >= BLIND_DETECTED_SMOOTH && self.smooth_robust >= 0.85 && self.trend >= 0.9
     }
     /// Loose criteria (map with a header: the structure is already confirmed).
-    fn is_header_map(&self) -> bool {
+    pub(crate) fn is_header_map(&self) -> bool {
         self.span >= 3 && self.smooth >= 0.6 && self.big_jumps <= 0.15 && self.flat <= 0.9
     }
     pub(crate) fn score(&self) -> f64 {
@@ -203,10 +206,10 @@ fn is_axis(buf: &[u8], off: usize, count: usize, be: bool) -> bool {
 // Step 1: maps with a header
 // ---------------------------------------------------------------------------
 
-struct Found {
-    start: usize, // start of the header (reserved zone)
-    end: usize,   // end of the values
-    map: DiffBlock,
+pub(crate) struct Found {
+    pub start: usize, // start of the header (reserved zone)
+    pub end: usize,   // end of the values
+    pub map: DiffBlock,
 }
 
 fn header_map_at(buf: &[u8], off: usize) -> Option<Found> {
@@ -314,7 +317,7 @@ fn scan_header_maps(buf: &[u8]) -> Vec<Found> {
 
 /// Fast pre-filter: smoothness >= `min`, with an early exit as soon as the sum
 /// of gaps exceeds the limit (most zones are rejected here).
-fn quick_smooth(
+pub(crate) fn quick_smooth(
     region: &[u16],
     cols: usize,
     rows: usize,
@@ -504,17 +507,49 @@ fn scan_blind_maps(buf: &[u8], reserved: &[(usize, usize)], budget: usize) -> Ve
 // Entry point
 // ---------------------------------------------------------------------------
 
+/// 16-bit maps with a header from which a dump is a 16-bit ECU for sure: it is
+/// not searched for 8-bit maps.
+const SURE_16BIT: usize = 8;
+
+/// Maps of a dump: 8-bit ECUs first recognized by their structure (maps8.rs),
+/// then the 16-bit search.
+fn find_maps(buf: &[u8]) -> Vec<Found> {
+    let mut found = scan_header_maps(buf);
+    let zones = |found: &[Found]| -> Vec<(usize, usize)> {
+        let mut z: Vec<(usize, usize)> = found.iter().map(|f| (f.start, f.end)).collect();
+        z.sort_unstable();
+        z
+    };
+    if found.len() < SURE_16BIT {
+        // The address table gives every map: nothing is left to guess.
+        let exact = maps8::table_maps(buf);
+        if !exact.is_empty() {
+            return exact;
+        }
+        let headers8 = maps8::scan_header8(buf);
+        if !headers8.is_empty() {
+            let blind = maps8::scan_blind8(buf, &zones(&headers8));
+            return headers8.into_iter().chain(blind).collect();
+        }
+        // Before the 16-bit search: the bytes of an 8-bit map read two by two
+        // look like a smooth 16-bit map too, the opposite is not true.
+        if found.is_empty() {
+            found.extend(maps8::scan_blind8(buf, &[]));
+        }
+    }
+    let budget = MAX_MAPS.saturating_sub(found.len());
+    let blind = scan_blind_maps(buf, &zones(&found), budget);
+    found.extend(blind);
+    found
+}
+
 /// Maps of a dump + minimap (map zones marked).
 pub(crate) fn detect_single_file_maps(buf: &[u8]) -> (Vec<DiffBlock>, Vec<u8>) {
     let mut minimap = vec![0u8; MINIMAP_BINS];
     if buf.len() < 64 {
         return (Vec::new(), minimap);
     }
-    let headers = scan_header_maps(buf);
-    let reserved: Vec<(usize, usize)> = headers.iter().map(|f| (f.start, f.end)).collect();
-    let blind = scan_blind_maps(buf, &reserved, MAX_MAPS.saturating_sub(headers.len()));
-
-    let mut found: Vec<Found> = headers.into_iter().chain(blind).collect();
+    let mut found = find_maps(buf);
     found.sort_by_key(|f| f.map.offset);
 
     let bins = |o: usize| ((o as u128 * MINIMAP_BINS as u128) / buf.len() as u128) as usize;
