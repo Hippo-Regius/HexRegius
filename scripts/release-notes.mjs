@@ -1,5 +1,5 @@
 // Body of the GitHub release of a version: its section of CHANGELOG.md as
-// "What's new", then the install instructions. tauri-action also writes it
+// "What's new", then the install instructions and the official source. tauri-action also writes it
 // into latest.json ("notes"), which the app shows when it finds the update
 // (updater.js). Used by .github/workflows/release.yml.
 //
@@ -30,4 +30,8 @@ ${section.text}
 Download **HexRegius_*_x64-setup.exe** below and run it.
 
 On first launch, Windows may show "Windows protected your PC": click **More info**, then **Run anyway**.
+
+### Official source
+
+HexRegius is published only on https://github.com/Hippo-Regius/HexRegius. Copies of the **.exe** on other websites are not checked by this project and may be outdated or modified. The SHA-256 of each file is shown next to its name below.
 `);

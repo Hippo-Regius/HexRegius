@@ -103,6 +103,13 @@
           <h2 class="welcome-title"><span class="welcome-logo" role="img" aria-label="HexRegius"></span></h2>
           <p class="welcome-sub">ECU binary suite — hex editor, map finder, 2D / 3D viewer, ECU identification.</p>
 
+          <!-- Copies of the app are offered elsewhere without the source:
+               above the cards, so that it is seen without scrolling -->
+          <p class="source-warning">
+            <i data-lucide="triangle-alert"></i>
+            <span>Only official source: <a href="#" data-repo>github.com/Hippo-Regius/HexRegius</a>. Copies from other sites may be outdated or modified.</span>
+          </p>
+
           <!-- Files still loaded (back home with the logo): return to them -->
           <button type="button" class="welcome-resume hidden" id="btn-welcome-resume">
             <span class="welcome-card-icon f1"><i data-lucide="arrow-left"></i></span>
@@ -775,7 +782,10 @@
         <p>Hex editor, map finder and ORI / MOD comparison for ECU files.</p>
         <p class="about-author">Author: <strong>Adem Saidani</strong></p>
         <p class="about-note">HexRegius never recalculates checksums: your flashing tool does it.</p>
-        <p class="about-repo">Source code: <a href="#" id="about-repo-link">github.com/Hippo-Regius/HexRegius</a></p>
+        <p class="source-warning">
+          <i data-lucide="triangle-alert"></i>
+          <span>Only official source, downloads and source code: <a href="#" data-repo>github.com/Hippo-Regius/HexRegius</a>. Copies from other sites are not checked by the author and may be outdated or modified.</span>
+        </p>
         <p class="about-copy">© 2026 AAE PERFORMANCE. Released under the GNU GPL v3.</p>
         <p class="about-update" id="about-update" aria-live="polite"></p>
         <div class="about-actions">

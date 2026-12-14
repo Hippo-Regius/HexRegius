@@ -496,7 +496,7 @@ async fn cmd_import_xdf(
     .await
 }
 
-/// Address of the source repository, shown in the About dialog.
+/// Address of the official repository, shown on the home screen and in About.
 const REPO_URL: &str = "https://github.com/Hippo-Regius/HexRegius";
 
 /// Opens the source repository in the default browser. The URL is fixed

@@ -10,6 +10,11 @@
   Open a dump, find the maps, compare against the original and edit in place.
 </p>
 
+> [!WARNING]
+> **The only official source of HexRegius is this repository: https://github.com/Hippo-Regius/HexRegius**
+>
+> Other websites offer the HexRegius `.exe` without a link to its source code. Those copies are not published or checked by this project: they may be outdated or modified. Download HexRegius only from the [official Releases](https://github.com/Hippo-Regius/HexRegius/releases), and see [how to check a file you already have](#check-your-download).
+
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="Overview of an ORI / Stage 1 comparison" width="900"><br>
   <sub>Overview of an ORI / Stage 1 comparison: ECU, what changed, where, and the changed maps</sub>
@@ -96,9 +101,19 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 
 ## Installation
 
-Download the Windows installer of the latest version from the [Releases](../../releases) tab, then run it.
+Download the Windows installer of the latest version from the [official Releases](https://github.com/Hippo-Regius/HexRegius/releases), then run it.
 
 From version 0.9.0 on, HexRegius updates itself: when a new version is out, a link shows up at the bottom of the home screen, and **About → Check for updates** looks for one on demand. Each update is checked against the project's signing key before it is installed. Versions 0.8.1 and older have to install 0.9.0 by hand once.
+
+### Check your download
+
+The Releases page shows the SHA-256 of each installer next to its name. Compute the one of your file in PowerShell and compare them:
+
+```powershell
+Get-FileHash .\HexRegius_X.Y.Z_x64-setup.exe -Algorithm SHA256
+```
+
+If they differ, the file is not the one published here for that version: don't run it.
 
 ## Getting started
 
@@ -154,6 +169,8 @@ and `npm test` from the project root.
 
 ## License
 
-HexRegius is free software, released under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only).
+HexRegius is free software, released under the [GNU General Public License v3.0](LICENSE) (GPL-3.0-only). Versions up to 0.9.0 were released under the MIT License.
+
+You may share copies of HexRegius, modified or not, under the terms of the GPL: keep the copyright and license notices, and give the people who receive the program access to its complete source code. Putting the `.exe` online without its source code or a way to get it does not respect the license. A modified version must say that it was modified. To report a site that does not respect this, open an [issue](https://github.com/Hippo-Regius/HexRegius/issues).
 
 HexRegius is provided as is, without warranty. Flashing a modified file to an ECU is done at your own risk: always keep a copy of the original read.

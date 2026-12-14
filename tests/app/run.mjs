@@ -103,6 +103,8 @@ const HOOK = `(() => {
     let args = null;
     try { args = typeof init?.body === 'string' ? JSON.parse(init.body) : null; } catch {}
     if (cmd === 'plugin:dialog|open' || cmd === 'plugin:dialog|save') { const p = T.queue.shift() ?? null; T.dialogs.push([cmd, p, args?.options?.defaultPath ?? null]); return reply(p); }
+    // The official repository: recorded, the browser is not opened.
+    if (cmd === 'cmd_open_repo') { T.repo = (T.repo || 0) + 1; return reply(null); }
     // Section 11: the update "found" by the updater, set by the test.
     if (cmd === 'plugin:updater|check' && 'fakeUpdate' in T) return reply(T.fakeUpdate);
     if (cmd === 'plugin:dialog|ask' || cmd === 'plugin:dialog|confirm') { T.dialogs.push([cmd, args?.message]); return reply(true); }
@@ -784,6 +786,20 @@ async function main() {
       if (fake !== undefined) await js(`window.__T.fakeUpdate = ${JSON.stringify(fake)}`);
     };
     check('no "What\'s new" window on a first start', !(await shown()));
+
+    // Official source: said on the home screen and in About, with its link.
+    const warnings = await js(`(() => {
+      window.__T.repo = 0;
+      return ['#welcome', '#about-overlay'].map((box) => {
+        const link = document.querySelector(box + ' .source-warning [data-repo]');
+        link?.click();
+        return { text: link?.textContent ?? '', icon: !!document.querySelector(box + ' .source-warning svg') };
+      });
+    })()`);
+    await sleep(300);
+    const opened = await js(`window.__T.repo`);
+    check('official source: shown on the home screen and in About, links to the repository',
+      warnings.every((w) => w.text === 'github.com/Hippo-Regius/HexRegius' && w.icon) && opened === 2, `${JSON.stringify(warnings)} — ${opened} opened`);
 
     await reload(`localStorage.setItem('hexregius.lastVersion', '0.9.0')`);
     const up = await until(`!document.getElementById('update-overlay').classList.contains('hidden')`, 'updated window', 5000).catch(() => false);

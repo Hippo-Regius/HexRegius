@@ -3409,10 +3409,35 @@ body.no-file .hex-inspector {
   color: var(--accent);
   font-weight: 600;
 }
-.about-repo a {
+/* Official source of the app (home screen, About). */
+.source-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid rgba(var(--amber-rgb), 0.35);
+  border-radius: 10px;
+  background: rgba(var(--amber-rgb), 0.08);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+}
+.welcome .source-warning {
+  display: inline-flex;
+  margin: 0 0 22px;
+}
+.source-warning svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  color: var(--amber);
+}
+.source-warning a {
   color: var(--accent);
   text-decoration: none;
 }
-.about-repo a:hover {
+.source-warning a:hover {
   text-decoration: underline;
 }
