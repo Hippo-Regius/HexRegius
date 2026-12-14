@@ -5,6 +5,14 @@ the "What's new" of its GitHub release and is shown in the app when an update
 is found and once it is installed. Write it before tagging: the release
 workflow fails when the version has no section here.
 
+## 1.1.0
+
+- **8-bit Bosch Motronic ECUs**: the maps of M1.5 (Opel), M3.8 (VAG 1.8T) and M4.4 (Volvo T5) dumps are now found with their position and size, by following the address table of the ECU program. Maps that can only be guessed stay ranked as *potential*: check them before editing.
+- **Axes of 8-bit maps**: shown when they are stored with the map (all of M1.5, some of M3.8). Axes shared between several maps are not shown yet. New preset "rpm x40" for the speed axes.
+- **ECU identification**: Bosch hardware and software references of 8-bit Motronic dumps, and the GM reference on M1.5. The ECU mismatch warning now works on them.
+- **Comparison of 8-bit files**: a changed map is shown whole, with the percentages of its 8-bit values. A warning tells when the maps of the two files are not at the same addresses.
+- **Official source**: HexRegius is published only on github.com/Hippo-Regius/HexRegius. Other websites offer the .exe without its source code: the home screen and About now say where the official version is, and the README explains how to check a download.
+
 ## 1.0.1
 
 Bug fixes:
