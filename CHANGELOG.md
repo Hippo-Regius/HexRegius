@@ -8,9 +8,11 @@ workflow fails when the version has no section here.
 ## 1.2.0
 
 - **Extensions**: a new **Ext.** panel installs and runs extensions (`.hxe` files). An extension reads the open file and proposes changes: you see each one (bytes, average change of a map, click to open it) and keep the ones you want. Nothing is written before you apply them, and one undo takes them all back.
-- **Make an extension from a comparison**: open an ORI and its MOD, then **Ext. → Create…**. The changed zones are listed, named after the maps of the A2L, the XDF or the ones HexRegius found. Short zones outside any map, often a checksum, are left out by default. ECU, HW and SW are read from the ORI.
+- **Make an extension from a comparison**: open an ORI and its MOD, and **Ext. → Create…** lists the changed zones, named after the maps of the A2L, the XDF or the ones HexRegius found. Short zones outside any map, often a checksum, are left out by default. ECU, HW and SW are read from the ORI.
 - Such an extension proposes the changes only to a file that holds the ORI bytes in every zone and has the same SW. Any other file is refused, with the zones that differ: nothing is changed.
+- **Folder of extensions**: **Ext. → Scan folder…** tries every extension of a folder on the open file, and again on each file you open. You see at once which ones have changes for it, which are already applied, and why the others do not fit. Try one without installing it, or install it.
 - Extensions are not signed: anyone can make and share them. Check what you apply, and check the checksum with your flashing tool.
+- **Official source**: the warning now says that copies of HexRegius from other websites may contain malware, and that HexRegius is free: if you paid for it, you were scammed.
 
 ## 1.1.0
 

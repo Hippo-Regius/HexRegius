@@ -21,6 +21,12 @@ The identifier of a patch comes from its name and its SW: installing a new versi
 
 A patch holds the ORI and the MOD bytes of its zones, readable by anyone who has the file.
 
+## Folder of extensions
+
+**Ext. → Scan folder…** picks a folder: each `.hxe` in it and in its subfolders (four levels, 500 files at most) is tried on the open file, without installing it and without changing anything. The panel lists the ones that have changes for this file, those already applied, and, folded, the others with the reason (another SW, other bytes, damaged file). **Show changes** runs one of them as if it were installed; **Install** adds it to the panel.
+
+The folder is remembered: it is tried again on each file opened, and the status bar tells when an extension fits.
+
 ## What a program can do
 
 - It receives the bytes of the dump being edited, its file name and the ECU identification.

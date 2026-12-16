@@ -33,5 +33,5 @@ On first launch, Windows may show "Windows protected your PC": click **More info
 
 ### Official source
 
-HexRegius is published only on https://github.com/Hippo-Regius/HexRegius. Copies of the **.exe** on other websites are not checked by this project and may be outdated or modified. The SHA-256 of each file is shown next to its name below.
+HexRegius is published only on https://github.com/Hippo-Regius/HexRegius. Copies of the **.exe** on other websites are not checked by this project and may contain malware. HexRegius is free and the author never sells it: if you paid for it, you were scammed. The SHA-256 of each file is shown next to its name below.
 `);

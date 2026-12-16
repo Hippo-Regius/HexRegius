@@ -107,7 +107,7 @@
                above the cards, so that it is seen without scrolling -->
           <p class="source-warning">
             <i data-lucide="triangle-alert"></i>
-            <span>Only official source: <a href="#" data-repo>github.com/Hippo-Regius/HexRegius</a>. Copies from other sites may be outdated or modified.</span>
+            <span>Only official source: <a href="#" data-repo>github.com/Hippo-Regius/HexRegius</a>. Copies from other sites may contain malware. HexRegius is free: if you paid for it, you were scammed.</span>
           </p>
 
           <!-- Files still loaded (back home with the logo): return to them -->
@@ -333,12 +333,16 @@
                 <button type="button" id="btn-ext-create" class="btn btn-soft" disabled title="Compare an ORI (File 1) with its MOD (File 2) first">
                   <i data-lucide="package-plus"></i><span>Create…</span>
                 </button>
+                <button type="button" id="btn-ext-scan" class="btn btn-soft" title="Choose a folder of extensions: each one is tried on the open file, and again on each file you open">
+                  <i data-lucide="folder-search"></i><span>Scan folder…</span>
+                </button>
               </div>
               <p class="drawer-hint">An extension reads the open file and proposes changes. Nothing is written until you apply them.</p>
             </div>
             <div class="map-cards">
               <div id="ext-create" class="ext-proposal hidden"></div>
               <div id="ext-proposal" class="ext-proposal hidden"></div>
+              <div id="ext-scan" class="ext-proposal hidden"></div>
               <div id="ext-list" class="ext-list"></div>
             </div>
           </div>
@@ -809,7 +813,7 @@
         <p class="about-note">HexRegius never recalculates checksums: your flashing tool does it.</p>
         <p class="source-warning">
           <i data-lucide="triangle-alert"></i>
-          <span>Only official source, downloads and source code: <a href="#" data-repo>github.com/Hippo-Regius/HexRegius</a>. Copies from other sites are not checked by the author and may be outdated or modified.</span>
+          <span>Only official source, downloads and source code: <a href="#" data-repo>github.com/Hippo-Regius/HexRegius</a>. Copies from other sites are not checked by the author and may contain malware. HexRegius is free and the author never sells it: if you paid for it, you were scammed.</span>
         </p>
         <p class="about-copy">© 2026 AAE PERFORMANCE. Released under the GNU GPL v3.</p>
         <p class="about-update" id="about-update" aria-live="polite"></p>

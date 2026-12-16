@@ -1477,6 +1477,26 @@ body.no-file .topbar-right {
 .drawer-hint.ext-warn {
   color: var(--amber);
 }
+/* The buttons of the panel go to the next line rather than out of it. */
+#side-extensions .drawer-tools-row {
+  flex-wrap: wrap;
+}
+.ext-card.ext-fit {
+  border-color: var(--up);
+}
+.ext-file {
+  font-family: var(--font-mono);
+}
+.ext-others summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+.ext-others .drawer-hint {
+  overflow-wrap: anywhere;
+  margin-bottom: 4px;
+}
 .ext-form {
   display: flex;
   flex-direction: column;

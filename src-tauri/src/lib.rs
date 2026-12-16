@@ -556,9 +556,33 @@ async fn cmd_create_patch_extension(
     .await
 }
 
-/// Runs an extension on the edited buffer (sent just before through
-/// cmd_sync_target_buffer). Nothing is written: the changes it proposes go
-/// back to the UI, which applies the ones the user keeps.
+/// The edited buffer (sent just before through cmd_sync_target_buffer), its
+/// file name and its ECU identification, for the extensions.
+fn dump_for_extensions(state: &State<'_, AppState>) -> Result<(Vec<u8>, String), String> {
+    let buf = state.0.lock().map_err(lock_err)?;
+    if !buf.loaded {
+        return Err("Open a dump first".to_string());
+    }
+    let path = if buf.single_file_mode {
+        buf.file1_path.clone()
+    } else {
+        buf.file2_path.clone()
+    };
+    Ok((buf.target_bytes.clone(), path))
+}
+
+fn describe_dump(dump: &[u8], path: &str) -> (String, ecu_id::EcuInfo) {
+    let mut ecu = ecu_id::identify_ecu(dump);
+    ecu_id::refine_with_file_name(&mut ecu, path);
+    let name = Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    (name, ecu)
+}
+
+/// Runs an installed extension on the edited buffer. Nothing is written: the
+/// changes it proposes go back to the UI, which applies the ones the user keeps.
 #[tauri::command]
 async fn cmd_run_extension(
     id: String,
@@ -566,26 +590,39 @@ async fn cmd_run_extension(
     state: State<'_, AppState>,
 ) -> Result<extensions::Proposal, String> {
     let dir = extensions_dir(&app)?;
-    let (dump, path) = {
-        let buf = state.0.lock().map_err(lock_err)?;
-        if !buf.loaded {
-            return Err("Open a dump first, then run the extension".to_string());
-        }
-        let path = if buf.single_file_mode {
-            buf.file1_path.clone()
-        } else {
-            buf.file2_path.clone()
-        };
-        (buf.target_bytes.clone(), path)
-    };
+    let (dump, path) = dump_for_extensions(&state)?;
     blocking(move || {
-        let mut ecu = ecu_id::identify_ecu(&dump);
-        ecu_id::refine_with_file_name(&mut ecu, &path);
-        let name = Path::new(&path)
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let (name, ecu) = describe_dump(&dump, &path);
         extensions::run(&dir, &id, &dump, &name, &ecu)
+    })
+    .await
+}
+
+/// Runs an extension file that is not installed (found by a folder scan).
+#[tauri::command]
+async fn cmd_run_extension_file(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<extensions::Proposal, String> {
+    let (dump, dump_path) = dump_for_extensions(&state)?;
+    blocking(move || {
+        let (name, ecu) = describe_dump(&dump, &dump_path);
+        extensions::run_file(&path, &dump, &name, &ecu)
+    })
+    .await
+}
+
+/// Tries every extension (.hxe) of a folder and of its subfolders on the
+/// edited buffer: which ones have changes for it. Nothing is written.
+#[tauri::command]
+async fn cmd_scan_extensions(
+    folder: String,
+    state: State<'_, AppState>,
+) -> Result<extensions::ScanReport, String> {
+    let (dump, path) = dump_for_extensions(&state)?;
+    blocking(move || {
+        let (name, ecu) = describe_dump(&dump, &path);
+        extensions::scan(Path::new(&folder), &dump, &name, &ecu)
     })
     .await
 }
@@ -647,6 +684,8 @@ pub fn run() {
             cmd_create_patch_extension,
             cmd_remove_extension,
             cmd_run_extension,
+            cmd_run_extension_file,
+            cmd_scan_extensions,
             cmd_open_repo
         ])
         .run(tauri::generate_context!())

@@ -583,6 +583,151 @@ pub fn run(
     run_package(&package, dump, file_name, ecu)
 }
 
+fn read_file(path: &Path) -> Result<Package, String> {
+    let bytes = engine::read_limited(&path.to_string_lossy(), "The extension", MAX_PACKAGE_BYTES)?;
+    parse_package(&bytes)
+}
+
+/// Runs an extension file that is not installed (found by `scan`).
+pub fn run_file(
+    path: &str,
+    dump: &[u8],
+    file_name: &str,
+    ecu: &EcuInfo,
+) -> Result<Proposal, String> {
+    run_package(&read_file(Path::new(path))?, dump, file_name, ecu)
+}
+
+// ---------------------------------------------------------------------------
+// Folder scan: which extensions of a folder have changes for the dump
+// ---------------------------------------------------------------------------
+
+/// Extensions tried by one scan, subfolders looked into, entries listed.
+const MAX_SCANNED: usize = 500;
+const MAX_SCAN_DEPTH: usize = 4;
+const MAX_SCAN_ENTRIES: usize = 20_000;
+
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    /// It proposes changes for this dump.
+    Compatible,
+    /// All its changes are already in the dump.
+    Applied,
+    /// It refuses this dump, or has nothing for it.
+    Incompatible,
+    /// Not an extension, damaged, or made for a newer HexRegius.
+    Unreadable,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Scanned {
+    pub path: String,
+    /// Path inside the folder scanned.
+    pub file: String,
+    pub manifest: Option<Manifest>,
+    pub fit: Fit,
+    pub changes: usize,
+    pub already: usize,
+    /// Why it does not fit, or cannot be read.
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct ScanReport {
+    pub results: Vec<Scanned>,
+    /// Extension files found but not tried (more than `MAX_SCANNED`).
+    pub left_out: usize,
+}
+
+/// The .hxe files of `dir` and of its subfolders (links not followed), by path.
+fn find_packages(dir: &Path) -> Result<(Vec<PathBuf>, usize), String> {
+    fs::read_dir(dir).map_err(|e| format!("Cannot read {}: {}", dir.display(), e))?;
+    let mut found = Vec::new();
+    let mut listed = 0usize;
+    let mut folders = vec![(dir.to_path_buf(), 0usize)];
+    'walk: while let Some((folder, depth)) = folders.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            listed += 1;
+            if listed > MAX_SCAN_ENTRIES {
+                break 'walk;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                if depth < MAX_SCAN_DEPTH {
+                    folders.push((path, depth + 1));
+                }
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case(FILE_EXT))
+            {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    let left_out = found.len().saturating_sub(MAX_SCANNED);
+    found.truncate(MAX_SCANNED);
+    Ok((found, left_out))
+}
+
+/// Tries each extension of `dir` on the dump. Nothing is written.
+pub fn scan(dir: &Path, dump: &[u8], file_name: &str, ecu: &EcuInfo) -> Result<ScanReport, String> {
+    let (paths, left_out) = find_packages(dir)?;
+    let results = paths
+        .into_iter()
+        .map(|path| {
+            let mut s = Scanned {
+                path: path.to_string_lossy().to_string(),
+                file: path
+                    .strip_prefix(dir)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .to_string(),
+                manifest: None,
+                fit: Fit::Unreadable,
+                changes: 0,
+                already: 0,
+                reason: None,
+            };
+            let package = match read_file(&path) {
+                Ok(p) => p,
+                Err(e) => {
+                    s.reason = Some(e);
+                    return s;
+                }
+            };
+            match run_package(&package, dump, file_name, ecu) {
+                Ok(r) => {
+                    (s.changes, s.already) = (r.changes.len(), r.already);
+                    s.fit = if s.changes > 0 {
+                        Fit::Compatible
+                    } else if s.already > 0 {
+                        Fit::Applied
+                    } else {
+                        s.reason = Some("It proposes no change for this file".to_string());
+                        Fit::Incompatible
+                    };
+                }
+                Err(e) => {
+                    s.fit = Fit::Incompatible;
+                    s.reason = Some(e);
+                }
+            }
+            s.manifest = Some(package.manifest);
+            s
+        })
+        .collect();
+    Ok(ScanReport { results, left_out })
+}
+
 fn run_package(
     package: &Package,
     dump: &[u8],
@@ -1323,6 +1468,65 @@ mod tests {
         let mut longer = package.clone();
         longer.push(0);
         assert!(parse_package(&longer).is_err());
+    }
+
+    #[test]
+    fn a_folder_scan_tells_which_extensions_fit_the_dump() {
+        let (ori, modded, package) = ori_mod_patch();
+        let dir = temp_dir("scan");
+        fs::create_dir_all(dir.join("EDC17/old")).unwrap();
+        fs::write(dir.join("stage1.hxe"), &package).unwrap();
+        fs::write(dir.join("EDC17/demo.HXE"), DEMO).unwrap();
+        fs::write(dir.join("EDC17/old/broken.hxe"), &DEMO[..30]).unwrap();
+        fs::write(dir.join("EDC17/notes.txt"), "not an extension").unwrap();
+        let mut other_ori = ori.clone();
+        other_ori[8] ^= 1;
+        let mut other_mod = other_ori.clone();
+        other_mod[8] ^= 2; // its ORI holds 9 at 8, the dump 8
+        let other = create_patch(draft(vec![zone(8, 1, "x")], ""), &other_ori, &other_mod).unwrap();
+        fs::write(dir.join("EDC17/other.hxe"), other).unwrap();
+        // Too deep: not looked into.
+        let deep = dir.join("a/b/c/d/e");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("deep.hxe"), &package).unwrap();
+
+        let ecu = with_sw("1037512345");
+        let fits = |dump: &[u8]| {
+            let r = scan(&dir, dump, "client.bin", &ecu).unwrap();
+            assert_eq!(r.left_out, 0);
+            r.results
+                .iter()
+                .map(|s| (s.file.replace('\\', "/"), s.fit, s.changes))
+                .collect::<Vec<_>>()
+        };
+        let mut dump = ori.clone();
+        dump.resize(0x2000, 0x12);
+        dump[0x1003..0x1100].fill(0xFF); // a free area for the demo
+        assert_eq!(
+            fits(&dump),
+            [
+                ("EDC17/demo.HXE".to_string(), Fit::Compatible, 1),
+                ("EDC17/old/broken.hxe".to_string(), Fit::Unreadable, 0),
+                ("EDC17/other.hxe".to_string(), Fit::Incompatible, 0),
+                ("stage1.hxe".to_string(), Fit::Compatible, 2),
+            ]
+        );
+        let r = scan(&dir, &modded, "mod.bin", &ecu).unwrap();
+        let stage1 = r.results.iter().find(|s| s.file == "stage1.hxe").unwrap();
+        assert_eq!((stage1.fit, stage1.already), (Fit::Applied, 2));
+        let other = r
+            .results
+            .iter()
+            .find(|s| s.file.ends_with("other.hxe"))
+            .unwrap();
+        assert!(other.reason.as_ref().unwrap().contains("zones differ"));
+
+        // Run without installing.
+        let path = dir.join("stage1.hxe");
+        let p = run_file(&path.to_string_lossy(), &ori, "x.bin", &ecu).unwrap();
+        assert_eq!(p.changes.len(), 2);
+        assert!(scan(&dir.join("missing"), &ori, "x.bin", &ecu).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

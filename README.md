@@ -13,7 +13,9 @@
 > [!WARNING]
 > **The only official source of HexRegius is this repository: https://github.com/Hippo-Regius/HexRegius**
 >
-> Other websites offer the HexRegius `.exe` without a link to its source code. Those copies are not published or checked by this project: they may be outdated or modified. Download HexRegius only from the [official Releases](https://github.com/Hippo-Regius/HexRegius/releases), and see [how to check a file you already have](#check-your-download).
+> Other websites offer the HexRegius `.exe` without a link to its source code. Those copies are not published or checked by this project: they may be modified and **contain malware**. Download HexRegius only from the [official Releases](https://github.com/Hippo-Regius/HexRegius/releases), and see [how to check a file you already have](#check-your-download).
+>
+> **HexRegius is free, and the author never sells it.** If you paid for it, you were scammed: ask the seller for a refund, and report the site in an [issue](https://github.com/Hippo-Regius/HexRegius/issues).
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="Overview of an ORI / Stage 1 comparison" width="900"><br>
@@ -85,7 +87,7 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 - Re-analysis of the file after editing
 - Projects (`.hxr`): files, map definitions, bookmarks, unsaved edits and the XDF saved together
 - "Apply to…": copy the changes from File 1 to File 2 onto another file of the same ECU and software
-- Extensions: files that read the open file and propose changes; you see each one before applying it, and one undo takes them back. Make one from a comparison: it applies the changes ORI → MOD to other copies of the same ORI, and refuses any other file ([how they work](extensions/README.md))
+- Extensions: files that read the open file and propose changes; you see each one before applying it, and one undo takes them back. Make one from a comparison: it applies the changes ORI → MOD to other copies of the same ORI, and refuses any other file. Point HexRegius at a folder of extensions, and it tells which ones fit each file you open ([how they work](extensions/README.md))
 
 <table>
   <tr>

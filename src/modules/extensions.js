@@ -1,6 +1,7 @@
 // Extensions panel: .hxe files run by Rust (extensions.rs; format:
-// extensions/README.md), and the creation of a patch extension from the
-// comparison (ORI = File 1, MOD = File 2 as edited).
+// extensions/README.md), the scan of a folder for the extensions that have
+// changes for the open file (again at each file opened), and the creation
+// of a patch extension from the comparison (ORI = File 1, MOD = File 2).
 //
 // An extension reads the edited buffer and answers with a list of proposed
 // changes. Nothing is written until the user applies the ones they keep:
@@ -24,14 +25,19 @@ const listEl = document.getElementById('ext-list');
 const proposalEl = document.getElementById('ext-proposal');
 const createEl = document.getElementById('ext-create');
 const createBtn = document.getElementById('btn-ext-create');
+const scanEl = document.getElementById('ext-scan');
 const AUTHOR_KEY = 'hexregius.extensionAuthor';
+const FOLDER_KEY = 'hexregius.extensionFolder';
 
 /** Installed extensions: { id, manifest, error } (manifest null = not accepted). */
 let installed = [];
 /** Proposal shown: { result, loadId, kept: Set of change indexes } or null. */
 let proposal = null;
-/** Identifier of the extension running, or null. */
+/** Identifier (installed) or path (folder scan) of the extension running, or null. */
 let running = null;
+/** Last folder scan: { folder, report, loadId } or null; `scanning` while one runs. */
+let scanned = null;
+let scanning = false;
 /** ECU identification of File 1 (the ORI of a comparison), from the load. */
 let oriEcu = null;
 /** Creation form shown: { zones, kept: Set of zone indexes, fields, loadId } or null. */
@@ -78,7 +84,7 @@ function renderInstalled() {
         ? `${m.description ? `<p class="drawer-hint">${escapeHtml(m.description)}</p>` : ''}${madeForText(m)}${m.author ? `<p class="drawer-hint">By ${escapeHtml(m.author)}</p>` : ''}`
         : `<p class="drawer-hint ext-warn">${escapeHtml(error)}</p>`;
       const run = m
-        ? `<button type="button" class="btn btn-gradient" data-ext-run="${escapeHtml(id)}" ${!hasFile || running ? 'disabled' : ''}
+        ? `<button type="button" class="btn btn-gradient" data-ext-run="${escapeHtml(id)}" ${!hasFile || running || scanning ? 'disabled' : ''}
              title="${hasFile ? 'Read the file and propose changes: nothing is written before you apply them' : 'Open a file first'}">${busy ? 'Running…' : 'Run'}</button>`
         : '';
       return `<div class="map-card ext-card">
@@ -111,6 +117,7 @@ async function install() {
     const m = await invoke('cmd_install_extension', { path });
     const before = installed.find((e) => e.id === m.id)?.manifest?.version;
     await refresh();
+    renderScan();
     const replaced = before && before !== m.version ? ` (replaces v${before})` : '';
     setStatus(`Extension installed: ${m.name} v${m.version}${replaced}`, 'ready');
   } catch (err) {
@@ -126,6 +133,7 @@ async function remove(id) {
     await invoke('cmd_remove_extension', { id });
     if (proposal?.result.id === id) setProposal(null);
     await refresh();
+    renderScan();
     setStatus(`Extension removed: ${name}`, 'idle');
   } catch (err) {
     await showError('Extension not removed', err);
@@ -136,18 +144,29 @@ async function remove(id) {
 // Run and proposal
 // ---------------------------------------------------------------------------
 
-async function run(id) {
-  if (running || state.analyzing || !state.activeBytes.length) return;
+function run(id) {
   const name = installed.find((e) => e.id === id)?.manifest?.name ?? id;
+  return runExtension(id, name, () => invoke('cmd_run_extension', { id }));
+}
+
+/** An extension found by the folder scan, run without installing it. */
+function runFile(path) {
+  const name = scanned?.report.results.find((r) => r.path === path)?.manifest?.name ?? path;
+  return runExtension(path, name, () => invoke('cmd_run_extension_file', { path }));
+}
+
+async function runExtension(key, name, call) {
+  if (running || scanning || state.analyzing || !state.activeBytes.length) return;
   const loadId = state.loadId;
-  running = id;
+  running = key;
   setProposal(null);
   setDraft(null);
   renderInstalled();
+  renderScan();
   setStatus(`${name}: reading the file…`, 'busy');
   try {
     await pushBufferToRust();
-    const result = await invoke('cmd_run_extension', { id });
+    const result = await call();
     // Another file was opened meanwhile: this answer is not about it.
     if (state.loadId !== loadId) return;
     setProposal({ result, loadId, kept: new Set(result.changes.map((_, i) => i)) });
@@ -157,6 +176,7 @@ async function run(id) {
   } finally {
     running = null;
     renderInstalled();
+    renderScan();
   }
 }
 
@@ -286,6 +306,9 @@ export function resetExtensionsForFile(file1Ecu = null) {
   setProposal(null);
   setDraft(null);
   renderInstalled();
+  scanned = null;
+  renderScan();
+  scanWhenLoaded(state.loadId);
   if (createBtn) {
     const compare = !state.isSingleMode && state.activeBytes.length > 0;
     createBtn.disabled = !compare;
@@ -294,6 +317,174 @@ export function resetExtensionsForFile(file1Ecu = null) {
       : 'Compare an ORI (File 1) with its MOD (File 2) first';
   }
 }
+
+// ---------------------------------------------------------------------------
+// Folder scan: the extensions of a folder that have changes for the file
+// ---------------------------------------------------------------------------
+
+const folderName = (p) => String(p).split(/[\\/]/).filter(Boolean).pop() || String(p);
+
+async function pickFolder() {
+  try {
+    const folder = await open({
+      directory: true,
+      multiple: false,
+      title: 'Folder of extensions (.hxe) to try on the open file',
+      defaultPath: localStorage.getItem(FOLDER_KEY) || undefined,
+    });
+    if (typeof folder !== 'string') return;
+    localStorage.setItem(FOLDER_KEY, folder);
+    scanned = null;
+    if (state.activeBytes.length) await scanFolder();
+    else {
+      renderScan();
+      setStatus(`Extensions folder: ${folderName(folder)}. Open a file to look for compatible extensions.`, 'idle');
+    }
+  } catch (err) {
+    await showError('Extensions folder', err);
+  }
+}
+
+/** File being opened: the scan waits for the end of the analysis. */
+function scanWhenLoaded(loadId) {
+  if (!localStorage.getItem(FOLDER_KEY) || !state.activeBytes.length) return;
+  if (state.loadId !== loadId) return;
+  if (state.analyzing || running || scanning) return void setTimeout(() => scanWhenLoaded(loadId), 250);
+  void scanFolder({ quiet: true });
+}
+
+async function scanFolder({ quiet = false } = {}) {
+  const folder = localStorage.getItem(FOLDER_KEY);
+  if (!folder || scanning || running || state.analyzing || !state.activeBytes.length) return;
+  const loadId = state.loadId;
+  scanning = true;
+  renderScan();
+  renderInstalled();
+  if (!quiet) setStatus(`Trying the extensions of ${folderName(folder)}…`, 'busy');
+  try {
+    await pushBufferToRust();
+    const report = await invoke('cmd_scan_extensions', { folder });
+    if (state.loadId !== loadId) return;
+    scanned = { folder, report, loadId };
+    const fit = report.results.filter((r) => r.fit === 'compatible').length;
+    // At a file opening, the status bar keeps the result of the analysis
+    // unless something fits.
+    if (fit || !quiet) {
+      setStatus(
+        fit
+          ? `${plural(fit, 'compatible extension')} in ${folderName(folder)}: see the Ext. panel`
+          : `No compatible extension in ${folderName(folder)} (${plural(report.results.length, 'extension')} tried)`,
+        fit ? 'ready' : 'idle'
+      );
+    }
+  } catch (err) {
+    if (state.loadId !== loadId) return;
+    scanned = { folder, report: null, error: String(err), loadId };
+    if (!quiet) await showError('Extensions folder', err);
+  } finally {
+    scanning = false;
+    renderScan();
+    renderInstalled();
+  }
+}
+
+function forgetFolder() {
+  localStorage.removeItem(FOLDER_KEY);
+  scanned = null;
+  renderScan();
+  setStatus('Extensions folder forgotten', 'idle');
+}
+
+const isInstalled = (m) => !!m && installed.some((e) => e.manifest?.id === m.id && e.manifest.version === m.version);
+
+function scanCard(r) {
+  const m = r.manifest;
+  const busy = running === r.path;
+  const what =
+    r.fit === 'compatible'
+      ? `${plural(r.changes, 'change')} for this file${r.already ? ` (${r.already} already in it)` : ''}`
+      : 'Already applied to this file';
+  const runBtn =
+    r.fit === 'compatible'
+      ? `<button type="button" class="btn btn-gradient" data-ext-run-file="${escapeHtml(r.path)}" ${running || scanning ? 'disabled' : ''}
+           title="Show the changes, without installing the extension: nothing is written before you apply them">${busy ? 'Running…' : 'Show changes'}</button>`
+      : '';
+  const installBtn = isInstalled(m)
+    ? '<span class="drawer-hint">Installed</span>'
+    : `<button type="button" class="btn btn-ghost" data-ext-install-file="${escapeHtml(r.path)}" ${running ? 'disabled' : ''}>Install</button>`;
+  return `<div class="map-card ext-card ${r.fit === 'compatible' ? 'ext-fit' : ''}">
+      <div class="map-card-top"><span class="map-name">${escapeHtml(m.name)}</span><span class="amber">v${escapeHtml(m.version)}</span></div>
+      <p class="drawer-hint">${escapeHtml(what)}</p>
+      ${madeForText(m)}
+      <p class="drawer-hint ext-file" title="${escapeHtml(r.path)}">${escapeHtml(r.file)}</p>
+      <div class="drawer-tools-row">${runBtn}${installBtn}</div>
+    </div>`;
+}
+
+function renderScan() {
+  if (!scanEl) return;
+  const folder = localStorage.getItem(FOLDER_KEY);
+  scanEl.classList.toggle('hidden', !folder);
+  if (!folder) {
+    scanEl.innerHTML = '';
+    return;
+  }
+  const current = scanned && scanned.loadId === state.loadId && scanned.folder === folder ? scanned : null;
+  let body = '';
+  if (scanning) body = '<p class="drawer-hint">Trying each extension on the open file…</p>';
+  else if (!state.activeBytes.length) body = '<p class="drawer-hint">Open a file to look for compatible extensions.</p>';
+  else if (current?.error) body = `<p class="drawer-hint ext-warn">${escapeHtml(current.error)}</p>`;
+  else if (current) {
+    const { results, left_out: leftOut } = current.report;
+    const of = (fit) => results.filter((r) => r.fit === fit);
+    const fit = of('compatible');
+    const applied = of('applied');
+    const others = [...of('incompatible'), ...of('unreadable')];
+    const head = results.length
+      ? `${plural(fit.length, 'compatible extension')}${applied.length ? ` · ${applied.length} already applied` : ''} · ${plural(results.length, 'extension')} tried`
+      : 'No .hxe file in this folder';
+    const rest = others.length
+      ? `<details class="ext-others"><summary>${plural(others.length, 'other extension')}: not for this file</summary>
+          ${others
+            .map(
+              (r) => `<p class="drawer-hint"><strong>${escapeHtml(r.manifest ? `${r.manifest.name} v${r.manifest.version}` : r.file)}</strong>${r.manifest ? ` <span class="ext-file">(${escapeHtml(r.file)})</span>` : ''}: ${escapeHtml(r.reason || '')}</p>`
+            )
+            .join('')}
+        </details>`
+      : '';
+    body = `<p class="drawer-hint">${head}</p>
+      ${leftOut ? `<p class="drawer-hint ext-warn">Only the first ${results.length} extensions were tried: ${leftOut} left out. Use a smaller folder.</p>` : ''}
+      ${fit.map(scanCard).join('')}${applied.map(scanCard).join('')}${rest}`;
+  }
+  scanEl.innerHTML = `
+    <div class="ext-title">Extensions folder: <span title="${escapeHtml(folder)}">${escapeHtml(folderName(folder))}</span></div>
+    <div class="drawer-tools-row">
+      <button type="button" class="btn btn-soft" id="btn-ext-rescan" ${scanning || running || !state.activeBytes.length ? 'disabled' : ''} title="Try the extensions of this folder on the open file again">Scan again</button>
+      <button type="button" class="btn btn-ghost" id="btn-ext-folder-forget" ${scanning ? 'disabled' : ''} title="Stop looking into this folder when a file is opened">Forget</button>
+    </div>
+    ${body}`;
+}
+
+async function installFile(path) {
+  try {
+    const m = await invoke('cmd_install_extension', { path });
+    await refresh();
+    renderScan();
+    setStatus(`Extension installed: ${m.name} v${m.version}`, 'ready');
+  } catch (err) {
+    await showError('Extension not installed', err);
+  }
+}
+
+document.getElementById('btn-ext-scan')?.addEventListener('click', pickFolder);
+scanEl?.addEventListener('click', (e) => {
+  if (e.target.closest('#btn-ext-rescan')) return void scanFolder();
+  if (e.target.closest('#btn-ext-folder-forget')) return void forgetFolder();
+  const runBtn = e.target.closest('[data-ext-run-file]');
+  if (runBtn) return void runFile(runBtn.dataset.extRunFile);
+  const installBtn = e.target.closest('[data-ext-install-file]');
+  if (installBtn) installFile(installBtn.dataset.extInstallFile);
+});
 
 // ---------------------------------------------------------------------------
 // Creation of a patch extension from ORI / MOD
@@ -547,3 +738,4 @@ proposalEl?.addEventListener('click', (e) => {
 });
 
 refresh();
+renderScan();
