@@ -33,6 +33,7 @@ import { loadBookmarksForFile } from './bookmarks.js';
 import { loadMapDefsForFile } from './map-defs.js';
 import { loadA2lForFile } from './a2l.js';
 import { loadXdfForFile } from './xdf.js';
+import { resetExtensionsForFile } from './extensions.js';
 import { hexScroller, initHexEditor, renderHexViewport, setCursorOffset } from './hex-view.js';
 import { countEdits, updateEditBadges } from './edits.js';
 import { render2DMinimap, render2DView } from './view2d.js';
@@ -340,6 +341,7 @@ async function runAnalysis(options = {}) {
     loadMapDefsForFile(f1Bytes.length);
     loadA2lForFile();
     loadXdfForFile();
+    resetExtensionsForFile(summary.file1_ecu ?? null);
     const ecuCmp = renderEcuInfo(summary);
     renderBlocksTable();
     renderMapCards();

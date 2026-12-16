@@ -37,6 +37,7 @@ const STEPS = [
       '<li><strong>Maps</strong> — maps found automatically</li>' +
       '<li><strong>A2L</strong> — import the A2L of the ECU: map names, scalings, axes</li>' +
       '<li><strong>XDF</strong> — import a TunerPro XDF: map names, scalings, axes (read only)</li>' +
+      '<li><strong>Ext.</strong> — extensions: they propose changes, you choose which ones to apply. In a comparison, Create… turns ORI → MOD into one</li>' +
       '<li><strong>ECU</strong> — ECU type, hardware and software numbers</li>' +
       '<li><strong>Marks</strong> — your bookmarks</li>' +
       '<li><strong>Find</strong> — search, replace, fill (Ctrl+F)</li>' +

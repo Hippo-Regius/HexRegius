@@ -188,6 +188,11 @@
             <span class="rail-label">XDF</span>
             <span class="badge" id="xdf-count">0</span>
           </button>
+          <button type="button" class="side-tab-btn rail-btn" data-side="side-extensions" title="Extensions">
+            <i data-lucide="puzzle"></i>
+            <span class="rail-label">Ext.</span>
+            <span class="badge" id="ext-count">0</span>
+          </button>
           <button type="button" class="side-tab-btn rail-btn" data-side="side-ecu" title="ECU identification">
             <i data-lucide="cpu"></i>
             <span class="rail-label">ECU</span>
@@ -316,6 +321,26 @@
               </div>
             </div>
             <div class="map-cards" id="xdf-list"></div>
+          </div>
+
+          <div id="side-extensions" class="side-pane">
+            <div class="drawer-head"><h3>Extensions</h3></div>
+            <div class="drawer-tools">
+              <div class="drawer-tools-row">
+                <button type="button" id="btn-ext-install" class="btn btn-soft" title="Install an extension (.hxe)">
+                  <i data-lucide="upload"></i><span>Install…</span>
+                </button>
+                <button type="button" id="btn-ext-create" class="btn btn-soft" disabled title="Compare an ORI (File 1) with its MOD (File 2) first">
+                  <i data-lucide="package-plus"></i><span>Create…</span>
+                </button>
+              </div>
+              <p class="drawer-hint">An extension reads the open file and proposes changes. Nothing is written until you apply them.</p>
+            </div>
+            <div class="map-cards">
+              <div id="ext-create" class="ext-proposal hidden"></div>
+              <div id="ext-proposal" class="ext-proposal hidden"></div>
+              <div id="ext-list" class="ext-list"></div>
+            </div>
           </div>
 
           <div id="side-ecu" class="side-pane">

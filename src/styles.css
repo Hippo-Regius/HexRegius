@@ -1427,6 +1427,74 @@ body.no-file .topbar-right {
   margin-top: 4px;
 }
 
+/* Extensions panel (extensions.js): proposed changes, then what is installed */
+.ext-proposal,
+.ext-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ext-proposal.hidden {
+  display: none;
+}
+.ext-proposal {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.ext-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.ext-list .ext-card {
+  cursor: default;
+}
+.ext-card .map-card-top {
+  align-items: flex-start;
+}
+.ext-card .map-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ext-card .map-card-top > span:last-child {
+  flex: none;
+}
+.ext-card .drawer-hint {
+  overflow-wrap: anywhere;
+}
+.ext-card .drawer-tools-row {
+  margin-top: 8px;
+}
+.ext-check {
+  min-width: 0;
+  font-size: inherit;
+}
+.ext-bytes {
+  font-family: var(--font-mono);
+}
+.drawer-hint.ext-warn {
+  color: var(--amber);
+}
+.ext-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ext-field {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.ext-field .field {
+  min-width: 0;
+  width: 100%;
+}
+
 /* XDF panel (xdf.js): import report, items by category, item status */
 .xdf-report {
   display: flex;

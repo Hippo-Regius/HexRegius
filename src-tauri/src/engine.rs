@@ -59,7 +59,7 @@ pub(crate) fn read_dump(path: &str, label: &str) -> Result<Dump, String> {
     })
 }
 
-fn read_limited(path: &str, label: &str, max: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn read_limited(path: &str, label: &str, max: u64) -> Result<Vec<u8>, String> {
     let cannot = |e: std::io::Error| format!("Cannot read {} ({}): {}", label, path, e);
     let size = fs::metadata(path).map_err(cannot)?.len();
     if size > max {

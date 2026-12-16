@@ -206,6 +206,87 @@ export function isHexRun(hex) {
   return typeof hex === 'string' && hex.length % 2 === 0 && !/[^0-9a-f]/i.test(hex);
 }
 
+/** Bytes of a hex text checked before (isHexRun, or written by Rust). */
+export function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes;
+}
+
+/**
+ * Changes proposed by an extension ({ offset, before: hex }) whose place in
+ * `bytes` no longer holds what the extension read.
+ */
+export function staleChanges(bytes, changes) {
+  return changes.filter((c) => {
+    const before = hexToBytes(c.before);
+    return c.offset + before.length > bytes.length || before.some((b, k) => bytes[c.offset + k] !== b);
+  });
+}
+
+/** Differing bytes at most this far apart form one zone (same as patch.rs). */
+const PATCH_GAP = 16;
+
+/**
+ * Zones of a patch extension made from ORI -> MOD (same size): the changed
+ * bytes grouped like "Apply to…", each zone that lies inside a known map
+ * widened to the whole map so that it opens as one, then overlapping zones
+ * merged. `maps`: [{ offset, length, name, description?, format?, cols?, rows? }]
+ * (format, cols and rows together: the shape of the map); the smallest map
+ * holding a zone names it, the first one listed when two are as small.
+ * Returns [{ offset, length, changed, name, description, format?, cols?,
+ * rows?, small }], `small` for a short zone outside any map (a checksum?).
+ */
+export function patchZones(ori, mod, maps = []) {
+  const raw = [];
+  const n = Math.min(ori.length, mod.length);
+  for (let i = 0; i < n; i++) {
+    if (ori[i] === mod[i]) continue;
+    const last = raw[raw.length - 1];
+    if (last && i - last.end < PATCH_GAP) last.end = i + 1;
+    else raw.push({ start: i, end: i + 1 });
+  }
+  const zones = raw.map(({ start, end }) => {
+    let map = null;
+    for (const m of maps) {
+      const inside = m.offset <= start && end <= m.offset + m.length && m.offset + m.length <= n;
+      if (inside && (!map || m.length < map.length)) map = m;
+    }
+    if (!map) return { start, end, name: `Zone ${fmtHex(start)}`, description: '', shape: null, small: end - start <= 4 };
+    const shape = map.format && map.cols && map.rows ? { format: map.format, cols: map.cols, rows: map.rows } : null;
+    return { start: map.offset, end: map.offset + map.length, name: map.name, description: map.description || '', shape, small: false };
+  });
+  const merged = [];
+  for (const z of zones) {
+    const last = merged[merged.length - 1];
+    if (!last || z.start >= last.end) {
+      merged.push({ ...z, names: [z.name] });
+      continue;
+    }
+    // Same map twice (two zones of one map): nothing to merge.
+    if (z.start === last.start && z.end === last.end && z.name === last.name) continue;
+    last.end = Math.max(last.end, z.end);
+    if (!last.names.includes(z.name)) last.names.push(z.name);
+    last.shape = null;
+    last.description = '';
+    last.small = false;
+  }
+  return merged.map((z) => {
+    let changed = 0;
+    for (let i = z.start; i < z.end; i++) if (ori[i] !== mod[i]) changed++;
+    const names = z.names.length > 3 ? [...z.names.slice(0, 3), '…'] : z.names;
+    return {
+      offset: z.start,
+      length: z.end - z.start,
+      changed,
+      name: names.join(' + '),
+      description: z.description,
+      ...(z.shape || {}),
+      small: z.small,
+    };
+  });
+}
+
 /**
  * Bytes of decimal values typed in the "Decimal" find / replace mode, in a
  * format of parseFormat ("16-bit LoHi", "float HiLo"...). Several values are

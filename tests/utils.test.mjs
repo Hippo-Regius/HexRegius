@@ -12,14 +12,17 @@ import {
   deltaAxis,
   evalProgram,
   familyKey,
+  hexToBytes,
   isHexRun,
   mapValueBytes,
   normalizeMaps,
   parseHexBytes,
   parseOffset,
+  patchZones,
   pctChange,
   renderNotes,
   sameEcuType,
+  staleChanges,
   whatsNewOf,
 } from '../src/modules/utils.js';
 
@@ -220,4 +223,67 @@ test('axis of an 8-bit ECU: steps that end at 256', () => {
   assert.deepEqual(deltaAxis([100, 156]), [0, 100], 'the whole range');
   assert.equal(deltaAxis([200, 100]), null, 'more than 256: not an axis');
   assert.equal(deltaAxis([]), null);
+});
+
+test('changes proposed by an extension are refused where the file was edited since', () => {
+  assert.deepEqual([...hexToBytes('00fFA5')], [0, 255, 165]);
+  const bytes = Uint8Array.from([1, 2, 3, 4]);
+  const a = { offset: 0, before: '0102' };
+  const b = { offset: 2, before: '0304' };
+  assert.deepEqual(staleChanges(bytes, [a, b]), []);
+  bytes[3] = 9;
+  assert.deepEqual(staleChanges(bytes, [a, b]), [b]);
+  const past = { offset: 3, before: '0900' };
+  assert.deepEqual(staleChanges(bytes, [past]), [past]);
+});
+
+test('patch zones: changes grouped, widened to the map that holds them, merged', () => {
+  const ori = new Uint8Array(256);
+  const mod = ori.slice();
+  mod[0x10] = 1; // 0x10..0x14 inside map A (0x08, 32 bytes)
+  mod[0x13] = 1;
+  mod[0x24] = 1; // second zone of map A: one zone for the map
+  mod[0x60] = 1; // 0x60 and 0x6F: 15 bytes apart, one zone outside any map
+  mod[0x6f] = 1;
+  mod[0xa0] = 1; // a short zone outside any map: a checksum?
+  mod[0xc0] = 1; // inside B and inside C (smaller): named by C
+  mod[0xf8] = 1; // inside D, which would end outside the file: not widened
+  const maps = [
+    { offset: 0x08, length: 32, name: 'A', description: 'a', format: '16-bit LoHi', cols: 4, rows: 4 },
+    { offset: 0xb0, length: 64, name: 'B' },
+    { offset: 0xc0, length: 2, name: 'C', format: '8-bit', cols: 2, rows: 1 },
+    { offset: 0xf0, length: 32, name: 'D' },
+  ];
+  const z = patchZones(ori, mod, maps);
+  assert.deepEqual(
+    z.map((x) => [x.offset, x.length, x.changed, x.name, x.small]),
+    [
+      [0x08, 32, 3, 'A', false],
+      [0x60, 16, 2, 'Zone 0x000060', false],
+      [0xa0, 1, 1, 'Zone 0x0000A0', true],
+      [0xc0, 2, 1, 'C', false],
+      [0xf8, 1, 1, 'Zone 0x0000F8', true],
+    ]
+  );
+  assert.deepEqual([z[0].format, z[0].cols, z[0].rows, z[0].description], ['16-bit LoHi', 4, 4, 'a']);
+  assert.equal(z[1].format, undefined);
+
+  // A change that crosses two maps once widened: one zone, no shape.
+  const two = ori.slice();
+  two[0x0f] = 1;
+  two[0x10] = 1;
+  const crossing = [
+    { offset: 0x00, length: 0x10, name: 'X', format: '8-bit', cols: 16, rows: 1 },
+    { offset: 0x10, length: 0x10, name: 'Y', format: '8-bit', cols: 16, rows: 1 },
+    { offset: 0x0f, length: 2, name: 'W' },
+  ];
+  assert.deepEqual(
+    patchZones(ori, two, crossing).map((x) => [x.offset, x.length, x.name, x.format]),
+    [[0x0f, 2, 'W', undefined]]
+  );
+  assert.deepEqual(
+    patchZones(ori, two, crossing.slice(0, 2)).map((x) => [x.offset, x.length, x.name]),
+    [[0x0f, 2, 'Zone 0x00000F']]
+  );
+  assert.deepEqual(patchZones(ori, ori, maps), []);
 });

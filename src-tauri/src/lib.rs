@@ -1,6 +1,7 @@
 mod a2l;
 mod ecu_id;
 mod engine;
+mod extensions;
 mod hexfile;
 mod maps;
 mod maps8;
@@ -10,7 +11,7 @@ mod xdf;
 use engine::{AppState, CompareSummary, EditorStatus, LoadedFiles, analyze_buffers};
 use std::path::Path;
 use tauri::ipc::{InvokeBody, Response};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 // ---------------------------------------------------------------------------
 // Commands used by the UI (main.js).
@@ -496,6 +497,99 @@ async fn cmd_import_xdf(
     .await
 }
 
+/// Where the installed extensions are kept.
+fn extensions_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("extensions"))
+        .map_err(|e| format!("Cannot find the folder of the extensions: {}", e))
+}
+
+#[tauri::command]
+async fn cmd_list_extensions(app: AppHandle) -> Result<Vec<extensions::Installed>, String> {
+    let dir = extensions_dir(&app)?;
+    blocking(move || extensions::list(&dir)).await
+}
+
+/// Installs an extension (.hxe), or replaces its installed version.
+#[tauri::command]
+async fn cmd_install_extension(
+    path: String,
+    app: AppHandle,
+) -> Result<extensions::Manifest, String> {
+    let dir = extensions_dir(&app)?;
+    blocking(move || extensions::install(&dir, &path)).await
+}
+
+#[tauri::command]
+async fn cmd_remove_extension(id: String, app: AppHandle) -> Result<(), String> {
+    let dir = extensions_dir(&app)?;
+    blocking(move || extensions::remove(&dir, &id)).await
+}
+
+/// Makes a patch extension from the comparison: the zones of `draft`, with
+/// their bytes in File 1 (ORI) and in the edited buffer (MOD, sent just
+/// before through cmd_sync_target_buffer), saved as `output_path` (.hxe).
+#[tauri::command]
+async fn cmd_create_patch_extension(
+    draft: extensions::PatchDraft,
+    output_path: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let (ori, modded) = {
+        let buf = state.0.lock().map_err(lock_err)?;
+        if !buf.loaded || buf.single_file_mode {
+            return Err("Compare an ORI (File 1) with its MOD (File 2) first".to_string());
+        }
+        (buf.file1_bytes.clone(), buf.target_bytes.clone())
+    };
+    let is_hxe = Path::new(&output_path)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extensions::FILE_EXT));
+    if !is_hxe {
+        return Err("An extension must have the .hxe extension".to_string());
+    }
+    blocking(move || {
+        let package = extensions::create_patch(draft, &ori, &modded)?;
+        engine::write_file_safely(Path::new(&output_path), &package)
+    })
+    .await
+}
+
+/// Runs an extension on the edited buffer (sent just before through
+/// cmd_sync_target_buffer). Nothing is written: the changes it proposes go
+/// back to the UI, which applies the ones the user keeps.
+#[tauri::command]
+async fn cmd_run_extension(
+    id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<extensions::Proposal, String> {
+    let dir = extensions_dir(&app)?;
+    let (dump, path) = {
+        let buf = state.0.lock().map_err(lock_err)?;
+        if !buf.loaded {
+            return Err("Open a dump first, then run the extension".to_string());
+        }
+        let path = if buf.single_file_mode {
+            buf.file1_path.clone()
+        } else {
+            buf.file2_path.clone()
+        };
+        (buf.target_bytes.clone(), path)
+    };
+    blocking(move || {
+        let mut ecu = ecu_id::identify_ecu(&dump);
+        ecu_id::refine_with_file_name(&mut ecu, &path);
+        let name = Path::new(&path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        extensions::run(&dir, &id, &dump, &name, &ecu)
+    })
+    .await
+}
+
 /// Address of the official repository, shown on the home screen and in About.
 const REPO_URL: &str = "https://github.com/Hippo-Regius/HexRegius";
 
@@ -524,7 +618,6 @@ pub fn run() {
         // Window title with the version number (the one from package.json,
         // picked up by tauri.conf.json): "HexRegius v0.2.0".
         .setup(|app| {
-            use tauri::Manager;
             if let Some(win) = app.get_webview_window("main") {
                 let title = format!("HexRegius v{}", app.package_info().version);
                 let _ = win.set_title(&title);
@@ -549,6 +642,11 @@ pub fn run() {
             cmd_write_project,
             cmd_import_a2l,
             cmd_import_xdf,
+            cmd_list_extensions,
+            cmd_install_extension,
+            cmd_create_patch_extension,
+            cmd_remove_extension,
+            cmd_run_extension,
             cmd_open_repo
         ])
         .run(tauri::generate_context!())

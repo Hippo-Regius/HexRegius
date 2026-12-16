@@ -104,6 +104,11 @@ export function xdfEntryAt(offset) {
   return xdf?.byOffset.get(offset) || null;
 }
 
+/** Items of the XDF shown in the file (one per offset). */
+export function xdfItems() {
+  return xdf ? [...xdf.byOffset.values()] : [];
+}
+
 /**
  * Scaling of an XDF conversion. One HexRegius cannot apply (`physical`
  * false) gives raw values, labelled "raw": never converted with a guess.

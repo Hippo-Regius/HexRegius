@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "node --test tests/",
     "tauri": "tauri",
-    "installer": "node scripts/installer.mjs"
+    "installer": "node scripts/installer.mjs",
+    "extension": "node scripts/extension.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",

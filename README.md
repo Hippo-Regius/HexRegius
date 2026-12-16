@@ -85,6 +85,7 @@ The analysis engine is written in Rust: a multi-megabyte dump opens in moments.
 - Re-analysis of the file after editing
 - Projects (`.hxr`): files, map definitions, bookmarks, unsaved edits and the XDF saved together
 - "Apply to…": copy the changes from File 1 to File 2 onto another file of the same ECU and software
+- Extensions: files that read the open file and propose changes; you see each one before applying it, and one undo takes them back. Make one from a comparison: it applies the changes ORI → MOD to other copies of the same ORI, and refuses any other file ([how they work](extensions/README.md))
 
 <table>
   <tr>

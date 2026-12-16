@@ -19,6 +19,8 @@
 //   project.js      projects (.hxr): files, definitions, bookmarks, unsaved edits
 //   a2l.js          A2L (ASAP2 / DAMOS) import: map names, scalings, axes
 //   xdf.js          XDF (TunerPro) import: map names, scalings, axes, shown read only
+//   extensions.js   Extensions panel: install, run, proposed changes, apply;
+//                   creation of a patch extension from ORI / MOD
 //   inspector.js    Hex: panel "Map at the cursor"
 //   overview.js     Overview page: ECU, what changed, where, map gallery (opened with each file)
 //   theme.js        light / dark theme (button in the top bar; public/theme-boot.js
@@ -51,6 +53,7 @@ import './modules/apply-diff.js';
 import './modules/project.js';
 import './modules/a2l.js';
 import './modules/xdf.js';
+import './modules/extensions.js';
 import './modules/home.js';
 import './modules/about.js';
 import './modules/updater.js';

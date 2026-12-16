@@ -50,6 +50,11 @@ export function a2lEntryAt(offset) {
   return a2l?.byOffset.get(offset) || null;
 }
 
+/** Items of the A2L placed in the file (one per offset, maps first). */
+export function a2lItems() {
+  return a2l ? [...a2l.byOffset.values()] : [];
+}
+
 /**
  * Scaling of an A2L conversion. One HexRegius cannot apply (`physical`
  * false: table, formula...) gives raw values, labelled "raw" instead of the
