@@ -5,6 +5,13 @@ the "What's new" of its GitHub release and is shown in the app when an update
 is found and once it is installed. Write it before tagging: the release
 workflow fails when the version has no section here.
 
+## 1.2.0
+
+- **Extensions**: a new **Ext.** panel installs and runs extensions (`.hxe` files). An extension reads the open file and proposes changes: you see each one (bytes, average change of a map, click to open it) and keep the ones you want. Nothing is written before you apply them, and one undo takes them all back.
+- **Make an extension from a comparison**: open an ORI and its MOD, then **Ext. → Create…**. The changed zones are listed, named after the maps of the A2L, the XDF or the ones HexRegius found. Short zones outside any map, often a checksum, are left out by default. ECU, HW and SW are read from the ORI.
+- Such an extension proposes the changes only to a file that holds the ORI bytes in every zone and has the same SW. Any other file is refused, with the zones that differ: nothing is changed.
+- Extensions are not signed: anyone can make and share them. Check what you apply, and check the checksum with your flashing tool.
+
 ## 1.1.0
 
 - **8-bit Bosch Motronic ECUs**: the maps of M1.5 (Opel), M3.8 (VAG 1.8T) and M4.4 (Volvo T5) dumps are now found with their position and size, by following the address table of the ECU program. Maps that can only be guessed stay ranked as *potential*: check them before editing.
